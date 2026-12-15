@@ -79,3 +79,18 @@ export function isAuthorizedTopicForUser(topic, userId) {
     t.startsWith('chat:')
   );
 }
+
+export function canBroadcastToTopic(topic, userId) {
+  if (!userId) return false;
+  const t = String(topic || '');
+  if (
+    t.startsWith('audio_room_user:') ||
+    t.startsWith('private_call_user:') ||
+    t.startsWith('call_user:') ||
+    t.startsWith('dm:') ||
+    t.startsWith('notif:')
+  ) {
+    return Boolean(t.split(':')[1]);
+  }
+  return isAuthorizedTopicForUser(t, userId);
+}

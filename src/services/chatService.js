@@ -20,6 +20,11 @@ export function isUuid(value) {
   return UUID_RE.test(String(value || ''));
 }
 
+export function canonicalChatTopic(userA, userB) {
+  if (!isUuid(userA) || !isUuid(userB)) return '';
+  return `chat:${[String(userA), String(userB)].sort().join(':')}`;
+}
+
 export function formatMessageTime(iso) {
   if (!iso) return 'Just Now';
   const date = new Date(iso);
@@ -293,16 +298,22 @@ export async function sendDirectMessage(recipientId, text) {
   const optimisticId = `dm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const nowIso = new Date().toISOString();
 
-  // 1. INSTANT PARALLEL REALTIME BROADCAST:
-  // Dispatches to recipient within ~10ms without waiting for DB roundtrip
-  broadcastRealtimeEvent(`dm:${recipientId}`, 'new_dm', {
+  const chatTopic = canonicalChatTopic(senderId, recipientId);
+  const rtPayload = {
     id: optimisticId,
     senderId,
     senderName,
     senderAvatar: safeRealtimeAvatar,
     text: cleanText,
     createdAt: nowIso,
-  });
+  };
+
+  // 1. INSTANT PARALLEL REALTIME BROADCAST:
+  // Dispatches to recipient within ~10ms without waiting for DB roundtrip
+  broadcastRealtimeEvent(`dm:${recipientId}`, 'new_dm', rtPayload);
+  if (chatTopic) {
+    broadcastRealtimeEvent(chatTopic, 'new_dm', rtPayload);
+  }
 
   try {
     let result = await attemptSendMessage(token, recipientId, cleanText);
@@ -328,7 +339,7 @@ export async function sendDirectMessage(recipientId, text) {
 
     // If confirmed ID is different from optimistic broadcast, send confirmed ID sync
     if (savedMsg.id !== optimisticId) {
-      broadcastRealtimeEvent(`dm:${recipientId}`, 'new_dm', {
+      const confirmedPayload = {
         id: savedMsg.id,
         clientTempId: optimisticId,
         senderId,
@@ -336,7 +347,11 @@ export async function sendDirectMessage(recipientId, text) {
         senderAvatar: safeRealtimeAvatar,
         text: savedMsg.text,
         createdAt: savedMsg.createdAt,
-      });
+      };
+      broadcastRealtimeEvent(`dm:${recipientId}`, 'new_dm', confirmedPayload);
+      if (chatTopic) {
+        broadcastRealtimeEvent(chatTopic, 'new_dm', confirmedPayload);
+      }
     }
 
     // Invalidate local and server caches asynchronously

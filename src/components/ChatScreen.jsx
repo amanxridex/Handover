@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
+  canonicalChatTopic,
   fetchDirectMessages,
   fetchMyDirectThreads,
   formatMessageTime,
@@ -340,6 +341,13 @@ export default function ChatScreen({
     const unsubscribe = currentUserId
       ? subscribeRealtimeChannel(`dm:${currentUserId}`, 'new_dm', syncForced)
       : () => {};
+    const pairTopic =
+      currentUserId && activeThreadId
+        ? canonicalChatTopic(currentUserId, activeThreadId)
+        : '';
+    const unsubscribePair = pairTopic
+      ? subscribeRealtimeChannel(pairTopic, 'new_dm', syncForced)
+      : () => {};
 
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
@@ -352,6 +360,7 @@ export default function ChatScreen({
     }, 15000);
     return () => {
       unsubscribe();
+      unsubscribePair();
       clearInterval(timer);
     };
   }, [currentUserId, activeThreadId, refreshThreads, loadActiveMessages]);

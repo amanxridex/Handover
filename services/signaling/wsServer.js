@@ -3,6 +3,7 @@ import { WebSocketServer } from 'ws';
 import {
   HEARTBEAT_INTERVAL_MS,
   MAX_WS_PAYLOAD_BYTES,
+  canBroadcastToTopic,
   isAuthorizedTopicForUser,
   validateWsFrame,
 } from '../../packages/rtc-protocol/index.js';
@@ -197,7 +198,7 @@ export function attachHandoverSignalingServer({
       }
 
       if (check.type === 'broadcast' || check.type === 'typing') {
-        if (!isAuthorizedTopicForUser(raw.topic, ws.userId)) return;
+        if (!canBroadcastToTopic(raw.topic, ws.userId)) return;
         publishEvent(
           raw.topic,
           raw.event || check.type,
