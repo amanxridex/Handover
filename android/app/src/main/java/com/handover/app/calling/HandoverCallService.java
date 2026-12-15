@@ -86,10 +86,21 @@ public class HandoverCallService extends Service {
     }
 
     private static void startCompat(Context ctx, Intent intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(ctx, intent);
-        } else {
-            ctx.startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(ctx, intent);
+            } else {
+                ctx.startService(intent);
+            }
+        } catch (RuntimeException e) {
+            // Background FGS restriction fallback on Android 12+: still show safe incoming notification
+            if (CMD_INCOMING.equals(intent.getAction())) {
+                CallNotificationManager.showIncomingCallNotification(
+                        ctx,
+                        intent.getStringExtra(EXTRA_CALL_ID),
+                        intent.getStringExtra(EXTRA_PEER_NAME)
+                );
+            }
         }
     }
 
@@ -127,15 +138,21 @@ public class HandoverCallService extends Service {
 
         if (CMD_INCOMING.equals(action)) {
             Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, false);
-            startForegroundWithTypes(notif, false);
-            CallNotificationManager.showIncomingCallNotification(this, activeCallId, peerName);
-            audioManagerInstance.startIncomingRingtoneAndVibration();
+            Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, false);
+            startForegroundWithTypes(notif, false, fallbackNotif);
+            try {
+                CallNotificationManager.showIncomingCallNotification(this, activeCallId, peerName);
+            } catch (RuntimeException ignored) {}
+            try {
+                audioManagerInstance.startIncomingRingtoneAndVibration();
+            } catch (RuntimeException ignored) {}
             return START_NOT_STICKY;
         }
 
         if (CMD_OUTGOING.equals(action)) {
             Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, true);
-            startForegroundWithTypes(notif, true);
+            Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, true);
+            startForegroundWithTypes(notif, true, fallbackNotif);
             audioManagerInstance.activateVoiceAudioSession();
             return START_STICKY;
         }
@@ -145,7 +162,8 @@ public class HandoverCallService extends Service {
             Notification notif = AudioSessionNotificationManager.buildOngoingCallNotification(
                     this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
             );
-            startForegroundWithTypes(notif, true);
+            Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, false);
+            startForegroundWithTypes(notif, true, fallbackNotif);
             audioManagerInstance.activateVoiceAudioSession();
             HandoverConnectionService.markActive(activeCallId);
             return START_STICKY;
@@ -154,25 +172,31 @@ public class HandoverCallService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void startForegroundWithTypes(Notification notif, boolean includeMicrophoneIfPermitted) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    private void startForegroundWithTypes(Notification notif, boolean includeMicrophoneIfPermitted, Notification fallbackNotif) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             boolean hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED;
             int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
             if (includeMicrophoneIfPermitted && hasMic) {
                 types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             }
-            startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, types);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            boolean hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED;
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
-            if (includeMicrophoneIfPermitted && hasMic) {
-                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            try {
+                startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, types);
+            } catch (RuntimeException e) {
+                try {
+                    startForeground(
+                            CallNotificationManager.ONGOING_NOTIFICATION_ID,
+                            fallbackNotif != null ? fallbackNotif : notif,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                } catch (RuntimeException ignored) {
+                    stopSelf();
+                }
             }
-            startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, types);
         } else {
-            startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif);
+            try {
+                startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif);
+            } catch (RuntimeException ignored) {}
         }
     }
 

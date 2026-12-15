@@ -60,7 +60,7 @@
         <service
             android:name=".calling.HandoverCallService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall|microphone" />
+            android:foregroundServiceType="phoneCall|microphone|mediaPlayback" />
 
         <!-- Persistent Background Audio Room Service & Ongoing Room Notification Controls -->
         <service

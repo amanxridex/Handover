@@ -1,17 +1,20 @@
 package com.handover.app.calling;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
+import androidx.core.content.ContextCompat;
 
 import com.handover.app.MainActivity;
 import com.handover.app.R;
@@ -112,6 +115,7 @@ public final class CallNotificationManager {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        boolean hasFullScreen = canUseFullScreenIntent(context);
         Person caller = new Person.Builder().setName(safeName).setImportant(true).build();
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS)
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
@@ -122,14 +126,77 @@ public final class CallNotificationManager {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
-                .setContentIntent(fullScreenPending)
-                .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, acceptPending));
+                .setContentIntent(fullScreenPending);
 
-        if (canUseFullScreenIntent(context)) {
+        if (hasFullScreen) {
             builder.setFullScreenIntent(fullScreenPending, true);
+            builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, acceptPending));
+        } else {
+            builder.addAction(0, "Decline", declinePending);
+            builder.addAction(0, "Answer", acceptPending);
         }
 
-        nm.notify(INCOMING_NOTIFICATION_ID, builder.build());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+
+        try {
+            nm.notify(INCOMING_NOTIFICATION_ID, builder.build());
+        } catch (RuntimeException e) {
+            // Fallback without CallStyle on strict Android 14/15/16 OEM devices
+            NotificationCompat.Builder fallback = new NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS)
+                    .setSmallIcon(android.R.drawable.sym_call_incoming)
+                    .setContentTitle(safeName)
+                    .setContentText("Incoming Handover Voice Call")
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setContentIntent(fullScreenPending)
+                    .addAction(0, "Decline", declinePending)
+                    .addAction(0, "Answer", acceptPending);
+            try {
+                nm.notify(INCOMING_NOTIFICATION_ID, fallback.build());
+            } catch (RuntimeException ignored) {}
+        }
+    }
+
+    public static Notification buildFallbackOngoingCallNotification(Context context, String callId, String peerName, boolean isOutgoing) {
+        ensureChannels(context);
+        String safeName = (peerName == null || peerName.isEmpty()) ? "Handover Member" : peerName;
+
+        Intent openIntent = new Intent(context, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent openPending = PendingIntent.getActivity(
+                context,
+                2001,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        Intent hangUpIntent = new Intent(context, CallActionReceiver.class);
+        hangUpIntent.setAction(CallActionReceiver.ACTION_END);
+        hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId);
+        PendingIntent hangUpPending = PendingIntent.getBroadcast(
+                context,
+                2002,
+                hangUpIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        return new NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
+                .setSmallIcon(android.R.drawable.sym_call_outgoing)
+                .setContentTitle(safeName)
+                .setContentText(isOutgoing ? "Calling on Handover..." : "Handover Voice Call")
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .setContentIntent(openPending)
+                .addAction(0, "Hang Up", hangUpPending)
+                .build();
     }
 
     public static Notification buildOngoingCallNotification(Context context, String callId, String peerName, boolean isOutgoing) {
