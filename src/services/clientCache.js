@@ -2,6 +2,15 @@ const memoryCache = new Map();
 const inFlightRequests = new Map();
 
 const SESSION_PREFIX = 'handover_swr_v1:';
+const PERSISTENT_PREFIX = 'handover_swr_p1:';
+const PERSISTENT_KEYS = new Set([
+  'home:merged_posts',
+  'feed:raw_posts',
+  'overs:feed',
+  'rooms:public',
+  'chat:threads',
+  'notifications:list',
+]);
 
 export function getCachedValue(key, maxAgeMs = Infinity) {
   if (!key) return null;
@@ -9,7 +18,11 @@ export function getCachedValue(key, maxAgeMs = Infinity) {
   let entry = memoryCache.get(key);
   if (!entry) {
     try {
-      const raw = window.sessionStorage.getItem(`${SESSION_PREFIX}${key}`);
+      const raw =
+        window.sessionStorage.getItem(`${SESSION_PREFIX}${key}`) ||
+        (PERSISTENT_KEYS.has(key)
+          ? window.localStorage.getItem(`${PERSISTENT_PREFIX}${key}`)
+          : null);
       if (raw) {
         entry = JSON.parse(raw);
         if (entry && typeof entry === 'object') {
@@ -38,9 +51,12 @@ export function setCachedValue(key, value) {
   memoryCache.set(key, entry);
   try {
     const serialized = JSON.stringify(entry);
-    // Avoid blocking the main thread or blowing sessionStorage quota on large payloads
+    // Avoid blocking the main thread or blowing storage quota on large payloads
     if (serialized.length <= 262144) {
       window.sessionStorage.setItem(`${SESSION_PREFIX}${key}`, serialized);
+    }
+    if (PERSISTENT_KEYS.has(key) && serialized.length <= 131072) {
+      window.localStorage.setItem(`${PERSISTENT_PREFIX}${key}`, serialized);
     }
   } catch {
     // Ignore storage quota errors (memoryCache still stays warm)
@@ -58,6 +74,12 @@ export function invalidateCachePrefix(prefix) {
       const storageKey = window.sessionStorage.key(i);
       if (storageKey && storageKey.startsWith(`${SESSION_PREFIX}${prefix}`)) {
         window.sessionStorage.removeItem(storageKey);
+      }
+    }
+    for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+      const storageKey = window.localStorage.key(i);
+      if (storageKey && storageKey.startsWith(`${PERSISTENT_PREFIX}${prefix}`)) {
+        window.localStorage.removeItem(storageKey);
       }
     }
   } catch {

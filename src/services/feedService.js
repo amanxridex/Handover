@@ -98,6 +98,11 @@ function mapFeedPostRow(row) {
   };
 }
 
+export function getCachedFeedPosts() {
+  const cached = getCachedValue('feed:raw_posts');
+  return Array.isArray(cached) ? cached.map(mapFeedPostRow) : null;
+}
+
 export async function fetchFeedPosts({ force = false } = {}) {
   if (!isSupabaseConfigured || !supabase) return [];
   const rawRows = await withSwrCache(

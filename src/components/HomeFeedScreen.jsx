@@ -15,6 +15,7 @@ import {
 import {
   fetchFeedEngagement,
   fetchFeedPosts,
+  getCachedFeedPosts,
   getClientActorKey,
   togglePostLikeInDb,
 } from '../services/feedService';
@@ -57,8 +58,14 @@ const LEGACY_HARDCODED_POST_IDS = new Set([
 
 function getInitialDbPosts() {
   const cached = getCachedValue('home:merged_posts');
-  if (!Array.isArray(cached)) return [];
-  return cached.filter((p) => p && !LEGACY_HARDCODED_POST_IDS.has(p.id));
+  if (Array.isArray(cached) && cached.length > 0) {
+    return cached.filter((p) => p && !LEGACY_HARDCODED_POST_IDS.has(p.id));
+  }
+  const rawCached = getCachedFeedPosts();
+  if (Array.isArray(rawCached) && rawCached.length > 0) {
+    return rawCached.filter((p) => p && !LEGACY_HARDCODED_POST_IDS.has(p.id));
+  }
+  return [];
 }
 
 export default function HomeFeedScreen({
@@ -166,7 +173,9 @@ export default function HomeFeedScreen({
 
   // Keep SWR cache updated outside state updaters (avoids main-thread stringify during clicks)
   useEffect(() => {
-    setCachedValue('home:merged_posts', posts);
+    if (posts.length > 0) {
+      setCachedValue('home:merged_posts', posts);
+    }
   }, [posts]);
 
   // Load live feed posts + engagement only if client SWR cache is stale
