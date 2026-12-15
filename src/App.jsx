@@ -5,7 +5,9 @@ import {
   BackTriangleIcon,
   ChatTabIcon,
   HomeTabIcon,
+  OversTabIcon,
   ProfileTabIcon,
+  RoomsTabIcon,
   SearchIcon,
   SearchTabIcon,
 } from './components/Icons';
@@ -18,6 +20,7 @@ import BottomNav from './components/BottomNav';
 import BrandDealDetailScreen from './components/BrandDealDetailScreen';
 import BrandDealsScreen from './components/BrandDealsScreen';
 import CreateBrandDealScreen from './components/CreateBrandDealScreen';
+import CreateOverScreen from './components/CreateOverScreen';
 import CreatePostScreen from './components/CreatePostScreen';
 import CreatorsScreen from './components/CreatorsScreen';
 import FoundersScreen from './components/FoundersScreen';
@@ -28,10 +31,12 @@ import {
 } from './components/NotificationOverlay';
 import NotificationsScreen from './components/NotificationsScreen';
 import OnboardingScreen from './components/OnboardingScreen';
+import OversScreen from './components/OversScreen';
 import PasscodeLockScreen from './components/PasscodeLockScreen';
 import ProfileScreen from './components/ProfileScreen';
 import ProfileSetupScreen from './components/ProfileSetupScreen';
 import RoleOnboardingFlow from './components/RoleOnboardingFlow';
+import RoomsScreen from './components/RoomsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import SignInScreen from './components/SignInScreen';
 import SplashScreen from './components/SplashScreen';
@@ -74,11 +79,12 @@ import { triggerLightHaptic } from './utils/nativeBridge';
 const TABS = [
   { id: 'home', label: 'Home', Icon: HomeTabIcon },
   { id: 'chat', label: 'Chat', Icon: ChatTabIcon },
-  { id: 'search', label: 'Search', Icon: SearchTabIcon },
+  { id: 'overs', label: 'Overs', Icon: OversTabIcon },
+  { id: 'search', label: 'Rooms', Icon: RoomsTabIcon },
   { id: 'profile', label: 'Profile', Icon: ProfileTabIcon },
 ];
 
-const TAB_ORDER = { home: 0, chat: 1, search: 2, profile: 3 };
+const TAB_ORDER = { home: 0, chat: 1, overs: 2, search: 3, profile: 4 };
 
 function routeForSnapshot(snap) {
   if (!snap || snap.flowStep === 'onboarding') return '/auth';
@@ -92,6 +98,7 @@ function routeForSnapshot(snap) {
   }
   if (snap.activeTab === 'home') {
     if (snap.createPage === 'post') return '/create-post';
+    if (snap.createPage === 'over') return '/create-over';
     if (snap.createPage === 'deal') return '/create-deal';
     if (snap.foundersOpen) return '/founders';
     if (snap.creatorsOpen) return '/creators';
@@ -104,6 +111,9 @@ function routeForSnapshot(snap) {
   if (snap.activeTab === 'chat') {
     return snap.activeChatId ? `/chat/${snap.activeChatId}` : '/chat';
   }
+  if (snap.activeTab === 'overs') {
+    return '/overs';
+  }
   if (snap.activeTab === 'search') {
     if (snap.viewedUsername) {
       return `/u/${snap.viewedUsername}`;
@@ -111,7 +121,7 @@ function routeForSnapshot(snap) {
     if (snap.brandDealsOpen && snap.selectedDealId) {
       return `/deals/${snap.selectedDealId}`;
     }
-    return snap.brandDealsOpen ? '/deals' : '/search';
+    return snap.brandDealsOpen ? '/deals' : '/rooms';
   }
   if (snap.activeTab === 'profile') {
     return snap.settingsOpen ? '/settings' : '/profile';
@@ -151,6 +161,9 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
   if (path === '/create-post') {
     return { ...base, flowStep: 'main', activeTab: 'home', createPage: 'post' };
   }
+  if (path === '/create-over') {
+    return { ...base, flowStep: 'main', activeTab: 'home', createPage: 'over' };
+  }
   if (path === '/create-deal') {
     return { ...base, flowStep: 'main', activeTab: 'home', createPage: 'deal' };
   }
@@ -173,6 +186,7 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     };
   }
   if (path === '/chat') return { ...base, flowStep: 'main', activeTab: 'chat' };
+  if (path === '/overs') return { ...base, flowStep: 'main', activeTab: 'overs' };
   if (path.startsWith('/chat/')) {
     return {
       ...base,
@@ -203,7 +217,7 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
       viewedUsername: uname,
     };
   }
-  if (path === '/search') return { ...base, flowStep: 'main', activeTab: 'search' };
+  if (path === '/search' || path === '/rooms') return { ...base, flowStep: 'main', activeTab: 'search' };
   if (path === '/settings') {
     return { ...base, flowStep: 'main', activeTab: 'profile', settingsOpen: true };
   }
@@ -272,6 +286,7 @@ export default function App() {
   const [selectedDealObj, setSelectedDealObj] = useState(null);
   const [editingDealObj, setEditingDealObj] = useState(null);
   const [selectedPost, setSelectedPost] = useState(null);
+  const [customOvers, setCustomOvers] = useState([]);
   const [activeChatId, setActiveChatId] = useState(initialRouteSnap.activeChatId);
   const [activeCommentsPostId, setActiveCommentsPostId] = useState(
     initialRouteSnap.activeCommentsPostId || null
@@ -1280,6 +1295,23 @@ export default function App() {
               goBackInHistory();
             }}
           />
+        ) : activeTab === 'home' && createPage === 'over' ? (
+          <CreateOverScreen
+            currentUser={{
+              id: profileId,
+              fullName: setupData.fullName,
+              username: setupData.username,
+              avatar: setupData.avatar,
+              role: roleDetails?.role || '',
+            }}
+            onBack={goBackInHistory}
+            onPublished={(newOver) => {
+              setCustomOvers((prev) => [newOver, ...prev]);
+              setCreatePage(null);
+              setTransitionMode('tab-right');
+              setActiveTab('overs');
+            }}
+          />
         ) : activeTab === 'home' && createPage === 'deal' && roleDetails?.role === 'founder' ? (
           <CreateBrandDealScreen
             currentUser={{
@@ -1438,6 +1470,10 @@ export default function App() {
               setTransitionMode('push');
               setCreatePage('post');
             }}
+            onOpenCreateOver={() => {
+              setTransitionMode('push');
+              setCreatePage('over');
+            }}
             onOpenCreateDeal={() => {
               if (roleDetails?.role !== 'founder') return;
               setTransitionMode('push');
@@ -1469,6 +1505,17 @@ export default function App() {
               setViewedUsername(username);
               setActiveTab('search');
             }}
+          />
+        ) : activeTab === 'overs' ? (
+          <OversScreen
+            currentUser={{
+              id: profileId,
+              username: setupData.username,
+            }}
+            extraOvers={customOvers}
+            tabs={TABS}
+            activeTab={activeTab}
+            onSelectTab={handleTabSelect}
           />
         ) : activeTab === 'search' && viewedUsername ? (
           <ProfileScreen
@@ -1545,139 +1592,21 @@ export default function App() {
             onSelectTab={handleTabSelect}
           />
         ) : (
-          <>
-            <div className="screen-content">
-              {/* Top Navigation Row with Search */}
-              <header className="top-bar">
-                <button
-                  type="button"
-                  className="back-btn top-back-btn"
-                  onClick={handleBack}
-                  aria-label="Go back"
-                >
-                  <BackTriangleIcon />
-                </button>
-
-                <label
-                  className="search-box top-search-box"
-                  aria-label="Search people by name or username"
-                >
-                  <SearchIcon />
-                  <input
-                    type="search"
-                    className="search-input"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search people by name or @username"
-                  />
-                </label>
-              </header>
-
-              {/* Subtitle & Title */}
-              <section className="hero-header">
-                <p className="partner-count">142 partners earning miles</p>
-                <h1 className="screen-title">Brands</h1>
-              </section>
-
-              {/* Center 3D Hero Illustration */}
-              <section className="collage-stage" aria-hidden={Boolean(searchQuery.trim())}>
-                <img
-                  src={heroCollage}
-                  alt="Gaming, live entertainment ticket, and bowling partner rewards"
-                  className="collage-image"
-                />
-
-                {searchQuery.trim() && (
-                  <div className="search-results-sheet" role="region" aria-label="Search results">
-                    <div className="search-results-header">
-                      <span>
-                        {searchingUsers
-                          ? 'Searching...'
-                          : `${searchedUsers.length} matching ${
-                              searchedUsers.length === 1 ? 'person' : 'people'
-                            }`}
-                      </span>
-                      <button
-                        type="button"
-                        className="clear-search-btn"
-                        onClick={() => setSearchQuery('')}
-                      >
-                        Clear
-                      </button>
-                    </div>
-                    {searchingUsers && searchedUsers.length === 0 ? (
-                      <div className="search-result-cat">Searching users...</div>
-                    ) : searchedUsers.length > 0 ? (
-                      searchedUsers.map((person) => (
-                        <button
-                          key={person.id}
-                          type="button"
-                          className="search-result-row search-user-row"
-                          onClick={() => {
-                            triggerLightHaptic();
-                            setTransitionMode('push');
-                            setViewedUserObj(person);
-                            setViewedUsername(person.username);
-                          }}
-                        >
-                          <div className="search-user-left">
-                            <img
-                              src={person.avatar || avatarDefault}
-                              alt={person.fullName}
-                              className="search-user-avatar"
-                            />
-                            <div className="search-user-meta">
-                              <div className="search-result-brand">
-                                {person.fullName}
-                              </div>
-                              <div className="search-result-cat">
-                                @{person.username}
-                                {person.companyName
-                                  ? ` · ${person.companyName}`
-                                  : ''}
-                              </div>
-                            </div>
-                          </div>
-                          <span className="search-result-rate">
-                            {person.role === 'founder' ? 'Founder' : 'Creator'}
-                          </span>
-                        </button>
-                      ))
-                    ) : (
-                      <div className="search-result-cat">
-                        No people matched &ldquo;{searchQuery}&rdquo;.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </section>
-
-              {/* Featured Promo Banner */}
-              <section className="promo-wrap">
-                <button
-                  type="button"
-                  className="promo-card"
-                  onClick={() => {
-                    triggerLightHaptic();
-                    setTransitionMode('push');
-                    setBrandDealsOpen(true);
-                  }}
-                >
-                  <div>
-                    <div className="promo-title">{activePromo.title}</div>
-                  </div>
-                  <span className="promo-badge">{activePromo.badge}</span>
-                </button>
-              </section>
-
-              {/* Floating Bottom Tab Navigation */}
-              <BottomNav
-                tabs={TABS}
-                activeTab={activeTab}
-                onSelectTab={handleTabSelect}
-              />
-            </div>
-          </>
+          <RoomsScreen
+            currentUser={{
+              fullName: setupData.fullName,
+              username: setupData.username,
+              avatar: setupData.avatar,
+            }}
+            onOpenNotifications={() => {
+              setTransitionMode('push');
+              setActiveTab('home');
+              setNotificationsOpen(true);
+            }}
+            tabs={TABS}
+            activeTab={activeTab}
+            onSelectTab={handleTabSelect}
+          />
         )}
         </div>
 

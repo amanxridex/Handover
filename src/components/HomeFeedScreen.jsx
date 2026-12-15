@@ -105,6 +105,7 @@ export default function HomeFeedScreen({
   onOpenFounders,
   onOpenCreators,
   onOpenCreatePost,
+  onOpenCreateOver,
   onOpenCreateDeal,
   onOpenProfile,
   activeCommentsPostId,
@@ -452,7 +453,7 @@ export default function HomeFeedScreen({
               triggerLightHaptic();
               setCreateChooserOpen(true);
             }}
-            aria-label="Create post or brand deal"
+            aria-label="Upload a new post or Overs"
           >
             <img
               src={handoverMark}
@@ -477,7 +478,7 @@ export default function HomeFeedScreen({
 
             {feedMenuOpen && (
               <div className="feed-mode-menu" role="menu">
-                {['Feed', 'Founders', 'Creators'].map((mode) => (
+                {['Feed'].map((mode) => (
                   <button
                     key={mode}
                     type="button"
@@ -487,14 +488,6 @@ export default function HomeFeedScreen({
                     onClick={() => {
                       triggerLightHaptic();
                       setFeedMenuOpen(false);
-                      if (mode === 'Founders') {
-                        onOpenFounders?.();
-                        return;
-                      }
-                      if (mode === 'Creators') {
-                        onOpenCreators?.();
-                        return;
-                      }
                       setFeedMode(mode);
                     }}
                   >
@@ -693,31 +686,27 @@ export default function HomeFeedScreen({
                 }}
               >
                 <span className="create-chooser-tag">Feed</span>
-                <div className="create-chooser-title">Create a post</div>
+                <div className="create-chooser-title">Upload a new post</div>
                 <p className="create-chooser-desc">
                   Choose an image and write a post to share on the Handover feed.
                 </p>
               </button>
 
-              {currentUser?.role === 'founder' && (
-                <button
-                  type="button"
-                  className="create-chooser-card is-deal"
-                  onClick={() => {
-                    triggerLightHaptic();
-                    setCreateChooserOpen(false);
-                    onOpenCreateDeal?.();
-                  }}
-                >
-                  <span className="create-chooser-tag">Campaign</span>
-                  <div className="create-chooser-title">
-                    Brand deal for creators
-                  </div>
-                  <p className="create-chooser-desc">
-                    Set 3 objectives, brief, 3 minimum requirements &amp; payment amount.
-                  </p>
-                </button>
-              )}
+              <button
+                type="button"
+                className="create-chooser-card is-deal"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setCreateChooserOpen(false);
+                  onOpenCreateOver?.();
+                }}
+              >
+                <span className="create-chooser-tag">Overs</span>
+                <div className="create-chooser-title">Upload new Overs</div>
+                <p className="create-chooser-desc">
+                  Pick a short video or clip and publish it to the Overs reels feed.
+                </p>
+              </button>
             </div>
           </div>
         </div>

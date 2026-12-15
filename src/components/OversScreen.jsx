@@ -1,0 +1,525 @@
+import React, { useEffect, useRef, useState } from 'react';
+import BottomNav from './BottomNav';
+import {
+  addOverCommentInDb,
+  fetchOverCommentsFromDb,
+  fetchOversFeed,
+  toggleOverLikeInDb,
+} from '../services/oversService';
+import { triggerLightHaptic } from '../utils/nativeBridge';
+import feedPillowFight from '../assets/feed-pillow-fight.jpg';
+import feedWarmPost from '../assets/feed-warm-post.jpg';
+import creation3 from '../assets/creation-3.jpg';
+import creation4 from '../assets/creation-4.jpg';
+import creation5 from '../assets/creation-5.jpg';
+import creation6 from '../assets/creation-6.jpg';
+import avatarJacob from '../assets/avatar-jacob.jpg';
+import chatAlice from '../assets/chat-alice.jpg';
+import chatBella from '../assets/chat-bella.jpg';
+import chatCharlie from '../assets/chat-charlie.jpg';
+import chatDavid from '../assets/chat-david.jpg';
+
+const INITIAL_OVERS = [
+  {
+    id: 'over-1',
+    feedType: 'for-you',
+    username: 'alicedesigns',
+    displayName: 'Alice Park',
+    role: 'Creator',
+    avatar: chatAlice,
+    media: creation3,
+    caption: 'Behind the scenes shooting the Nike Air Max campaign in Tokyo — natural light only.',
+    tag: 'Nike · Creator Drop',
+    duration: '0:24',
+    likes: 1420,
+    comments: [
+      { id: 'c1', user: 'jacob_m', text: 'Color grading on this is unreal.' },
+      { id: 'c2', user: 'bellastudio', text: 'Need the lens breakdown!' },
+    ],
+  },
+  {
+    id: 'over-2',
+    feedType: 'following',
+    username: 'charlieclips',
+    displayName: 'Charlie Vance',
+    role: 'Creator',
+    avatar: chatCharlie,
+    media: feedPillowFight,
+    caption: 'Weekend studio chaos turning a 60-second brand brief into a viral Over.',
+    tag: 'Adidas · Originals',
+    duration: '0:18',
+    likes: 984,
+    comments: [
+      { id: 'c3', user: 'david.k', text: 'Energy in the first 3 seconds hooks immediately.' },
+    ],
+  },
+  {
+    id: 'over-3',
+    feedType: 'for-you',
+    username: 'bellastudio',
+    displayName: 'Bella Cruz',
+    role: 'Founder',
+    avatar: chatBella,
+    media: creation5,
+    caption: 'How we structure creator handovers so brands ship 3x faster with zero revisions.',
+    tag: 'Handover · Playbook',
+    duration: '0:31',
+    likes: 2150,
+    comments: [
+      { id: 'c4', user: 'alicedesigns', text: 'This saved our last launch.' },
+    ],
+  },
+  {
+    id: 'over-4',
+    feedType: 'following',
+    username: 'jacob_m',
+    displayName: 'Jacob Miller',
+    role: 'Creator',
+    avatar: avatarJacob,
+    media: feedWarmPost,
+    caption: 'Golden hour test reel for Starbucks Reserve — handheld 50mm.',
+    tag: 'Starbucks · Reserve',
+    duration: '0:15',
+    likes: 765,
+    comments: [],
+  },
+  {
+    id: 'over-5',
+    feedType: 'for-you',
+    username: 'david.k',
+    displayName: 'David Kim',
+    role: 'Founder',
+    avatar: chatDavid,
+    media: creation4,
+    caption: 'Unboxing our limited creator kit before tomorrow’s live campaign drop.',
+    tag: 'Sony · Alpha',
+    duration: '0:27',
+    likes: 1188,
+    comments: [],
+  },
+  {
+    id: 'over-6',
+    feedType: 'for-you',
+    username: 'alicedesigns',
+    displayName: 'Alice Park',
+    role: 'Creator',
+    avatar: chatAlice,
+    media: creation6,
+    caption: 'Quick transition cut from storyboard to final delivery.',
+    tag: 'Gymshark · Motion',
+    duration: '0:14',
+    likes: 642,
+    comments: [],
+  },
+];
+
+function formatCompactCount(num) {
+  if (num >= 1000) {
+    return `${(num / 1000).toFixed(num >= 10000 ? 0 : 1).replace(/\.0$/, '')}K`;
+  }
+  return String(num);
+}
+
+export default function OversScreen({ currentUser, extraOvers = [], tabs, activeTab, onSelectTab }) {
+  const [filter, setFilter] = useState('for-you');
+  const [dbOvers, setDbOvers] = useState([]);
+  const [likedIds, setLikedIds] = useState({});
+  const [savedIds, setSavedIds] = useState({});
+  const [pausedIds, setPausedIds] = useState({});
+  const [muted, setMuted] = useState(true);
+  const allOvers = [
+    ...extraOvers,
+    ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id)),
+    ...INITIAL_OVERS,
+  ];
+  const [commentsMap, setCommentsMap] = useState(() =>
+    Object.fromEntries(INITIAL_OVERS.map((item) => [item.id, item.comments]))
+  );
+  const [activeCommentOverId, setActiveCommentOverId] = useState(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+  const feedRef = useRef(null);
+  const videoRefs = useRef({});
+
+  useEffect(() => {
+    let active = true;
+    fetchOversFeed().then((rows) => {
+      if (active && rows.length > 0) {
+        setDbOvers(rows);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visibleOvers =
+    filter === 'following'
+      ? allOvers.filter((item) => item.feedType === 'following')
+      : allOvers;
+
+  const showToast = (msg) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? '' : prev));
+    }, 1800);
+  };
+
+  const toggleLike = (item) => {
+    triggerLightHaptic();
+    const nextLiked = !likedIds[item.id];
+    const nextCount = item.likes + (nextLiked ? 1 : 0);
+    setLikedIds((prev) => ({ ...prev, [item.id]: nextLiked }));
+    toggleOverLikeInDb(item.id, currentUser?.id, nextLiked, nextCount);
+  };
+
+  const toggleSave = (id) => {
+    triggerLightHaptic();
+    setSavedIds((prev) => {
+      const next = !prev[id];
+      showToast(next ? 'Saved to Overs' : 'Removed from saved');
+      return { ...prev, [id]: next };
+    });
+  };
+
+  const togglePause = (id) => {
+    setPausedIds((prev) => {
+      const nextPaused = !prev[id];
+      const videoEl = videoRefs.current[id];
+      if (videoEl) {
+        if (nextPaused) videoEl.pause();
+        else videoEl.play().catch(() => {});
+      }
+      return { ...prev, [id]: nextPaused };
+    });
+  };
+
+  const handleShare = (item) => {
+    triggerLightHaptic();
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(`https://handover.app/overs/${item.id}`).catch(() => {});
+    }
+    showToast(`Link copied for @${item.username}`);
+  };
+
+  const handleAddComment = async (e) => {
+    e.preventDefault();
+    const text = commentDraft.trim();
+    if (!text || !activeCommentOverId) return;
+    triggerLightHaptic();
+    const existing = commentsMap[activeCommentOverId] || [];
+    const optimistic = { id: `c-${Date.now()}`, user: currentUser?.username || 'you', text };
+    setCommentsMap((prev) => ({
+      ...prev,
+      [activeCommentOverId]: [...existing, optimistic],
+    }));
+    setCommentDraft('');
+    await addOverCommentInDb({
+      overId: activeCommentOverId,
+      authorId: currentUser?.id,
+      authorUsername: currentUser?.username || 'you',
+      body: text,
+      nextCount: existing.length + 1,
+    });
+  };
+
+  const activeComments = activeCommentOverId ? commentsMap[activeCommentOverId] || [] : [];
+
+  return (
+    <div className="overs-screen">
+      {/* Top Floating Header */}
+      <header className="overs-header">
+        <span className="overs-brand-title">Overs</span>
+        <div className="overs-filter-pills" role="tablist" aria-label="Overs feed filter">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'for-you'}
+            className={`overs-filter-pill ${filter === 'for-you' ? 'active' : ''}`}
+            onClick={() => {
+              triggerLightHaptic();
+              setFilter('for-you');
+              feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            For You
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={filter === 'following'}
+            className={`overs-filter-pill ${filter === 'following' ? 'active' : ''}`}
+            onClick={() => {
+              triggerLightHaptic();
+              setFilter('following');
+              feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
+            Following
+          </button>
+        </div>
+        <button
+          type="button"
+          className="overs-mute-btn"
+          onClick={() => {
+            triggerLightHaptic();
+            setMuted((m) => !m);
+          }}
+          aria-label={muted ? 'Unmute Overs' : 'Mute Overs'}
+        >
+          {muted ? (
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M11 5L6 9H3V15H6L11 19V5Z" stroke="#FFFFFF" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M16 9.5L21 14.5M21 9.5L16 14.5" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M11 5L6 9H3V15H6L11 19V5Z" stroke="#FFFFFF" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M15.5 8.5C16.8 9.8 16.8 14.2 15.5 15.5M18.5 6C21 8.8 21 15.2 18.5 18" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          )}
+        </button>
+      </header>
+
+      {/* Vertical Snap-Scrolling Reels Feed */}
+      <div ref={feedRef} className="overs-feed">
+        {visibleOvers.map((item) => {
+          const isLiked = Boolean(likedIds[item.id]);
+          const isSaved = Boolean(savedIds[item.id]);
+          const isPaused = Boolean(pausedIds[item.id]);
+          const likeCount = item.likes + (isLiked ? 1 : 0);
+          const commentCount = (commentsMap[item.id] || []).length;
+
+          return (
+            <article key={item.id} className="overs-slide">
+              <div
+                className="overs-media-stage"
+                onClick={() => togglePause(item.id)}
+                role="button"
+                tabIndex={0}
+                aria-label={isPaused ? `Play Over by @${item.username}` : `Pause Over by @${item.username}`}
+                onKeyDown={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault();
+                    togglePause(item.id);
+                  }
+                }}
+              >
+                {item.videoUrl ? (
+                  <video
+                    ref={(el) => {
+                      if (el) videoRefs.current[item.id] = el;
+                    }}
+                    src={item.videoUrl}
+                    className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
+                    autoPlay
+                    loop
+                    playsInline
+                    muted={muted}
+                  />
+                ) : (
+                  <img
+                    src={item.media}
+                    alt={item.caption}
+                    className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
+                  />
+                )}
+                <div className="overs-gradient-top" aria-hidden="true" />
+                <div className="overs-gradient-bottom" aria-hidden="true" />
+
+                {isPaused && (
+                  <div className="overs-pause-badge" aria-hidden="true">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                      <path
+                        d="M8.5 6.4C8.5 5.65 9.33 5.2 9.96 5.6L18.4 11.2C18.96 11.57 18.96 12.43 18.4 12.8L9.96 18.4C9.33 18.8 8.5 18.35 8.5 17.6V6.4Z"
+                        fill="#FFFFFF"
+                      />
+                    </svg>
+                  </div>
+                )}
+
+                <div className="overs-progress-bar" aria-hidden="true">
+                  <div className={`overs-progress-fill ${isPaused ? 'is-paused' : ''}`} />
+                </div>
+              </div>
+
+              {/* Right Vertical Action Rail */}
+              <div className="overs-actions">
+                <button
+                  type="button"
+                  className={`overs-action-btn ${isLiked ? 'is-liked' : ''}`}
+                  onClick={() => toggleLike(item)}
+                  aria-label="Like Over"
+                >
+                  <span className="overs-action-circle">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M12 20.4C12 20.4 4 14.9 4 9.3C4 6.6 6.1 4.5 8.7 4.5C10.2 4.5 11.5 5.2 12 6.3C12.5 5.2 13.8 4.5 15.3 4.5C17.9 4.5 20 6.6 20 9.3C20 14.9 12 20.4 12 20.4Z"
+                        fill={isLiked ? '#E11D48' : 'none'}
+                        stroke={isLiked ? '#E11D48' : '#FFFFFF'}
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <span className="overs-action-count">{formatCompactCount(likeCount)}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="overs-action-btn"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setActiveCommentOverId(item.id);
+                    fetchOverCommentsFromDb(item.id).then((rows) => {
+                      if (rows.length > 0) {
+                        setCommentsMap((prev) => ({ ...prev, [item.id]: rows }));
+                      }
+                    });
+                  }}
+                  aria-label="Open comments"
+                >
+                  <span className="overs-action-circle">
+                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M12 4C7.3 4 3.5 7.3 3.5 11.4C3.5 13.3 4.3 15 5.7 16.3L4.9 19.3C4.8 19.7 5.2 20.1 5.6 19.9L8.9 18.3C9.9 18.6 10.9 18.8 12 18.8C16.7 18.8 20.5 15.5 20.5 11.4C20.5 7.3 16.7 4 12 4Z"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <span className="overs-action-count">{formatCompactCount(commentCount)}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`overs-action-btn ${isSaved ? 'is-saved' : ''}`}
+                  onClick={() => toggleSave(item.id)}
+                  aria-label="Save Over"
+                >
+                  <span className="overs-action-circle">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M6.5 4.5H17.5C18.1 4.5 18.5 4.9 18.5 5.5V19.6L12 15.8L5.5 19.6V5.5C5.5 4.9 5.9 4.5 6.5 4.5Z"
+                        fill={isSaved ? '#FFFFFF' : 'none'}
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <span className="overs-action-count">{isSaved ? 'Saved' : 'Save'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="overs-action-btn"
+                  onClick={() => handleShare(item)}
+                  aria-label="Share Over"
+                >
+                  <span className="overs-action-circle">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M4 12V19C4 19.6 4.4 20 5 20H19C19.6 20 20 19.6 20 19V12M12 4V15M12 4L8 8M12 4L16 8"
+                        stroke="#FFFFFF"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <span className="overs-action-count">Share</span>
+                </button>
+              </div>
+
+              {/* Bottom-Left Creator Overlay */}
+              <div className="overs-meta">
+                <div className="overs-creator-row">
+                  <img
+                    src={item.avatar}
+                    alt={item.displayName}
+                    className="overs-creator-avatar"
+                  />
+                  <span className="overs-creator-handle">@{item.username}</span>
+                  <span className="overs-role-badge">{item.role}</span>
+                </div>
+                <p className="overs-caption">{item.caption}</p>
+                <div className="overs-tag-row">
+                  <span className="overs-tag-pill">{item.tag}</span>
+                  <span className="overs-duration-pill">{item.duration}</span>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
+      {toastMsg && (
+        <div className="overs-toast" role="status" aria-live="polite">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Comments Sheet */}
+      {activeCommentOverId && (
+        <div
+          className="overs-comments-backdrop"
+          onClick={() => setActiveCommentOverId(null)}
+          role="presentation"
+        >
+          <div
+            className="overs-comments-sheet"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Comments"
+          >
+            <div className="sheet-handle" />
+            <div className="overs-comments-header">
+              <span>Comments ({activeComments.length})</span>
+              <button
+                type="button"
+                className="overs-comments-close"
+                onClick={() => setActiveCommentOverId(null)}
+              >
+                Done
+              </button>
+            </div>
+            <div className="overs-comments-list">
+              {activeComments.length === 0 ? (
+                <p className="overs-comments-empty">No comments yet. Start the conversation.</p>
+              ) : (
+                activeComments.map((c) => (
+                  <div key={c.id} className="overs-comment-row">
+                    <span className="overs-comment-user">@{c.user}</span>
+                    <span className="overs-comment-text">{c.text}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            <form className="overs-comment-form" onSubmit={handleAddComment}>
+              <input
+                type="text"
+                className="overs-comment-input"
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                placeholder="Add a comment..."
+              />
+              <button type="submit" className="overs-comment-send">
+                Post
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <BottomNav
+        tabs={tabs}
+        activeTab={activeTab}
+        onSelectTab={onSelectTab}
+        dark
+        floating
+      />
+    </div>
+  );
+}

@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/app.css';
 import { checkAndApplyAppUpdate } from './utils/appUpdater';
-import { initNativeShell } from './utils/nativeBridge';
+import { initNativeShell, isNativePlatform } from './utils/nativeBridge';
 
 initNativeShell();
 
@@ -12,7 +12,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('touchstart', () => {}, { passive: true });
 }
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativePlatform()) {
   window.addEventListener('load', () => {
     let refreshing = false;
 

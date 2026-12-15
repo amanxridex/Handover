@@ -69,6 +69,31 @@ export function ChatTabIcon({ active, dark = false }) {
   );
 }
 
+export function OversTabIcon({ active, dark = false }) {
+  const color = active ? (dark ? '#FFFFFF' : '#E11D48') : dark ? 'rgba(255,255,255,0.62)' : '#111827';
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect
+        x="3"
+        y="3.5"
+        width="18"
+        height="17"
+        rx="4.2"
+        stroke={color}
+        strokeWidth="2.1"
+        fill={active ? color : 'none'}
+        fillOpacity={active ? 0.14 : 0}
+      />
+      <path d="M3.5 8.5H20.5" stroke={color} strokeWidth="2" />
+      <path d="M8.5 3.8L10.5 8.3M14 3.8L16 8.3" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
+      <path
+        d="M10.3 11.55C10.3 11.12 10.77 10.85 11.14 11.08L15.15 13.53C15.5 13.74 15.5 14.26 15.15 14.47L11.14 16.92C10.77 17.15 10.3 16.88 10.3 16.45V11.55Z"
+        fill={color}
+      />
+    </svg>
+  );
+}
+
 export function SearchTabIcon({ active, dark = false }) {
   const color = active ? (dark ? '#FFFFFF' : '#E11D48') : dark ? 'rgba(255,255,255,0.62)' : '#111827';
   return (
@@ -80,6 +105,27 @@ export function SearchTabIcon({ active, dark = false }) {
         strokeWidth="2.3"
         strokeLinecap="round"
       />
+    </svg>
+  );
+}
+
+export function RoomsTabIcon({ active, dark = false }) {
+  const color = active ? (dark ? '#FFFFFF' : '#E11D48') : dark ? 'rgba(255,255,255,0.62)' : '#111827';
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect
+        x="4.5"
+        y="3.5"
+        width="15"
+        height="17"
+        rx="2.6"
+        stroke={color}
+        strokeWidth="2.1"
+        fill={active ? color : 'none'}
+        fillOpacity={active ? 0.14 : 0}
+      />
+      <path d="M12 3.5V20.5" stroke={color} strokeWidth="1.9" />
+      <circle cx="15.2" cy="12" r="1.2" fill={color} />
     </svg>
   );
 }

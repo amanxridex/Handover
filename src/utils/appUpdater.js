@@ -1,4 +1,5 @@
 /* global __APP_BUILD_VERSION__ */
+import { isNativePlatform } from './nativeBridge';
 
 let reloadScheduled = false;
 
@@ -20,7 +21,7 @@ async function forceCleanReload() {
 }
 
 export async function checkAndApplyAppUpdate() {
-  if (!import.meta.env.PROD || typeof window === 'undefined') {
+  if (!import.meta.env.PROD || typeof window === 'undefined' || isNativePlatform()) {
     return false;
   }
 

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Handover</string>
+    <string name="title_activity_main">Handover</string>
+    <string name="package_name">com.handover.app</string>
+    <string name="custom_url_scheme">com.handover.app</string>
+</resources>
