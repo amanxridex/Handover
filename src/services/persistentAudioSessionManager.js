@@ -600,7 +600,11 @@ class PersistentAudioSessionManagerImpl {
     const others = (this.state.participants || []).filter(
       (p) => p.user_id !== this.state.myUserId
     );
-    if (this.state.myRole === 'host' && others.length > 0) {
+    if (this.state.myRole === 'host') {
+      if (others.length === 0) {
+        await this.endRoomForEveryone();
+        return { ok: true };
+      }
       // Never leave a live room without an authorized host
       this._setState({
         hostLeavePromptOpen: true,
