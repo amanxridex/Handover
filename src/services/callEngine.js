@@ -44,14 +44,31 @@ export function getRtcApiBase() {
     import.meta.env.VITE_RTC_API_URL ||
     import.meta.env.VITE_RTC_API_BASE ||
     '';
-  return String(raw || '').replace(/\/+$/, '');
+  if (raw) {
+    return String(raw).replace(/\/+$/, '');
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname || '';
+    if (host.endsWith('playstax.xyz')) {
+      return 'https://rtc.playstax.xyz';
+    }
+  }
+  return '';
 }
 
-async function callBackendApi(path, { method = 'GET', body = undefined, token } = {}) {
+async function callBackendApi(
+  path,
+  { method = 'GET', body = undefined, token, timeoutMs = 4000 } = {}
+) {
   const base = getRtcApiBase();
   const url = base ? `${base}${path}` : null;
   if (!url || !token) return null;
 
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
   try {
     const res = await fetch(url, {
       method,
@@ -62,12 +79,18 @@ async function callBackendApi(path, { method = 'GET', body = undefined, token } 
         'x-session-token': token,
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: controller?.signal,
     });
+    if (res.status >= 500 || res.status === 404) {
+      return null;
+    }
     const json = await res.json().catch(() => null);
     if (!json) return null;
     return { status: res.status, ...json };
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

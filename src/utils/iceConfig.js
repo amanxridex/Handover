@@ -1,4 +1,9 @@
+import { getRtcApiBase } from '../services/callEngine';
 import { getStoredSessionToken } from '../services/profileService';
+
+const PUBLIC_STUN_FALLBACK = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+];
 
 let cachedIce = null;
 let cachedExpiresAt = 0;
@@ -10,29 +15,29 @@ export async function getHandoverIceServers({ forceRefresh = false } = {}) {
   }
 
   const token = getStoredSessionToken();
-  const base = (
-    import.meta.env.VITE_RTC_API_URL ||
-    import.meta.env.VITE_RTC_API_BASE ||
-    ''
-  ).replace(/\/+$/, '');
-  const res = await fetch(`${base}/api/rtc/ice-servers`, {
-    method: 'GET',
-    headers: {
-      ...(token ? { Authorization: `Bearer ${token}`, 'x-session-token': token } : {}),
-    },
-  });
+  const base = getRtcApiBase();
+  const candidates = base ? [`${base}/api/rtc/ice-servers`, '/api/rtc/ice-servers'] : ['/api/rtc/ice-servers'];
 
-  if (!res.ok) {
-    throw new Error('ICE_SERVERS_UNAVAILABLE');
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}`, 'x-session-token': token } : {}),
+        },
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        cachedIce = data.iceServers;
+        const ttlMs = Number(data.ttl || 3600) * 1000;
+        cachedExpiresAt = now + ttlMs;
+        return cachedIce;
+      }
+    } catch {
+      // Try next candidate
+    }
   }
 
-  const data = await res.json();
-  if (!data?.ok || !Array.isArray(data.iceServers)) {
-    throw new Error('INVALID_ICE_SERVERS_RESPONSE');
-  }
-
-  cachedIce = data.iceServers;
-  const ttlMs = Number(data.ttl || 3600) * 1000;
-  cachedExpiresAt = now + ttlMs;
-  return cachedIce;
+  return PUBLIC_STUN_FALLBACK;
 }

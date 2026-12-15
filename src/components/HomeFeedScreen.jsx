@@ -637,13 +637,15 @@ export default function HomeFeedScreen({
           ) : null}
           {posts.map((post) => (
             <article key={post.id} className="feed-card">
-              <img
-                src={post.image}
-                alt={post.headline}
-                loading="lazy"
-                decoding="async"
-                className="feed-card-img"
-              />
+              {post.image ? (
+                <img
+                  src={post.image}
+                  alt={post.headline}
+                  loading="lazy"
+                  decoding="async"
+                  className="feed-card-img"
+                />
+              ) : null}
               <div className="feed-card-scrim" aria-hidden="true" />
 
               <div className="feed-card-top">
@@ -656,10 +658,13 @@ export default function HomeFeedScreen({
                   }}
                 >
                   <img
-                    src={post.avatar}
+                    src={post.avatar || avatarDefault}
                     alt={post.authorName || post.author || 'Author'}
                     loading="lazy"
                     decoding="async"
+                    onError={(e) => {
+                      e.currentTarget.src = avatarDefault;
+                    }}
                     className="feed-author-avatar"
                   />
                   <div className="feed-author-meta">
@@ -672,6 +677,11 @@ export default function HomeFeedScreen({
                           <img
                             src={post.companyLogoUrl}
                             alt={post.companyName || 'Company badge'}
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
                             title={
                               post.companyName
                                 ? `Founder of ${post.companyName}`
