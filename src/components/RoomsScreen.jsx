@@ -515,6 +515,25 @@ export default function RoomsScreen({
     [refreshPublicRooms, showToast]
   );
 
+  const roomsSwipeHandlers = useHorizontalSwipe({
+    disabled: Boolean(
+      activeRoom ||
+        liveRoomId ||
+        createOpen ||
+        privateGate ||
+        switchCallConfirmRoom ||
+        modTarget ||
+        profileDrawerTarget ||
+        callState.incoming_request ||
+        callState.outgoing_request ||
+        callState.active_session
+    ),
+    onSwipeLeft: () => {
+      triggerLightHaptic();
+      onSelectTab?.('home');
+    },
+  });
+
   // =========================================================================
   // 0. FULL-SCREEN PRIVATE 1:1 CALL VIEW (when not minimized)
   // =========================================================================
@@ -1395,25 +1414,6 @@ export default function RoomsScreen({
       setPullDistance(0);
     }
   };
-
-  const roomsSwipeHandlers = useHorizontalSwipe({
-    disabled: Boolean(
-      activeRoom ||
-        liveRoomId ||
-        createOpen ||
-        privateGate ||
-        switchCallConfirmRoom ||
-        modTarget ||
-        profileDrawerTarget ||
-        callState.incoming_request ||
-        callState.outgoing_request ||
-        callState.active_session
-    ),
-    onSwipeLeft: () => {
-      triggerLightHaptic();
-      onSelectTab?.('home');
-    },
-  });
 
   const ptrVisible = pullDistance > 0 || isRefreshingRooms;
   const pullProgress = Math.min(1, pullDistance / PULL_THRESHOLD);
