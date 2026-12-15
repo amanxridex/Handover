@@ -23,9 +23,9 @@ const INITIAL_OVERS = [
   {
     id: 'over-1',
     feedType: 'for-you',
-    username: 'alicedesigns',
-    displayName: 'Alice Park',
-    role: 'Creator',
+    username: 'abhi',
+    displayName: 'Jass Singh',
+    role: 'Founder',
     avatar: chatAlice,
     media: creation3,
     caption: 'Behind the scenes shooting the Nike Air Max campaign in Tokyo — natural light only.',
@@ -40,9 +40,9 @@ const INITIAL_OVERS = [
   {
     id: 'over-2',
     feedType: 'following',
-    username: 'charlieclips',
-    displayName: 'Charlie Vance',
-    role: 'Creator',
+    username: 'abhi',
+    displayName: 'Jass Singh',
+    role: 'Founder',
     avatar: chatCharlie,
     media: feedPillowFight,
     caption: 'Weekend studio chaos turning a 60-second brand brief into a viral Over.',
@@ -56,8 +56,8 @@ const INITIAL_OVERS = [
   {
     id: 'over-3',
     feedType: 'for-you',
-    username: 'bellastudio',
-    displayName: 'Bella Cruz',
+    username: 'abhi',
+    displayName: 'Jass Singh',
     role: 'Founder',
     avatar: chatBella,
     media: creation5,
@@ -72,9 +72,9 @@ const INITIAL_OVERS = [
   {
     id: 'over-4',
     feedType: 'following',
-    username: 'jacob_m',
-    displayName: 'Jacob Miller',
-    role: 'Creator',
+    username: 'abhi',
+    displayName: 'Jass Singh',
+    role: 'Founder',
     avatar: avatarJacob,
     media: feedWarmPost,
     caption: 'Golden hour test reel for Starbucks Reserve — handheld 50mm.',
@@ -86,8 +86,8 @@ const INITIAL_OVERS = [
   {
     id: 'over-5',
     feedType: 'for-you',
-    username: 'david.k',
-    displayName: 'David Kim',
+    username: 'abhi',
+    displayName: 'Jass Singh',
     role: 'Founder',
     avatar: chatDavid,
     media: creation4,
@@ -100,9 +100,9 @@ const INITIAL_OVERS = [
   {
     id: 'over-6',
     feedType: 'for-you',
-    username: 'alicedesigns',
-    displayName: 'Alice Park',
-    role: 'Creator',
+    username: 'abhi',
+    displayName: 'Jass Singh',
+    role: 'Founder',
     avatar: chatAlice,
     media: creation6,
     caption: 'Quick transition cut from storyboard to final delivery.',
@@ -126,12 +126,11 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   const [likedIds, setLikedIds] = useState({});
   const [savedIds, setSavedIds] = useState({});
   const [pausedIds, setPausedIds] = useState({});
-  const [muted, setMuted] = useState(true);
-  const allOvers = [
-    ...extraOvers,
-    ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id)),
-    ...INITIAL_OVERS,
-  ];
+  const [muted, setMuted] = useState(false);
+  const allOvers =
+    dbOvers.length > 0
+      ? [...extraOvers, ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id))]
+      : [...extraOvers, ...INITIAL_OVERS];
   const [commentsMap, setCommentsMap] = useState(() =>
     Object.fromEntries(INITIAL_OVERS.map((item) => [item.id, item.comments]))
   );
@@ -140,18 +139,58 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   const [toastMsg, setToastMsg] = useState('');
   const feedRef = useRef(null);
   const videoRefs = useRef({});
+  const [activeSlideId, setActiveSlideId] = useState(null);
 
   useEffect(() => {
     let active = true;
     fetchOversFeed().then((rows) => {
       if (active && rows.length > 0) {
         setDbOvers(rows);
+        setActiveSlideId((prev) => prev || rows[0].id);
       }
     });
     return () => {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const root = feedRef.current;
+    if (!root) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+            const slideId = entry.target.getAttribute('data-over-id');
+            if (slideId) setActiveSlideId(slideId);
+          }
+        }
+      },
+      { root, threshold: 0.6 }
+    );
+    const slides = root.querySelectorAll('[data-over-id]');
+    slides.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [allOvers.length, filter]);
+
+  useEffect(() => {
+    Object.entries(videoRefs.current).forEach(([id, videoEl]) => {
+      if (!videoEl) return;
+      videoEl.muted = muted;
+      videoEl.volume = 1;
+      if (id === activeSlideId && !pausedIds[id]) {
+        videoEl.play().catch(() => {
+          if (!videoEl.muted) {
+            videoEl.muted = true;
+            setMuted(true);
+            videoEl.play().catch(() => {});
+          }
+        });
+      } else {
+        videoEl.pause();
+      }
+    });
+  }, [activeSlideId, pausedIds, muted]);
 
   const visibleOvers =
     filter === 'following'
@@ -187,6 +226,8 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
       const nextPaused = !prev[id];
       const videoEl = videoRefs.current[id];
       if (videoEl) {
+        videoEl.muted = muted;
+        videoEl.volume = 1;
         if (nextPaused) videoEl.pause();
         else videoEl.play().catch(() => {});
       }
@@ -263,7 +304,18 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
           className="overs-mute-btn"
           onClick={() => {
             triggerLightHaptic();
-            setMuted((m) => !m);
+            setMuted((m) => {
+              const nextMuted = !m;
+              const activeEl = activeSlideId ? videoRefs.current[activeSlideId] : null;
+              if (activeEl) {
+                activeEl.muted = nextMuted;
+                activeEl.volume = 1;
+                if (!nextMuted && activeEl.paused && !pausedIds[activeSlideId]) {
+                  activeEl.play().catch(() => {});
+                }
+              }
+              return nextMuted;
+            });
           }}
           aria-label={muted ? 'Unmute Overs' : 'Mute Overs'}
         >
@@ -291,7 +343,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
           const commentCount = (commentsMap[item.id] || []).length;
 
           return (
-            <article key={item.id} className="overs-slide">
+            <article key={item.id} data-over-id={item.id} className="overs-slide">
               <div
                 className="overs-media-stage"
                 onClick={() => togglePause(item.id)}
@@ -312,9 +364,9 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                     }}
                     src={item.videoUrl}
                     className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
-                    autoPlay
                     loop
                     playsInline
+                    preload="metadata"
                     muted={muted}
                   />
                 ) : (
@@ -437,7 +489,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
               <div className="overs-meta">
                 <div className="overs-creator-row">
                   <img
-                    src={item.avatar}
+                    src={item.avatar || avatarJacob}
                     alt={item.displayName}
                     className="overs-creator-avatar"
                   />

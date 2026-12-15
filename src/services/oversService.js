@@ -52,8 +52,41 @@ export async function fetchOversFeed() {
   }
 }
 
+async function tryUploadToR2(file, actorId) {
+  try {
+    const presignRes = await fetch('/api/overs-upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: file.name || 'over.mp4',
+        contentType: file.type || 'video/mp4',
+        actorId,
+      }),
+    });
+    if (!presignRes.ok) return null;
+    const presign = await presignRes.json();
+    if (!presign?.ok || !presign.uploadUrl || !presign.publicUrl) return null;
+
+    const putRes = await fetch(presign.uploadUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+      },
+      body: file,
+    });
+    if (!putRes.ok) return null;
+    return { publicUrl: presign.publicUrl, persisted: true };
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadOverMedia(file, actorId = 'guest') {
   if (!file) throw new Error('No media file selected.');
+
+  const r2Result = await tryUploadToR2(file, actorId);
+  if (r2Result) return r2Result;
+
   const fallbackUrl = URL.createObjectURL(file);
   if (!isSupabaseConfigured || !supabase) {
     return { publicUrl: fallbackUrl, persisted: false };

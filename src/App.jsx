@@ -152,10 +152,14 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     if (path === '/signup' || path === '/onboarding/profile') {
       return { ...base, flowStep: 'setup' };
     }
-    if (path === '/onboarding/role') return { ...base, flowStep: 'role', roleSubStep: 'role' };
-    if (path === '/onboarding/founder') return { ...base, flowStep: 'role', roleSubStep: 'founder-1' };
-    if (path === '/onboarding/founder/details') return { ...base, flowStep: 'role', roleSubStep: 'founder-2' };
-    if (path === '/onboarding/creator') return { ...base, flowStep: 'role', roleSubStep: 'creator-1' };
+    if (
+      path === '/onboarding/role' ||
+      path === '/onboarding/founder' ||
+      path === '/onboarding/founder/details' ||
+      path === '/onboarding/creator'
+    ) {
+      return { ...base, flowStep: 'setup' };
+    }
     return base;
   }
   if (path === '/create-post') {
@@ -294,6 +298,7 @@ export default function App() {
   const [notificationsOpen, setNotificationsOpen] = useState(
     initialRouteSnap.notificationsOpen
   );
+  const [searchPageOpen, setSearchPageOpen] = useState(false);
   const [foundersOpen, setFoundersOpen] = useState(
     Boolean(initialRouteSnap.foundersOpen)
   );
@@ -918,14 +923,31 @@ export default function App() {
     goBackInHistory();
   };
 
-  const handleSetupComplete = (data) => {
+  const handleSetupComplete = async (data) => {
     setSetupError('');
     setSetupData(data);
     if (data.name) {
       setSelectedUser((prev) => ({ ...prev, name: data.name }));
     }
-    setRoleSubStep('role');
-    setFlowStep('role');
+    const defaultRole = { role: 'creator', contentTypes: [] };
+    setRoleDetails(defaultRole);
+
+    const result = await saveOnboardedProfile({
+      setupData: data,
+      roleDetails: defaultRole,
+    });
+
+    if (result?.error === 'USERNAME_TAKEN') {
+      setSetupError(
+        `@${data.username} was already claimed — please choose a different username.`
+      );
+      return;
+    }
+
+    if (result?.profile?.id) {
+      setProfileId(result.profile.id);
+    }
+    enterHomeFeedRoot();
   };
 
   const enterHomeFeedRoot = () => {
@@ -1377,6 +1399,124 @@ export default function App() {
               setActiveTab('chat');
             }}
           />
+        ) : activeTab === 'home' && searchPageOpen ? (
+          <div className="screen-content">
+            <header className="top-bar">
+              <button
+                type="button"
+                className="back-btn top-back-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setSearchQuery('');
+                  setSearchPageOpen(false);
+                }}
+                aria-label="Go back"
+              >
+                <BackTriangleIcon />
+              </button>
+
+              <label
+                className="search-box top-search-box"
+                aria-label="Search people by name or username"
+              >
+                <SearchIcon />
+                <input
+                  type="search"
+                  className="search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search people by name or @username"
+                  autoFocus
+                />
+              </label>
+            </header>
+
+            <section className="hero-header">
+              <p className="partner-count">142 partners earning miles</p>
+              <h1 className="screen-title">Brands</h1>
+            </section>
+
+            <section className="collage-stage" aria-hidden={Boolean(searchQuery.trim())}>
+              <img
+                src={heroCollage}
+                alt="Gaming, live entertainment ticket, and bowling partner rewards"
+                className="collage-image"
+              />
+
+              {searchQuery.trim() && (
+                <div className="search-results-sheet" role="region" aria-label="Search results">
+                  <div className="search-results-header">
+                    <span>
+                      {searchingUsers
+                        ? 'Searching...'
+                        : `${searchedUsers.length} matching ${
+                            searchedUsers.length === 1 ? 'person' : 'people'
+                          }`}
+                    </span>
+                    <button
+                      type="button"
+                      className="clear-search-btn"
+                      onClick={() => setSearchQuery('')}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  {searchingUsers && searchedUsers.length === 0 ? (
+                    <div className="search-result-cat">Searching users...</div>
+                  ) : searchedUsers.length > 0 ? (
+                    searchedUsers.map((person) => (
+                      <button
+                        key={person.id}
+                        type="button"
+                        className="search-result-row search-user-row"
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setSearchPageOpen(false);
+                          setTransitionMode('push');
+                          setViewedUserObj(person);
+                          setViewedUsername(person.username);
+                          setActiveTab('search');
+                        }}
+                      >
+                        <div className="search-user-left">
+                          <img
+                            src={person.avatar || avatarDefault}
+                            alt={person.fullName}
+                            className="search-user-avatar"
+                          />
+                          <div className="search-user-meta">
+                            <div className="search-result-brand">
+                              {person.fullName}
+                            </div>
+                            <div className="search-result-cat">
+                              @{person.username}
+                              {person.companyName ? ` · ${person.companyName}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="search-result-rate">
+                          {person.role === 'founder' ? 'Founder' : 'Creator'}
+                        </span>
+                      </button>
+                    ))
+                  ) : (
+                    <div className="search-result-cat">
+                      No people matched &ldquo;{searchQuery}&rdquo;.
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <BottomNav
+              tabs={TABS}
+              activeTab={activeTab}
+              onSelectTab={(tabId) => {
+                setSearchPageOpen(false);
+                handleTabSelect(tabId);
+              }}
+            />
+          </div>
         ) : activeTab === 'home' && notificationsOpen ? (
           <NotificationsScreen
             notifications={notifications}
@@ -1458,6 +1598,10 @@ export default function App() {
               setTransitionMode('push');
               setNotificationsOpen(true);
             }}
+            onOpenSearch={() => {
+              setTransitionMode('push');
+              setSearchPageOpen(true);
+            }}
             onOpenFounders={() => {
               setTransitionMode('push');
               setFoundersOpen(true);
@@ -1479,7 +1623,20 @@ export default function App() {
               setTransitionMode('push');
               setCreatePage('deal');
             }}
-            onOpenProfile={() => handleTabSelect('profile')}
+            onOpenProfile={(username) => {
+              if (typeof username === 'string' && username.trim()) {
+                if (username.toLowerCase() === setupData.username?.toLowerCase()) {
+                  handleTabSelect('profile');
+                } else {
+                  setTransitionMode('push');
+                  setViewedUserObj(null);
+                  setViewedUsername(username);
+                  setActiveTab('search');
+                }
+                return;
+              }
+              handleTabSelect('profile');
+            }}
             activeCommentsPostId={activeCommentsPostId}
             onOpenComments={(postId) => setActiveCommentsPostId(String(postId))}
             onCloseComments={goBackInHistory}

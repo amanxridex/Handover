@@ -9,3 +9,4 @@ dist/
 .vercel
 public/overs/
 scripts/scrape_overs.log
+__pycache__/

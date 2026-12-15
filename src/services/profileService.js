@@ -198,6 +198,7 @@ export async function saveOnboardedProfile({ setupData, roleDetails }) {
       name: setupData.name.trim(),
       username: cleanUsername,
       avatar: setupData.avatar || '',
+      phone: setupData.phone || '',
     },
     roleDetails,
     updatedAt: new Date().toISOString(),
@@ -247,11 +248,18 @@ export async function saveOnboardedProfile({ setupData, roleDetails }) {
     const row = Array.isArray(data) ? data[0] : data;
     if (row?.id && row?.session_token) {
       setStoredSessionToken(row.session_token);
+      if (setupData.phone) {
+        await supabase
+          .from('profiles')
+          .update({ phone: setupData.phone })
+          .eq('id', row.id);
+      }
       const synced = mapDbRowToRecord(
         row,
         localProfile.setupData.avatar,
         roleDetails.companyLogoUrl
       );
+      synced.setupData.phone = setupData.phone || row.phone || '';
       persistLocalProfile(synced);
       return { profile: synced };
     }

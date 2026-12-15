@@ -17,6 +17,7 @@ import {
   triggerSuccessHaptic,
 } from '../utils/nativeBridge';
 import { playNotificationSound } from '../services/soundService';
+import BadgesPage from './BadgesPage';
 import { BackTriangleIcon, SearchIcon } from './Icons';
 import PasscodeLockScreen from './PasscodeLockScreen';
 
@@ -241,7 +242,8 @@ export default function SettingsScreen({
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
-  const [activeSheet, setActiveSheet] = useState(null); // null | edit-profile | passcode | plan | badges | preferences | privacy | support | feedback | language
+  const [activeSheet, setActiveSheet] = useState(null); // null | edit-profile | passcode | plan | preferences | privacy | support | feedback | language
+  const [badgesPageOpen, setBadgesPageOpen] = useState(false);
   const [passcodeSetupOpen, setPasscodeSetupOpen] = useState(false);
   const [pendingBioEnable, setPendingBioEnable] = useState(false);
   const [osNotifPerm, setOsNotifPerm] = useState(() => getNotificationPermission());
@@ -422,6 +424,16 @@ export default function SettingsScreen({
   const currentPlanLabel =
     PLAN_OPTIONS.find((p) => p.id === settings.planTier)?.name || 'Starter Free';
 
+  if (badgesPageOpen) {
+    return (
+      <BadgesPage
+        showBadges={settings.showBadges}
+        onToggleShowBadges={(val) => onUpdateSettings({ showBadges: val })}
+        onBack={() => setBadgesPageOpen(false)}
+      />
+    );
+  }
+
   return (
     <section className="settings-screen" aria-label="Settings">
       <div className="settings-glow" aria-hidden="true" />
@@ -595,7 +607,7 @@ export default function SettingsScreen({
               className="settings-row"
               onClick={() => {
                 triggerLightHaptic();
-                setActiveSheet('badges');
+                setBadgesPageOpen(true);
               }}
             >
               <span className="settings-row-icon">

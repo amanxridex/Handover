@@ -6,6 +6,21 @@ import { compressImageFile } from '../utils/imageCompress';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import { BackTriangleIcon } from './Icons';
 
+const COUNTRY_CODES = [
+  { code: '+91', label: '🇮🇳 +91' },
+  { code: '+1', label: '🇺🇸 +1' },
+  { code: '+44', label: '🇬🇧 +44' },
+  { code: '+65', label: '🇸🇬 +65' },
+  { code: '+971', label: '🇦🇪 +971' },
+  { code: '+61', label: '🇦🇺 +61' },
+  { code: '+49', label: '🇩🇪 +49' },
+  { code: '+33', label: '🇫🇷 +33' },
+  { code: '+81', label: '🇯🇵 +81' },
+  { code: '+82', label: '🇰🇷 +82' },
+  { code: '+62', label: '🇮🇩 +62' },
+  { code: '+55', label: '🇧🇷 +55' },
+];
+
 export default function ProfileSetupScreen({
   initialData,
   initialError,
@@ -17,6 +32,8 @@ export default function ProfileSetupScreen({
   const [avatarSrc, setAvatarSrc] = useState(initialData?.avatar || avatarDefault);
   const [fullName, setFullName] = useState(initialData?.name || '');
   const [username, setUsername] = useState(initialData?.username || '');
+  const [countryCode, setCountryCode] = useState('+91');
+  const [phoneNumber, setPhoneNumber] = useState(initialData?.phone || '');
   const [password, setPassword] = useState(initialData?.password || '');
   const [showPassword, setShowPassword] = useState(false);
   const [checkStatus, setCheckStatus] = useState('idle'); // idle | invalid | checking | available | taken
@@ -97,6 +114,11 @@ export default function ProfileSetupScreen({
       setErrorMsg('That username is already taken — choose another one');
       return;
     }
+    const cleanDigits = phoneNumber.replace(/\D/g, '');
+    if (cleanDigits.length < 7) {
+      setErrorMsg('Enter a valid phone number');
+      return;
+    }
     if (!password || password.length < 6) {
       setErrorMsg('Create a password with at least 6 characters');
       return;
@@ -104,20 +126,25 @@ export default function ProfileSetupScreen({
 
     setSubmitting(true);
     const stillAvailable = await checkUsernameAvailable(username);
-    setSubmitting(false);
 
     if (!stillAvailable) {
+      setSubmitting(false);
       setCheckStatus('taken');
       setErrorMsg(`@${username} was just taken — please pick another username`);
       return;
     }
 
-    onComplete({
-      name: fullName.trim(),
-      username,
-      avatar: avatarSrc,
-      password,
-    });
+    try {
+      await onComplete({
+        name: fullName.trim(),
+        username,
+        avatar: avatarSrc,
+        phone: `${countryCode}${cleanDigits}`,
+        password,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -318,6 +345,39 @@ export default function ProfileSetupScreen({
           </div>
 
           <div className="setup-field-group">
+            <label htmlFor="setup-phone" className="setup-label">
+              Phone number
+            </label>
+            <div className="setup-phone-row">
+              <select
+                aria-label="Country code"
+                className="setup-country-select"
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+              >
+                {COUNTRY_CODES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                id="setup-phone"
+                type="tel"
+                inputMode="tel"
+                className="setup-input setup-phone-input"
+                placeholder="98765 43210"
+                value={phoneNumber}
+                onChange={(e) => {
+                  setPhoneNumber(e.target.value.replace(/[^\d\s-]/g, '').slice(0, 16));
+                  setErrorMsg('');
+                }}
+                autoComplete="tel-national"
+              />
+            </div>
+          </div>
+
+          <div className="setup-field-group">
             <label htmlFor="setup-password" className="setup-label">
               Create password
             </label>
@@ -359,7 +419,7 @@ export default function ProfileSetupScreen({
             disabled={submitting}
           >
             <span className="onboarding-next-label">
-              {submitting ? 'Checking...' : 'Continue'}
+              {submitting ? 'Saving...' : 'Done'}
             </span>
           </button>
 

@@ -30,6 +30,7 @@ import {
   CloseXIcon,
   CommentBubbleIcon,
   HeartIcon,
+  SearchIcon,
 } from './Icons';
 
 const STORY_CAPSULES = [
@@ -102,6 +103,7 @@ export default function HomeFeedScreen({
   currentUser,
   unreadNotifications,
   onOpenNotifications,
+  onOpenSearch,
   onOpenFounders,
   onOpenCreators,
   onOpenCreatePost,
@@ -498,20 +500,34 @@ export default function HomeFeedScreen({
             )}
           </div>
 
-          <button
-            type="button"
-            className="feed-icon-btn"
-            onClick={() => {
-              triggerLightHaptic();
-              onOpenNotifications();
-            }}
-            aria-label={`Notifications (${unreadNotifications} unread)`}
-          >
-            <BellIcon />
-            {unreadNotifications > 0 && (
-              <span className="feed-notif-badge">{unreadNotifications}</span>
-            )}
-          </button>
+          <div className="feed-header-actions">
+            <button
+              type="button"
+              className="feed-icon-btn"
+              onClick={() => {
+                triggerLightHaptic();
+                onOpenSearch?.();
+              }}
+              aria-label="Search people"
+            >
+              <SearchIcon />
+            </button>
+
+            <button
+              type="button"
+              className="feed-icon-btn"
+              onClick={() => {
+                triggerLightHaptic();
+                onOpenNotifications();
+              }}
+              aria-label={`Notifications (${unreadNotifications} unread)`}
+            >
+              <BellIcon />
+              {unreadNotifications > 0 && (
+                <span className="feed-notif-badge">{unreadNotifications}</span>
+              )}
+            </button>
+          </div>
         </header>
 
         {/* Double-Avatar Story Capsules */}
