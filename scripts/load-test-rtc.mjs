@@ -7,7 +7,7 @@
  *   node scripts/load-test-rtc.mjs --http http://127.0.0.1:4000 --ws ws://127.0.0.1:4000/ws --clients 25
  */
 
-import { WebSocket } from '../services/rtc-server/node_modules/ws/index.js';
+import WebSocket from '../services/rtc-server/node_modules/ws/index.js';
 
 const args = process.argv.slice(2);
 function getArg(name, fallback) {
