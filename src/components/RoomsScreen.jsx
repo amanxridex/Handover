@@ -387,6 +387,8 @@ export default function RoomsScreen({
         roomId: room.id,
         userId: currentUser?.id,
         forceEndCall,
+        roomPreview: room,
+        currentUser,
       });
       if (res?.requiresConfirmation === 'ACTIVE_CALL') {
         setSwitchCallConfirmRoom(room);

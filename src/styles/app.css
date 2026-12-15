@@ -9893,6 +9893,13 @@ button,
   font-family: inherit;
 }
 
+.rooms-row:active,
+.rooms-row.is-pressed {
+  transform: scale(0.985);
+  background: rgba(15, 23, 42, 0.06);
+  opacity: 0.88;
+}
+
 .rooms-row:last-child {
   border-bottom: none;
 }

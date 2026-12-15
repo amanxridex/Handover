@@ -336,7 +336,13 @@ class PersistentAudioSessionManagerImpl {
   // =========================================================================
   // AUDIO ROOMS: JOIN, SYNC, ROLE-GATED CONTROLS, HOST LEAVE, END
   // =========================================================================
-  async joinRoomSession({ roomId, userId, forceEndCall = false }) {
+  async joinRoomSession({
+    roomId,
+    userId,
+    forceEndCall = false,
+    roomPreview = null,
+    currentUser = null,
+  }) {
     if (!roomId || !userId) throw new Error('INVALID_ROOM_SESSION');
 
     // Already connected to this exact room -> restore without reconnecting
@@ -369,15 +375,85 @@ class PersistentAudioSessionManagerImpl {
       await this.endPrivateCallSession('switched_to_room');
     }
 
-    await joinAudioRoom(roomId);
-    const data = await getAudioRoomState(roomId);
-    await this._activateRoomSession({
-      roomId,
-      userId,
-      initialData: data,
-      minimized: false,
-    });
-    return { ok: true };
+    // Instant optimistic room entry so the room opens on tap (0ms)
+    if (roomPreview && (roomPreview.visibility !== 'private' || roomPreview.host_id === userId)) {
+      const previewType =
+        roomPreview.visibility === 'private'
+          ? SESSION_TYPES.PRIVATE_ROOM
+          : SESSION_TYPES.PUBLIC_ROOM;
+      const myRole = roomPreview.host_id === userId ? 'host' : 'listener';
+      const optimisticParticipants = [];
+      if (roomPreview.host_id) {
+        optimisticParticipants.push({
+          user_id: roomPreview.host_id,
+          role: 'host',
+          is_muted: true,
+          is_speaking: false,
+          full_name: roomPreview.host_name || 'Host',
+          username: roomPreview.host_username || 'host',
+          avatar_url: roomPreview.host_avatar || '',
+        });
+      }
+      if (userId !== roomPreview.host_id) {
+        optimisticParticipants.push({
+          user_id: userId,
+          role: 'listener',
+          is_muted: true,
+          is_speaking: false,
+          full_name: currentUser?.fullName || 'You',
+          username: currentUser?.username || 'you',
+          avatar_url: currentUser?.avatar || '',
+        });
+      }
+      this._setState({
+        sessionId: `room:${roomId}`,
+        sessionType: previewType,
+        connectionState: SESSION_STATES.CONNECTING,
+        roomId,
+        roomName: roomPreview.name || 'Audio Room',
+        roomCode: roomPreview.room_code || '',
+        roomVisibility: roomPreview.visibility || 'public',
+        roomData: {
+          room: roomPreview,
+          my_role: myRole,
+          my_muted: true,
+          participants: optimisticParticipants,
+          join_requests: [],
+          speaker_requests: [],
+          my_speaker_request: null,
+        },
+        participants: optimisticParticipants,
+        participantCount: optimisticParticipants.length || roomPreview.participant_count || 1,
+        callId: null,
+        callData: null,
+        myUserId: userId,
+        myRole,
+        micMuted: true,
+        playbackMuted: false,
+        speakerState: 'speaker',
+        startedAtMs: Date.now(),
+        minimized: false,
+        hostLeavePromptOpen: false,
+        errorMsg: '',
+      });
+    }
+
+    try {
+      await joinAudioRoom(roomId);
+      const data = await getAudioRoomState(roomId);
+      await this._activateRoomSession({
+        roomId,
+        userId,
+        initialData: data,
+        minimized: false,
+      });
+      return { ok: true };
+    } catch (err) {
+      if (roomPreview) {
+        this._finalizeRoomLocalCleanup();
+      }
+      throw err;
+    }
   }
 
   async _activateRoomSession({
