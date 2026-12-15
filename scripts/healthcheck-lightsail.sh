@@ -2,7 +2,15 @@
 set -euo pipefail
 
 echo "Checking Docker container status..."
-docker compose -f docker-compose.lightsail.yml ps
+ENV_ARGS=()
+if [ -f ".env.lightsail" ]; then
+  ENV_ARGS=(--env-file .env.lightsail)
+fi
+DOCKER_CMD="docker"
+if ! docker info >/dev/null 2>&1; then
+  DOCKER_CMD="sudo docker"
+fi
+$DOCKER_CMD compose "${ENV_ARGS[@]}" -f docker-compose.lightsail.yml ps
 
 echo "Checking rtc-server /health..."
 curl -fsS http://127.0.0.1:4000/health

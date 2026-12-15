@@ -3,8 +3,8 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends python3 build-essential wget && rm -rf /var/lib/apt/lists/*
 
-COPY services/rtc-server/package.json ./services/rtc-server/package.json
-RUN cd services/rtc-server && npm install --omit=dev
+COPY services/rtc-server/package.json ./package.json
+RUN npm install --omit=dev
 
 COPY packages ./packages
 COPY api ./api
