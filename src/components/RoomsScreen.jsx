@@ -425,11 +425,19 @@ export default function RoomsScreen({
       setRoomName('');
       setRoomVisibility('public');
       setCreateOpen(false);
-      await refreshPublicRooms();
+      refreshPublicRooms({ force: true }).catch(() => {});
       await persistentAudioSessionManager.joinRoomSession({
         roomId: created.id,
         userId: currentUser?.id,
         forceEndCall: true,
+        roomPreview: {
+          ...created,
+          host_name: currentUser?.fullName || 'You',
+          host_username: currentUser?.username || 'you',
+          host_avatar: currentUser?.avatar || '',
+          participant_count: 1,
+        },
+        currentUser,
       });
     } catch (err) {
       setCreateError(err?.message || 'Sign in to create a live audio room.');
