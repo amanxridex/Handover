@@ -38,11 +38,11 @@ export default async function handler(req, res) {
       } else if (typeof tag === 'string' && tag.startsWith('chat:')) {
         const [a, b] = tag.slice('chat:'.length).split(':').map((s) => s.trim()).filter(Boolean);
         if (a && b) {
-          const pair = [a, b].sort().join(':');
+          const sorted = [a, b].sort();
           keysToDelete.push(
             `handover:dm:threads:v1:${a}`,
             `handover:dm:threads:v1:${b}`,
-            `handover:dm:pair:v1:${pair}`
+            `handover:dm:thread:v1:${sorted[0]}:${sorted[1]}`
           );
         }
       }

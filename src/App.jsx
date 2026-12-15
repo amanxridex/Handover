@@ -61,7 +61,10 @@ import {
   subscribeRealtimeChannel,
 } from './services/notificationsService';
 import { fetchFeedPosts } from './services/feedService';
-import { fetchMyDirectThreads } from './services/chatService';
+import {
+  fetchMyDirectThreads,
+  preloadDirectThreadsMessages,
+} from './services/chatService';
 import { fetchOversFeed } from './services/oversService';
 import { listPublicAudioRooms } from './services/audioRoomsService';
 import { fetchBrandDeals } from './services/dealsService';
@@ -639,12 +642,15 @@ export default function App() {
     fetchFeedPosts().catch(() => {});
   }, [alreadyOnboarded]);
 
-  // Idle prefetch slim tabs so switching to Overs, Rooms, Deals, Founders, or Creators is instant
+  // Idle prefetch slim tabs & top chat histories so switching screens or opening chats is instant
   useEffect(() => {
     if (flowStep !== 'main' || showSplash || !profileId) return undefined;
     const t1 = setTimeout(() => {
       fetchOversFeed({ limit: 15 }).catch(() => {});
       listPublicAudioRooms().catch(() => {});
+      fetchMyDirectThreads()
+        .then((threads) => preloadDirectThreadsMessages(threads, 6))
+        .catch(() => {});
     }, 1200);
     const t2 = setTimeout(() => {
       fetchBrandDeals().catch(() => {});

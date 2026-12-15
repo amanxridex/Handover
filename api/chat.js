@@ -114,7 +114,7 @@ export default async function handler(req, res) {
 
     return respondWithRedisCache(req, res, {
       key: getThreadPairKey(actor.id, peerId),
-      ttlSeconds: 15,
+      ttlSeconds: 45,
       loader: async () => {
         const { data, error } = await supabase.rpc('get_direct_messages', {
           p_session_token: sessionToken,
@@ -136,7 +136,7 @@ export default async function handler(req, res) {
 
   return respondWithRedisCache(req, res, {
     key: `handover:dm:threads:v1:${actor.id}`,
-    ttlSeconds: 20,
+    ttlSeconds: 45,
     loader: async () => {
       const { data, error } = await supabase.rpc('get_my_direct_threads', {
         p_session_token: sessionToken,

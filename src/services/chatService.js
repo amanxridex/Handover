@@ -104,7 +104,7 @@ function mapDirectMessagesPayload(data) {
   return { peer, messages };
 }
 
-async function fetchChatApi(path, token, { force = false, timeoutMs = 8000 } = {}) {
+async function fetchChatApi(path, token, { force = false, timeoutMs = 3500 } = {}) {
   if (!import.meta.env.PROD || typeof window === 'undefined' || !token) {
     return null;
   }
@@ -144,6 +144,17 @@ export function getCachedDirectThreads() {
 export function getCachedDirectMessages(peerId) {
   if (!isUuid(peerId)) return null;
   return getCachedValue(`chat:thread:${peerId}`);
+}
+
+export function preloadDirectThreadsMessages(threads, maxCount = 6) {
+  if (!Array.isArray(threads) || threads.length === 0) return;
+  const targets = threads
+    .filter((t) => t?.id && isUuid(t.id) && !getCachedDirectMessages(t.id))
+    .slice(0, maxCount);
+  if (targets.length === 0) return;
+  Promise.allSettled(
+    targets.map((t) => fetchDirectMessages(t.id, { force: false }))
+  ).catch(() => {});
 }
 
 export async function fetchMyDirectThreads({ force = false } = {}) {

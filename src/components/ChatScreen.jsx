@@ -8,6 +8,7 @@ import {
   getCachedDirectMessages,
   getCachedDirectThreads,
   isUuid,
+  preloadDirectThreadsMessages,
   sendDirectMessage,
 } from '../services/chatService';
 import { subscribeRealtimeChannel } from '../services/realtimeService';
@@ -129,12 +130,19 @@ export default function ChatScreen({
         const dbIds = new Set(dbThreads.map((t) => t.id));
         const normalizedDb = dbThreads.map((t) => {
           const existing = prevById.get(t.id);
+          const cachedThread = !existing?.messages?.length
+            ? getCachedDirectMessages(t.id)
+            : null;
           return {
             ...t,
             avatar: t.avatar || avatarDefault,
-            messages: existing?.messages || [],
+            messages: existing?.messages?.length
+              ? existing.messages
+              : cachedThread?.messages || [],
           };
         });
+
+        preloadDirectThreadsMessages(dbThreads, 6);
 
         // Keep unsent activePeer at top if user just navigated via "Message" button
         const unsentPeer =
