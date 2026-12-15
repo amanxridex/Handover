@@ -91,6 +91,7 @@ import { playNotificationSound } from './services/soundService';
 import {
   acceptVoiceCall,
   CALL_TERMINAL_STATES,
+  cancelVoiceCall,
   declineVoiceCall,
   formatCallStatusLabel,
   initiateVoiceCall,
@@ -326,6 +327,7 @@ export default function App() {
   const [callTerminalText, setCallTerminalText] = useState('');
   const [callNoticeToast, setCallNoticeToast] = useState('');
   const callTerminalTimerRef = useRef(null);
+  const cancelledPendingCallRef = useRef(false);
   const [activeCommentsPostId, setActiveCommentsPostId] = useState(
     initialRouteSnap.activeCommentsPostId || null
   );
@@ -769,13 +771,42 @@ export default function App() {
         showCallToast('You are already in an active call.');
         return;
       }
+
+      // Open calling UI immediately at 0ms while initiate_voice_call runs
+      cancelledPendingCallRef.current = false;
+      setCallTerminalText('');
+      setCallMinimized(false);
+      setActiveVoiceCall({
+        id: 'pending-call',
+        call_id: 'pending-call',
+        caller_id: profileId,
+        receiver_id: peer.id,
+        state: 'INITIATED',
+        origin_type: opts.originType || 'CHAT',
+        origin_room_id: opts.originRoomId || null,
+        receiver_name: peer.name || peer.fullName || 'Handover Member',
+        receiver_username: peer.username || '',
+        receiver_avatar: peer.avatar || '',
+        expires_at: new Date(Date.now() + 30000).toISOString(),
+      });
+
       const res = await initiateVoiceCall({
         receiverId: peer.id,
         originType: opts.originType || 'CHAT',
         originRoomId: opts.originRoomId || null,
       });
 
+      if (cancelledPendingCallRef.current) {
+        if (res?.ok && res?.call?.id) {
+          cancelVoiceCall(res.call.id).catch(() => {});
+        }
+        return;
+      }
+
       if (!res?.ok) {
+        setActiveVoiceCall((prev) =>
+          prev?.id === 'pending-call' ? null : prev
+        );
         if (res?.error === 'USER_BUSY') {
           if (res.call) {
             setActiveVoiceCall(res.call);
@@ -2165,6 +2196,7 @@ export default function App() {
               }}
               onCallUpdated={(updated) => setActiveVoiceCall(updated)}
               onCallClosed={() => {
+                cancelledPendingCallRef.current = true;
                 if (callTerminalTimerRef.current) {
                   clearTimeout(callTerminalTimerRef.current);
                   callTerminalTimerRef.current = null;

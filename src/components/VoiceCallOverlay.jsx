@@ -7,6 +7,7 @@ import {
   declineVoiceCall,
   formatCallStatusLabel,
 } from '../services/callEngine';
+import { stopAllCallSounds } from '../services/soundService';
 import {
   persistentAudioSessionManager,
   SESSION_STATES,
@@ -167,33 +168,31 @@ export default function VoiceCallOverlay({
     }
   };
 
-  const handleDecline = async () => {
+  const handleDecline = () => {
     if (busyAction) return;
     setBusyAction(true);
     triggerLightHaptic();
-    try {
-      await declineVoiceCall(call.id || call.call_id, 'declined');
-    } finally {
-      setBusyAction(false);
-      onCallClosed?.();
+    stopAllCallSounds();
+    const callId = call.id || call.call_id;
+    onCallClosed?.();
+    if (callId && callId !== 'pending-call') {
+      declineVoiceCall(callId, 'declined').catch(() => {});
     }
   };
 
-  const handleEndOrCancel = async () => {
+  const handleEndOrCancel = () => {
     if (busyAction) return;
     setBusyAction(true);
     triggerLightHaptic();
-    try {
+    stopAllCallSounds();
+    const callId = call.id || call.call_id;
+    onCallClosed?.();
+    if (callId && callId !== 'pending-call') {
       if (isCaller && isRingingPhase) {
-        await cancelVoiceCall(call.id || call.call_id);
+        cancelVoiceCall(callId).catch(() => {});
       } else {
-        await persistentAudioSessionManager.endPrivateCallSession('completed');
+        persistentAudioSessionManager.endPrivateCallSession('completed').catch(() => {});
       }
-    } catch {
-      // Ignore if already ended by peer
-    } finally {
-      setBusyAction(false);
-      onCallClosed?.();
     }
   };
 

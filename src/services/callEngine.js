@@ -1,4 +1,5 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { sendPriorityPushToRecipient } from './nativeNotifySender';
 import { getStoredSessionToken } from './profileService';
 import { broadcastRealtimeEvent, subscribeRealtimeChannel } from './realtimeService';
 import { callNativeBridge } from '../utils/callNativeBridge';
@@ -140,9 +141,17 @@ export async function initiateVoiceCall({
   if (error) return { ok: false, error: error.message || 'INITIATE_FAILED' };
 
   if (data?.ok && data?.call) {
-    await broadcastRealtimeEvent(`call_user:${receiverId}`, 'call.incoming', {
+    broadcastRealtimeEvent(`call_user:${receiverId}`, 'call.incoming', {
       call: { ...data.call, media_token: null },
       state_version: data.call.state_version,
+    }).catch(() => {});
+    sendPriorityPushToRecipient({
+      recipientId: receiverId,
+      kind: 'call',
+      title: data.call.caller_name || 'Incoming Call',
+      body: 'Incoming Handover Voice Call',
+      url: '/',
+      tag: `call-${data.call.id || receiverId}`,
     });
   }
   return data;
