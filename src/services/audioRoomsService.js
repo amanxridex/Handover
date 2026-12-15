@@ -71,7 +71,7 @@ export async function listPublicAudioRooms({ force = false } = {}) {
   const rows = await withSwrCache(
     'rooms:public',
     async () => {
-      const redisRows = await fetchRedisEndpoint('/api/rooms', { force });
+      const redisRows = await fetchRedisEndpoint('/api/founders?kind=rooms', { force });
       if (Array.isArray(redisRows)) {
         return redisRows.map(compactRoomHostAvatar);
       }

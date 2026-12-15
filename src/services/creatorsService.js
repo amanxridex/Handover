@@ -134,7 +134,7 @@ export async function fetchCreatorsDirectory({ force = false } = {}) {
   return withSwrCache(
     'creators:directory',
     async () => {
-      const redisRows = await fetchRedisEndpoint('/api/creators', { force });
+      const redisRows = await fetchRedisEndpoint('/api/founders?kind=creators', { force });
       const isProd = Boolean(import.meta.env.PROD);
 
       let rows = Array.isArray(redisRows) ? redisRows : null;
