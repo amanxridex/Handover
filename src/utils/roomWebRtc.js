@@ -2,21 +2,35 @@ import { broadcastRealtimeEvent, subscribeRealtimeChannel } from '../services/re
 import { getHandoverIceServers } from './iceConfig';
 
 const STAGE_ROLES = new Set(['host', 'admin', 'speaker']);
+const MAX_PEER_RECONNECTS = 4;
 
 export class AudioRoomWebRtcClient {
-  constructor({ roomId, myUserId, onRemoteStream, onSpeakingChange, onError }) {
+  constructor({
+    roomId,
+    myUserId,
+    onRemoteStream,
+    onSpeakingChange,
+    onConnectionStateChange,
+    onError,
+  }) {
     this.roomId = roomId;
     this.myUserId = myUserId;
     this.onRemoteStream = onRemoteStream;
     this.onSpeakingChange = onSpeakingChange;
+    this.onConnectionStateChange = onConnectionStateChange;
     this.onError = onError;
 
     this.channelName = `audio_room_rtc:${roomId}`;
     this.peers = new Map(); // peerId -> RTCPeerConnection
     this.remoteAudios = new Map(); // peerId -> HTMLAudioElement
+    this.peerReconnectCounts = new Map(); // peerId -> number
     this.allowedStageIds = new Set();
     this.myRole = 'listener';
     this.localStream = null;
+    this.micMuted = true;
+    this.playbackMuted = false;
+    this.selectedInputDeviceId = '';
+    this.selectedOutputDeviceId = '';
     this.audioContext = null;
     this.vadTimer = null;
     this.lastSpeaking = false;
@@ -25,6 +39,38 @@ export class AudioRoomWebRtcClient {
     this.unsubscribe = subscribeRealtimeChannel(this.channelName, 'rtc_signal', (msg) => {
       this._handleSignal(msg).catch(() => {});
     });
+
+    this._onOnline = () => {
+      if (this.destroyed) return;
+      for (const [peerId, pc] of this.peers.entries()) {
+        if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+          this._recoverPeer(peerId);
+        }
+      }
+    };
+
+    this._onVisibilityChange = () => {
+      if (this.destroyed || typeof document === 'undefined') return;
+      if (document.visibilityState === 'visible') {
+        for (const audioEl of this.remoteAudios.values()) {
+          if (audioEl.paused && audioEl.srcObject) {
+            audioEl.play().catch(() => {});
+          }
+        }
+        for (const [peerId, pc] of this.peers.entries()) {
+          if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+            this._recoverPeer(peerId);
+          }
+        }
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this._onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onVisibilityChange);
+    }
   }
 
   syncServerParticipants(participants = [], myRole = 'listener') {
@@ -59,24 +105,43 @@ export class AudioRoomWebRtcClient {
         this._createPeer(peerId, true).catch(() => {});
       }
     }
+
+    this._emitAggregateConnectionState();
   }
 
-  async enableMic() {
+  async enableMic(deviceId = undefined) {
     if (!STAGE_ROLES.has(this.myRole)) {
       throw new Error('LISTENER_CANNOT_PUBLISH_AUDIO');
     }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('MICROPHONE_UNSUPPORTED');
     }
+    if (deviceId) {
+      this.selectedInputDeviceId = deviceId;
+    }
+    const audioConstraint = this.selectedInputDeviceId
+      ? {
+          deviceId: { exact: this.selectedInputDeviceId },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }
+      : {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        };
+
     if (!this.localStream) {
       this.localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: audioConstraint,
         video: false,
       });
     }
     const track = this.localStream.getAudioTracks()[0];
     if (!track) throw new Error('NO_AUDIO_TRACK');
     track.enabled = true;
+    this.micMuted = false;
 
     for (const [peerId, pc] of this.peers.entries()) {
       const senders = pc.getSenders();
@@ -92,6 +157,7 @@ export class AudioRoomWebRtcClient {
   }
 
   disableMic() {
+    this.micMuted = true;
     if (this.vadTimer) {
       clearInterval(this.vadTimer);
       this.vadTimer = null;
@@ -119,6 +185,58 @@ export class AudioRoomWebRtcClient {
     }
   }
 
+  /**
+   * Mutes/unmutes local playback of remote room audio ONLY (never modifies microphone transmission).
+   */
+  setPlaybackMuted(muted) {
+    this.playbackMuted = Boolean(muted);
+    for (const audioEl of this.remoteAudios.values()) {
+      audioEl.muted = this.playbackMuted;
+    }
+  }
+
+  async setOutputDevice(deviceId) {
+    this.selectedOutputDeviceId = deviceId || '';
+    for (const audioEl of this.remoteAudios.values()) {
+      if (typeof audioEl.setSinkId === 'function' && this.selectedOutputDeviceId) {
+        await audioEl.setSinkId(this.selectedOutputDeviceId).catch(() => {});
+      }
+    }
+  }
+
+  _emitAggregateConnectionState() {
+    if (this.destroyed) return;
+    if (this.peers.size === 0) {
+      this.onConnectionStateChange?.('ACTIVE');
+      return;
+    }
+    let hasConnected = false;
+    let hasReconnecting = false;
+    let hasConnecting = false;
+    for (const pc of this.peers.values()) {
+      if (pc.connectionState === 'connected') hasConnected = true;
+      else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') hasReconnecting = true;
+      else hasConnecting = true;
+    }
+    if (hasReconnecting && !hasConnected) {
+      this.onConnectionStateChange?.('RECONNECTING');
+    } else if (hasConnected) {
+      this.onConnectionStateChange?.('ACTIVE');
+    } else if (hasConnecting) {
+      this.onConnectionStateChange?.('CONNECTING');
+    }
+  }
+
+  _recoverPeer(peerId) {
+    const attempts = this.peerReconnectCounts.get(peerId) || 0;
+    if (attempts >= MAX_PEER_RECONNECTS) return;
+    this.peerReconnectCounts.set(peerId, attempts + 1);
+    if (this.myUserId < peerId) {
+      this._closePeer(peerId);
+      this._createPeer(peerId, true).catch(() => {});
+    }
+  }
+
   _startSpeakingMonitor() {
     if (!this.localStream || this.vadTimer) return;
     try {
@@ -132,7 +250,7 @@ export class AudioRoomWebRtcClient {
       const data = new Uint8Array(analyser.frequencyBinCount);
 
       this.vadTimer = setInterval(() => {
-        if (!this.localStream) return;
+        if (!this.localStream || this.micMuted) return;
         analyser.getByteFrequencyData(data);
         let sum = 0;
         for (let i = 0; i < data.length; i += 1) sum += data[i];
@@ -177,6 +295,10 @@ export class AudioRoomWebRtcClient {
         audioEl = document.createElement('audio');
         audioEl.autoplay = true;
         audioEl.playsInline = true;
+        audioEl.muted = this.playbackMuted;
+        if (this.selectedOutputDeviceId && typeof audioEl.setSinkId === 'function') {
+          audioEl.setSinkId(this.selectedOutputDeviceId).catch(() => {});
+        }
         this.remoteAudios.set(peerId, audioEl);
       }
       audioEl.srcObject = stream;
@@ -185,15 +307,16 @@ export class AudioRoomWebRtcClient {
     };
 
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        if (!this.destroyed && this.myUserId < peerId) {
-          this._closePeer(peerId);
-          this._createPeer(peerId, true).catch(() => {});
-        }
+      if (this.destroyed) return;
+      if (pc.connectionState === 'connected') {
+        this.peerReconnectCounts.set(peerId, 0);
+      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        this._recoverPeer(peerId);
       }
+      this._emitAggregateConnectionState();
     };
 
-    if (STAGE_ROLES.has(this.myRole) && this.localStream) {
+    if (STAGE_ROLES.has(this.myRole) && this.localStream && !this.micMuted) {
       for (const track of this.localStream.getAudioTracks()) {
         pc.addTrack(track, this.localStream);
       }
@@ -257,6 +380,12 @@ export class AudioRoomWebRtcClient {
 
   destroy() {
     this.destroyed = true;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this._onOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    }
     this.disableMic();
     this.unsubscribe?.();
     for (const peerId of Array.from(this.peers.keys())) {

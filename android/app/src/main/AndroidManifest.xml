@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -59,6 +60,16 @@
             android:name=".calling.HandoverCallService"
             android:exported="false"
             android:foregroundServiceType="phoneCall|microphone" />
+
+        <!-- Persistent Background Audio Room Service & Ongoing Room Notification Controls -->
+        <service
+            android:name=".audio.HandoverAudioService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback|microphone" />
+
+        <receiver
+            android:name=".audio.AudioSessionActionReceiver"
+            android:exported="false" />
 
         <!-- Android Telecom Self-Managed ConnectionService -->
         <service

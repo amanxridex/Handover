@@ -41,7 +41,9 @@ import RoomsScreen from './components/RoomsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import SignInScreen from './components/SignInScreen';
 import SplashScreen from './components/SplashScreen';
+import GlobalMinimizedAudioBar from './components/GlobalMinimizedAudioBar';
 import VoiceCallOverlay from './components/VoiceCallOverlay';
+import { persistentAudioSessionManager } from './services/persistentAudioSessionManager';
 import {
   clearStoredOnboardingState,
   getStoredOnboardingState,
@@ -633,6 +635,7 @@ export default function App() {
       userId: profileId,
       onStateChange: (nextCall) => {
         if (!nextCall) {
+          persistentAudioSessionManager.endPrivateCallSession('completed').catch(() => {});
           if (!callTerminalTimerRef.current) {
             setActiveVoiceCall(null);
             setCallMinimized(false);
@@ -640,6 +643,9 @@ export default function App() {
           }
           return;
         }
+        persistentAudioSessionManager
+          .attachVoiceCallSession({ call: nextCall, userId: profileId })
+          .catch(() => {});
         if (CALL_TERMINAL_STATES.has(nextCall.state)) {
           const label = formatCallStatusLabel(nextCall.state);
           setCallTerminalText(label);
@@ -672,6 +678,7 @@ export default function App() {
           if (res?.ok && res?.call) {
             setActiveVoiceCall(res.call);
             setCallMinimized(false);
+            persistentAudioSessionManager.setMinimized(false);
           } else if (res?.error) {
             showCallToast(formatCallStatusLabel(res.state || 'MISSED'));
           }
@@ -680,6 +687,37 @@ export default function App() {
         }
       },
     });
+  }, [profileId, flowStep, showCallToast]);
+
+  // Global Persistent Audio Session Lifecycle (Rooms + Private Calls)
+  useEffect(() => {
+    if (!profileId || flowStep !== 'main') return undefined;
+    persistentAudioSessionManager.setNavigationCallbacks({
+      onOpenRoom: () => {
+        setTransitionMode('tab');
+        setBrandDealsOpen(false);
+        setSelectedDealId(null);
+        setSelectedDealObj(null);
+        setViewedUsername(null);
+        setViewedUserObj(null);
+        setActiveChatId(null);
+        setCallsHistoryOpen(false);
+        setNotificationsOpen(false);
+        setSettingsOpen(false);
+        setCreatePage(null);
+        setActiveTab('search');
+      },
+      onOpenCall: (callObj) => {
+        if (callObj) {
+          setActiveVoiceCall(callObj);
+        }
+        setCallMinimized(false);
+        persistentAudioSessionManager.setMinimized(false);
+      },
+      onToast: showCallToast,
+    });
+    persistentAudioSessionManager.initialize(profileId).catch(() => {});
+    return undefined;
   }, [profileId, flowStep, showCallToast]);
 
   const handleStartVoiceCall = useCallback(
@@ -1165,6 +1203,7 @@ export default function App() {
 
   const handleLogout = () => {
     unregisterDeviceOnLogout().catch(() => {});
+    persistentAudioSessionManager.destroyAll();
     clearStoredOnboardingState();
     clearStoredSettings();
     setSettings({ ...DEFAULT_SETTINGS });
@@ -1966,16 +2005,50 @@ export default function App() {
           }}
         />
 
-        {activeVoiceCall && profileId && (
-          <div className={callMinimized ? 'pcall-global-mini-host' : 'pcall-global-overlay-host'}>
+        <GlobalMinimizedAudioBar
+          onOpenRoom={() => {
+            setTransitionMode('tab');
+            setBrandDealsOpen(false);
+            setSelectedDealId(null);
+            setSelectedDealObj(null);
+            setViewedUsername(null);
+            setViewedUserObj(null);
+            setActiveChatId(null);
+            setCallsHistoryOpen(false);
+            setNotificationsOpen(false);
+            setSettingsOpen(false);
+            setCreatePage(null);
+            setActiveTab('search');
+          }}
+          onOpenCall={(callObj) => {
+            if (callObj) {
+              setActiveVoiceCall(callObj);
+            }
+            setCallMinimized(false);
+            persistentAudioSessionManager.setMinimized(false);
+          }}
+        />
+
+        {activeVoiceCall &&
+          profileId &&
+          (!callMinimized ||
+            CALL_TERMINAL_STATES.has(activeVoiceCall.state) ||
+            (activeVoiceCall.caller_id !== profileId &&
+              (activeVoiceCall.state === 'INITIATED' || activeVoiceCall.state === 'RINGING'))) && (
+          <div className="pcall-global-overlay-host">
             <VoiceCallOverlay
               call={activeVoiceCall}
               myUserId={profileId}
               minimized={callMinimized}
               terminalStatusText={callTerminalText}
-              onToggleMinimize={(next) => setCallMinimized(Boolean(next))}
+              onToggleMinimize={(next) => {
+                const boolNext = Boolean(next);
+                setCallMinimized(boolNext);
+                persistentAudioSessionManager.setMinimized(boolNext);
+              }}
               onReturnToChat={(peerId) => {
                 setCallMinimized(true);
+                persistentAudioSessionManager.setMinimized(true);
                 setCallsHistoryOpen(false);
                 setActiveChatId(peerId);
                 setActiveTab('chat');
@@ -1988,6 +2061,7 @@ export default function App() {
                 }
                 setActiveVoiceCall(null);
                 setCallMinimized(false);
+                persistentAudioSessionManager.setMinimized(false);
                 setCallTerminalText('');
               }}
             />

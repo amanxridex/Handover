@@ -11,10 +11,6 @@ import {
 } from '../services/privateCallsService';
 import {
   createAudioRoom,
-  endAudioRoom,
-  getAudioRoomState,
-  joinAudioRoom,
-  leaveAudioRoom,
   listPublicAudioRooms,
   moderateRoomParticipant,
   requestPrivateRoomJoin,
@@ -22,11 +18,13 @@ import {
   resolvePrivateRoomJoin,
   resolveSpeakerRequest,
   searchAudioRooms,
-  subscribeAudioRoomEvents,
   subscribeUserRoomNotifications,
-  updateAudioRoomMicState,
 } from '../services/audioRoomsService';
-import { AudioRoomWebRtcClient } from '../utils/roomWebRtc';
+import {
+  persistentAudioSessionManager,
+  SESSION_TYPES,
+  usePersistentAudioSession,
+} from '../services/persistentAudioSessionManager';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
 import avatarJacob from '../assets/avatar-jacob.jpg';
@@ -141,12 +139,19 @@ export default function RoomsScreen({
 
   // Private room waiting/denied state
   const [privateGate, setPrivateGate] = useState(null); // { room, status: 'idle'|'pending'|'denied' }
+  const [switchCallConfirmRoom, setSwitchCallConfirmRoom] = useState(null);
 
-  // Live backend Audio Room state
-  const [liveRoomId, setLiveRoomId] = useState(null);
-  const [liveState, setLiveState] = useState(null);
+  // Persistent Audio Room session (owned globally so navigation never tears down media)
+  const persistentSession = usePersistentAudioSession();
+  const isRoomSession =
+    persistentSession.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+    persistentSession.sessionType === SESSION_TYPES.PRIVATE_ROOM;
+  const liveRoomId = isRoomSession ? persistentSession.roomId : null;
+  const liveState = isRoomSession ? persistentSession.roomData : null;
+  const micActive = isRoomSession ? !persistentSession.micMuted : false;
+  const playbackMuted = isRoomSession ? persistentSession.playbackMuted : false;
+
   const [roomToast, setRoomToast] = useState('');
-  const [micActive, setMicActive] = useState(false);
   const [micBusy, setMicBusy] = useState(false);
   const [modTarget, setModTarget] = useState(null);
   const [profileDrawerTarget, setProfileDrawerTarget] = useState(null);
@@ -165,8 +170,6 @@ export default function RoomsScreen({
   const [handRaised, setHandRaised] = useState(false);
   const [liked, setLiked] = useState(false);
   const [roomChatOpen, setRoomChatOpen] = useState(false);
-
-  const rtcRef = useRef(null);
 
   const showToast = useCallback((msg) => {
     if (!msg) return;
@@ -222,88 +225,40 @@ export default function RoomsScreen({
     };
   }, [searchQuery]);
 
-  // User-specific real-time notifications
+  // User-specific real-time notifications for private room join approvals
   useEffect(() => {
     if (!currentUser?.id) return undefined;
     return subscribeUserRoomNotifications(currentUser.id, (notif) => {
       if (notif?.message) showToast(notif.message);
       if (notif?.type === 'join_accepted' && notif.roomId) {
         setPrivateGate(null);
-        joinAudioRoom(notif.roomId)
-          .then(() => setLiveRoomId(notif.roomId))
-          .catch(() => {});
+        persistentAudioSessionManager
+          .joinRoomSession({ roomId: notif.roomId, userId: currentUser.id })
+          .catch((err) => showToast(err?.message || 'Unable to join room.'));
       } else if (notif?.type === 'join_denied') {
         setPrivateGate((prev) => (prev ? { ...prev, status: 'denied' } : prev));
       } else if (notif?.type === 'room_ended' || notif?.type === 'remove_participant') {
-        rtcRef.current?.destroy();
-        rtcRef.current = null;
-        setMicActive(false);
-        setLiveRoomId(null);
-        setLiveState(null);
         refreshPublicRooms();
       }
     });
   }, [currentUser?.id, showToast, refreshPublicRooms]);
 
-  const syncLiveRoom = useCallback(async (roomId) => {
-    if (!roomId) return;
-    try {
-      const data = await getAudioRoomState(roomId);
-      setLiveState(data);
-      if (data?.room?.status === 'ended') {
-        showToast('This room has ended.');
-        rtcRef.current?.destroy();
-        rtcRef.current = null;
-        setMicActive(false);
-        setLiveRoomId(null);
-        setLiveState(null);
-        refreshPublicRooms();
-        return;
-      }
-      rtcRef.current?.syncServerParticipants(data?.participants || [], data?.my_role || 'listener');
-      if (data?.my_role === 'listener' && micActive) {
-        rtcRef.current?.disableMic();
-        setMicActive(false);
-      }
-    } catch {
-      // Removed or disconnected
-      rtcRef.current?.destroy();
-      rtcRef.current = null;
-      setMicActive(false);
-      setLiveRoomId(null);
-      setLiveState(null);
-      refreshPublicRooms();
-    }
-  }, [micActive, refreshPublicRooms, showToast]);
+  const syncLiveRoom = useCallback(async () => {
+    await persistentAudioSessionManager.syncRoomState();
+  }, []);
 
-  // Subscribe to live room state + WebRTC audio when inside a real room
+  // Keep room active when switching tabs; only mark UI minimized on unmount
   useEffect(() => {
-    if (!liveRoomId || !currentUser?.id) return undefined;
-
-    const rtc = new AudioRoomWebRtcClient({
-      roomId: liveRoomId,
-      myUserId: currentUser.id,
-      onSpeakingChange: (speaking) => {
-        updateAudioRoomMicState(liveRoomId, !micActive, speaking).catch(() => {});
-      },
-    });
-    rtcRef.current = rtc;
-
-    syncLiveRoom(liveRoomId);
-    const unsub = subscribeAudioRoomEvents(liveRoomId, () => {
-      syncLiveRoom(liveRoomId);
-    });
-    const poll = setInterval(() => {
-      syncLiveRoom(liveRoomId);
-    }, 3000);
-
     return () => {
-      clearInterval(poll);
-      unsub();
-      rtc.destroy();
-      if (rtcRef.current === rtc) rtcRef.current = null;
+      const st = persistentAudioSessionManager.getState();
+      if (
+        st.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+        st.sessionType === SESSION_TYPES.PRIVATE_ROOM
+      ) {
+        persistentAudioSessionManager.setMinimized(true);
+      }
     };
-  }, [liveRoomId, currentUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   // Sync private 1:1 call state (incoming, outgoing, active session)
   const syncPrivateCallState = useCallback(async () => {
@@ -311,14 +266,6 @@ export default function RoomsScreen({
     const next = await getMyPrivateCallState();
     setCallState(next);
     if (next?.active_session) {
-      // Ensure room audio is terminated immediately when entering a private call
-      if (rtcRef.current) {
-        rtcRef.current.destroy();
-        rtcRef.current = null;
-      }
-      setMicActive(false);
-      setLiveRoomId(null);
-      setLiveState(null);
       setProfileDrawerTarget(null);
     }
   }, [currentUser?.id]);
@@ -377,7 +324,7 @@ export default function RoomsScreen({
     }
   };
 
-  const handleOpenLiveRoom = async (room) => {
+  const handleOpenLiveRoom = async (room, forceEndCall = false) => {
     triggerLightHaptic();
     if (room.status === 'ended') {
       showToast('This room is closed.');
@@ -388,8 +335,14 @@ export default function RoomsScreen({
       return;
     }
     try {
-      await joinAudioRoom(room.id);
-      setLiveRoomId(room.id);
+      const res = await persistentAudioSessionManager.joinRoomSession({
+        roomId: room.id,
+        userId: currentUser?.id,
+        forceEndCall,
+      });
+      if (res?.requiresConfirmation === 'ACTIVE_CALL') {
+        setSwitchCallConfirmRoom(room);
+      }
     } catch (err) {
       if (err?.message?.includes('PRIVATE_APPROVAL_REQUIRED')) {
         setPrivateGate({ room, status: 'idle' });
@@ -415,7 +368,11 @@ export default function RoomsScreen({
       setRoomVisibility('public');
       setCreateOpen(false);
       await refreshPublicRooms();
-      setLiveRoomId(created.id);
+      await persistentAudioSessionManager.joinRoomSession({
+        roomId: created.id,
+        userId: currentUser?.id,
+        forceEndCall: true,
+      });
     } catch (err) {
       setCreateError(err?.message || 'Sign in to create a live audio room.');
     } finally {
@@ -431,18 +388,8 @@ export default function RoomsScreen({
     }
     setMicBusy(true);
     try {
-      if (!micActive) {
-        await rtcRef.current?.enableMic();
-        await updateAudioRoomMicState(liveRoomId, false, false);
-        setMicActive(true);
-      } else {
-        rtcRef.current?.disableMic();
-        await updateAudioRoomMicState(liveRoomId, true, false);
-        setMicActive(false);
-      }
-      await syncLiveRoom(liveRoomId);
-    } catch (err) {
-      showToast(err?.message === 'Permission denied' ? 'Microphone permission denied.' : 'Could not access microphone.');
+      await persistentAudioSessionManager.toggleMic();
+      await syncLiveRoom();
     } finally {
       setMicBusy(false);
     }
@@ -451,26 +398,14 @@ export default function RoomsScreen({
   const handleLeaveLiveRoom = async () => {
     if (!liveRoomId) return;
     triggerLightHaptic();
-    rtcRef.current?.destroy();
-    rtcRef.current = null;
-    setMicActive(false);
-    const idToLeave = liveRoomId;
-    setLiveRoomId(null);
-    setLiveState(null);
-    await leaveAudioRoom(idToLeave).catch(() => {});
+    await persistentAudioSessionManager.requestLeaveRoom();
     refreshPublicRooms();
   };
 
   const handleEndLiveRoom = async () => {
     if (!liveRoomId) return;
     triggerLightHaptic();
-    rtcRef.current?.destroy();
-    rtcRef.current = null;
-    setMicActive(false);
-    const idToEnd = liveRoomId;
-    setLiveRoomId(null);
-    setLiveState(null);
-    await endAudioRoom(idToEnd).catch(() => {});
+    await persistentAudioSessionManager.endRoomForEveryone();
     refreshPublicRooms();
   };
 
@@ -530,9 +465,9 @@ export default function RoomsScreen({
   }
 
   // =========================================================================
-  // 1. LIVE REAL-TIME AUDIO ROOM VIEW
+  // 1. LIVE REAL-TIME AUDIO ROOM VIEW (only when expanded, not minimized)
   // =========================================================================
-  if (liveRoomId && liveState?.room) {
+  if (liveRoomId && liveState?.room && !persistentSession.minimized) {
     const room = liveState.room;
     const myRole = liveState.my_role || 'listener';
     const isMod = myRole === 'host' || myRole === 'admin';
@@ -555,8 +490,11 @@ export default function RoomsScreen({
           <button
             type="button"
             className="cr-title-btn"
-            onClick={handleLeaveLiveRoom}
-            aria-label="Leave room"
+            onClick={() => {
+              triggerLightHaptic();
+              persistentAudioSessionManager.setMinimized(true);
+            }}
+            aria-label="Minimize room and keep audio active"
           >
             <span className="cr-title-script">Chat</span>
             <span className="cr-title-sans">Room</span>
@@ -578,6 +516,18 @@ export default function RoomsScreen({
               ID {room.room_code}
             </button>
           </div>
+
+          <button
+            type="button"
+            className="pcall-min-btn"
+            onClick={() => {
+              triggerLightHaptic();
+              persistentAudioSessionManager.setMinimized(true);
+            }}
+            aria-label="Minimize audio room"
+          >
+            Minimize
+          </button>
         </header>
 
         {roomToast && (
@@ -814,27 +764,41 @@ export default function RoomsScreen({
               </svg>
             </button>
           ) : (
-            <button
-              type="button"
-              className={`cr-raise-pill ${myPendingSpeak ? 'is-pending' : ''}`}
-              disabled={myPendingSpeak}
-              onClick={async () => {
-                triggerLightHaptic();
-                const modIds = stageUsers
-                  .filter((p) => p.role === 'host' || p.role === 'admin')
-                  .map((p) => p.user_id);
-                try {
-                  await requestToSpeak(room.id, modIds, currentUser?.username);
-                  syncLiveRoom(room.id);
-                } catch (err) {
-                  showToast(err?.message || 'Could not request to speak.');
-                }
-              }}
-            >
-              {myPendingSpeak
-                ? `Hand Raised (${Math.max(0, Math.ceil((new Date(mySpeakerReq.expires_at).getTime() - nowTick) / 1000))}s)`
-                : 'Raise Hand'}
-            </button>
+            <>
+              <button
+                type="button"
+                className={`cr-raise-pill ${myPendingSpeak ? 'is-pending' : ''}`}
+                disabled={myPendingSpeak}
+                onClick={async () => {
+                  triggerLightHaptic();
+                  const modIds = stageUsers
+                    .filter((p) => p.role === 'host' || p.role === 'admin')
+                    .map((p) => p.user_id);
+                  try {
+                    await requestToSpeak(room.id, modIds, currentUser?.username);
+                    syncLiveRoom(room.id);
+                  } catch (err) {
+                    showToast(err?.message || 'Could not request to speak.');
+                  }
+                }}
+              >
+                {myPendingSpeak
+                  ? `Hand Raised (${Math.max(0, Math.ceil((new Date(mySpeakerReq.expires_at).getTime() - nowTick) / 1000))}s)`
+                  : 'Raise Hand'}
+              </button>
+
+              <button
+                type="button"
+                className={`cr-raise-pill ${playbackMuted ? 'is-pending' : ''}`}
+                onClick={() => {
+                  triggerLightHaptic();
+                  persistentAudioSessionManager.togglePlaybackMuted();
+                }}
+                aria-label={playbackMuted ? 'Unmute room audio' : 'Mute room audio'}
+              >
+                {playbackMuted ? 'Unmute Audio' : 'Mute Audio'}
+              </button>
+            </>
           )}
 
           <button
@@ -973,6 +937,56 @@ export default function RoomsScreen({
                   }}
                 >
                   Remove from Room
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Host Leave Ownership Confirmation Sheet */}
+        {persistentSession.hostLeavePromptOpen && (
+          <div
+            className="cr-chat-backdrop"
+            onClick={() => persistentAudioSessionManager.dismissHostLeavePrompt()}
+            role="presentation"
+          >
+            <div className="cr-chat-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-handle" />
+              <div className="cr-chat-header">
+                <span>You are the Room Host</span>
+                <button
+                  type="button"
+                  className="cr-chat-close"
+                  onClick={() => persistentAudioSessionManager.dismissHostLeavePrompt()}
+                >
+                  Cancel
+                </button>
+              </div>
+              <p className="rooms-search-error" style={{ color: 'rgba(255,255,255,0.78)', marginBottom: 12 }}>
+                Transfer host ownership before leaving, or end the room for everyone.
+              </p>
+              <div className="cr-mod-actions-grid">
+                {participants
+                  .filter((p) => p.user_id !== currentUser?.id)
+                  .map((candidate) => (
+                    <button
+                      key={candidate.user_id}
+                      type="button"
+                      className="cr-mod-sheet-btn"
+                      onClick={async () => {
+                        triggerLightHaptic();
+                        await persistentAudioSessionManager.transferHostAndLeave(candidate.user_id);
+                        refreshPublicRooms();
+                      }}
+                    >
+                      Transfer Host to @{candidate.username} &amp; Leave
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  className="cr-mod-sheet-btn is-danger"
+                  onClick={handleEndLiveRoom}
+                >
+                  End Room for Everyone
                 </button>
               </div>
             </div>
@@ -1184,6 +1198,56 @@ export default function RoomsScreen({
                 <input type="text" className="cr-chat-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`Message ${activeRoom.name}...`} />
                 <button type="submit" className="cr-chat-send">Send</button>
               </form>
+            </div>
+          </div>
+        )}
+        {/* Host Leave Ownership Confirmation Sheet */}
+        {persistentSession.hostLeavePromptOpen && (
+          <div
+            className="cr-chat-backdrop"
+            onClick={() => persistentAudioSessionManager.dismissHostLeavePrompt()}
+            role="presentation"
+          >
+            <div className="cr-chat-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-handle" />
+              <div className="cr-chat-header">
+                <span>You are the Room Host</span>
+                <button
+                  type="button"
+                  className="cr-chat-close"
+                  onClick={() => persistentAudioSessionManager.dismissHostLeavePrompt()}
+                >
+                  Cancel
+                </button>
+              </div>
+              <p className="rooms-search-error" style={{ color: 'rgba(255,255,255,0.78)', marginBottom: 12 }}>
+                Transfer host ownership before leaving, or end the room for everyone.
+              </p>
+              <div className="cr-mod-actions-grid">
+                {participants
+                  .filter((p) => p.user_id !== currentUser?.id)
+                  .map((candidate) => (
+                    <button
+                      key={candidate.user_id}
+                      type="button"
+                      className="cr-mod-sheet-btn"
+                      onClick={async () => {
+                        triggerLightHaptic();
+                        await persistentAudioSessionManager.transferHostAndLeave(candidate.user_id);
+                        refreshPublicRooms();
+                      }}
+                    >
+                      Transfer Host to @{candidate.username} &amp; Leave
+                    </button>
+                  ))}
+                <button
+                  type="button"
+                  className="cr-mod-sheet-btn is-danger"
+                  onClick={handleEndLiveRoom}
+                >
+                  End Room for Everyone
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -1483,6 +1547,42 @@ export default function RoomsScreen({
           onToggleMinimize={(min) => setCallMinimized(min)}
           onCallEnded={handleCallEnded}
         />
+      )}
+
+      {switchCallConfirmRoom && (
+        <div
+          className="rooms-create-backdrop"
+          onClick={() => setSwitchCallConfirmRoom(null)}
+          role="presentation"
+        >
+          <div className="rooms-create-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="rooms-create-header">
+              <h2>Active Voice Call</h2>
+              <button
+                type="button"
+                className="rooms-create-cancel"
+                onClick={() => setSwitchCallConfirmRoom(null)}
+              >
+                Cancel
+              </button>
+            </div>
+            <p className="rooms-search-error" style={{ color: 'rgba(255,255,255,0.8)', marginBottom: 14 }}>
+              You are currently in a private voice call. End the call to join &ldquo;{switchCallConfirmRoom.name}&rdquo;?
+            </p>
+            <button
+              type="button"
+              className="rooms-create-submit"
+              onClick={() => {
+                const target = switchCallConfirmRoom;
+                setSwitchCallConfirmRoom(null);
+                handleOpenLiveRoom(target, true);
+              }}
+            >
+              End Call &amp; Join Room
+            </button>
+          </div>
+        </div>
       )}
 
       <BottomNav tabs={tabs} activeTab={activeTab} onSelectTab={onSelectTab} />

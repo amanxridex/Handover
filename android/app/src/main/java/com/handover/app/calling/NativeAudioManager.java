@@ -15,6 +15,7 @@ import android.os.Vibrator;
 import android.os.VibratorManager;
 
 import com.handover.app.R;
+import com.handover.app.audio.HandoverAudioPlugin;
 
 import java.util.List;
 
@@ -32,9 +33,14 @@ public final class NativeAudioManager {
     private AudioFocusRequest audioFocusRequest;
     private PowerManager.WakeLock proximityWakeLock;
     private String currentRoute = "earpiece";
+    private boolean roomSessionMode = false;
     private final AudioManager.OnAudioFocusChangeListener focusListener = focusChange -> {
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            HandoverCallPlugin.notifyCallInterrupted("system_audio_focus_lost");
+            String reason = focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                    ? "cellular_or_system_hold"
+                    : "system_audio_focus_lost";
+            HandoverCallPlugin.notifyCallInterrupted(reason);
+            HandoverAudioPlugin.notifyAudioInterrupted(reason);
         }
     };
 
@@ -122,6 +128,7 @@ public final class NativeAudioManager {
     }
 
     public synchronized void activateVoiceAudioSession() {
+        roomSessionMode = false;
         stopRingtoneAndVibration();
         if (audioManager == null) return;
 
@@ -142,6 +149,32 @@ public final class NativeAudioManager {
             requestLegacyFocus();
         }
         setAudioRoute(currentRoute);
+    }
+
+    public synchronized void activateRoomAudioSession(boolean canSpeak, String route) {
+        roomSessionMode = true;
+        stopRingtoneAndVibration();
+        if (audioManager == null) return;
+
+        audioManager.setMode(canSpeak ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            int usage = canSpeak ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_MEDIA;
+            int content = canSpeak ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC;
+            audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                            new AudioAttributes.Builder()
+                                    .setUsage(usage)
+                                    .setContentType(content)
+                                    .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener(focusListener)
+                    .build();
+            audioManager.requestAudioFocus(audioFocusRequest);
+        } else {
+            requestLegacyFocus();
+        }
+        setAudioRoute(route != null ? route : "speaker");
     }
 
     @SuppressWarnings("deprecation")
@@ -199,8 +232,9 @@ public final class NativeAudioManager {
             }
         }
 
-        updateProximityLock("earpiece".equals(currentRoute));
+        updateProximityLock(!roomSessionMode && "earpiece".equals(currentRoute));
         HandoverCallPlugin.notifyAudioRouteChanged(currentRoute);
+        HandoverAudioPlugin.notifyAudioRouteChanged(currentRoute);
         return currentRoute;
     }
 

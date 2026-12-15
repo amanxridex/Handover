@@ -1,0 +1,883 @@
+import { useEffect, useState } from 'react';
+import {
+  endAudioRoom,
+  getAudioRoomState,
+  joinAudioRoom,
+  leaveAudioRoom,
+  moderateRoomParticipant,
+  subscribeAudioRoomEvents,
+  subscribeUserRoomNotifications,
+  updateAudioRoomMicState,
+} from './audioRoomsService';
+import {
+  CALL_TERMINAL_STATES,
+  getRtcApiBase,
+  transitionVoiceCall,
+  updateVoiceCallMediaState,
+} from './callEngine';
+import { getStoredSessionToken } from './profileService';
+import { AudioRoomWebRtcClient } from '../utils/roomWebRtc';
+import { PrivateCallWebRtcClient } from '../utils/privateCallWebRtc';
+import { audioSessionNativeBridge } from '../utils/audioSessionNativeBridge';
+import { callNativeBridge } from '../utils/callNativeBridge';
+
+export const SESSION_TYPES = Object.freeze({
+  NONE: 'NONE',
+  PUBLIC_ROOM: 'PUBLIC_ROOM',
+  PRIVATE_ROOM: 'PRIVATE_ROOM',
+  PRIVATE_VOICE_CALL: 'PRIVATE_VOICE_CALL',
+});
+
+export const SESSION_STATES = Object.freeze({
+  CONNECTING: 'CONNECTING',
+  ACTIVE: 'ACTIVE',
+  RECONNECTING: 'RECONNECTING',
+  ENDING: 'ENDING',
+  ENDED: 'ENDED',
+  FAILED: 'FAILED',
+});
+
+const STAGE_ROLES = new Set(['host', 'admin', 'speaker']);
+const ACTIVE_SESSION_PERSIST_KEY = 'handover_persistent_audio_session_v1';
+
+const INITIAL_STATE = {
+  sessionId: '',
+  sessionType: SESSION_TYPES.NONE,
+  connectionState: SESSION_STATES.ENDED,
+  roomId: null,
+  roomName: '',
+  roomCode: '',
+  roomVisibility: 'public',
+  roomData: null,
+  participants: [],
+  participantCount: 0,
+  callId: null,
+  callData: null,
+  peerId: '',
+  peerName: '',
+  peerUsername: '',
+  peerAvatar: '',
+  myUserId: '',
+  myRole: 'listener',
+  micMuted: true,
+  playbackMuted: false,
+  speakerState: 'earpiece', // earpiece | speaker | bluetooth
+  audioOutputDevice: '',
+  startedAtMs: null,
+  minimized: false,
+  hostLeavePromptOpen: false,
+  backgroundActive: false,
+  nativeNotificationActive: false,
+  localSpeaking: false,
+  remoteSpeaking: false,
+  qualityInfo: null,
+  errorMsg: '',
+};
+
+class PersistentAudioSessionManagerImpl {
+  constructor() {
+    this.state = { ...INITIAL_STATE };
+    this.listeners = new Set();
+    this.roomRtc = null;
+    this.callRtc = null;
+    this.roomSyncUnsub = null;
+    this.userNotifUnsub = null;
+    this.roomPollTimer = null;
+    this.nativeHandles = [];
+    this.pendingSyncOps = [];
+    this.initializedForUser = '';
+    this.onNavigateToRoom = null;
+    this.onNavigateToCall = null;
+    this.onToast = null;
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        this._flushPendingSyncOps();
+        if (this.state.roomId && this.state.sessionType !== SESSION_TYPES.NONE) {
+          this.syncRoomState();
+        }
+      });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        const bg = document.visibilityState !== 'visible';
+        if (this.state.sessionType !== SESSION_TYPES.NONE) {
+          this._setState({ backgroundActive: bg });
+        }
+      });
+    }
+  }
+
+  subscribe(listener) {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => this.listeners.delete(listener);
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  setNavigationCallbacks({ onOpenRoom, onOpenCall, onToast } = {}) {
+    if (onOpenRoom) this.onNavigateToRoom = onOpenRoom;
+    if (onOpenCall) this.onNavigateToCall = onOpenCall;
+    if (onToast) this.onToast = onToast;
+  }
+
+  _setState(patch) {
+    this.state = { ...this.state, ...patch };
+    this._persistSnapshot();
+    for (const cb of Array.from(this.listeners)) {
+      try {
+        cb(this.state);
+      } catch {
+        // Isolate subscriber errors
+      }
+    }
+  }
+
+  _persistSnapshot() {
+    try {
+      if (this.state.sessionType === SESSION_TYPES.NONE || this.state.connectionState === SESSION_STATES.ENDED) {
+        window.localStorage.removeItem(ACTIVE_SESSION_PERSIST_KEY);
+        return;
+      }
+      window.localStorage.setItem(
+        ACTIVE_SESSION_PERSIST_KEY,
+        JSON.stringify({
+          sessionId: this.state.sessionId,
+          sessionType: this.state.sessionType,
+          roomId: this.state.roomId,
+          callId: this.state.callId,
+          myUserId: this.state.myUserId,
+          myRole: this.state.myRole,
+          speakerState: this.state.speakerState,
+          startedAtMs: this.state.startedAtMs,
+          updatedAt: Date.now(),
+        })
+      );
+    } catch {
+      // Ignore storage error
+    }
+  }
+
+  async initialize(userId) {
+    if (!userId || this.initializedForUser === userId) return;
+    this.initializedForUser = userId;
+
+    const token = getStoredSessionToken();
+    if (audioSessionNativeBridge.isSupported() && token) {
+      audioSessionNativeBridge.syncAuthContext({
+        supabaseUrl: import.meta.env.VITE_SUPABASE_URL || '',
+        supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY || '',
+        sessionToken: token,
+        userId,
+        apiBaseUrl: getRtcApiBase(),
+      });
+
+      this._teardownNativeListeners();
+      const h1 = await audioSessionNativeBridge.onSessionAction((ev) => {
+        this._handleNativeNotificationAction(ev).catch(() => {});
+      });
+      const h2 = await audioSessionNativeBridge.onAudioRouteChanged((ev) => {
+        if (ev?.route) this._setState({ speakerState: ev.route });
+      });
+      const h3 = await audioSessionNativeBridge.onAudioInterrupted((ev) => {
+        this._handleAudioInterruption(ev);
+      });
+      this.nativeHandles.push(h1, h2, h3);
+
+      const pending = await audioSessionNativeBridge.consumePendingAction();
+      if (pending?.action) {
+        await this._handleNativeNotificationAction(pending);
+      }
+    }
+
+    // Attempt safe session restoration if an audio room was active before reload
+    await this._restoreRoomIfStillLive(userId);
+  }
+
+  _teardownNativeListeners() {
+    while (this.nativeHandles.length > 0) {
+      const h = this.nativeHandles.pop();
+      h?.remove?.();
+    }
+  }
+
+  async _restoreRoomIfStillLive(userId) {
+    if (this.state.sessionType !== SESSION_TYPES.NONE) return;
+    try {
+      const raw = window.localStorage.getItem(ACTIVE_SESSION_PERSIST_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (
+        !saved ||
+        saved.myUserId !== userId ||
+        (saved.sessionType !== SESSION_TYPES.PUBLIC_ROOM &&
+          saved.sessionType !== SESSION_TYPES.PRIVATE_ROOM) ||
+        !saved.roomId
+      ) {
+        return;
+      }
+      const data = await getAudioRoomState(saved.roomId).catch(() => null);
+      const stillInRoom =
+        data?.room?.status === 'live' &&
+        Array.isArray(data.participants) &&
+        data.participants.some((p) => p.user_id === userId && p.is_connected);
+      if (!stillInRoom) {
+        window.localStorage.removeItem(ACTIVE_SESSION_PERSIST_KEY);
+        audioSessionNativeBridge.endAudioSession(saved.sessionId).catch(() => {});
+        return;
+      }
+      // Restore as muted listener/speaker (never auto-resume unmuted mic after process recreation)
+      await this._activateRoomSession({
+        roomId: saved.roomId,
+        userId,
+        initialData: data,
+        minimized: true,
+        speakerState: saved.speakerState || 'earpiece',
+        startedAtMs: saved.startedAtMs || Date.now(),
+      });
+    } catch {
+      // Ignore corrupt saved state
+    }
+  }
+
+  async _handleNativeNotificationAction(ev) {
+    const action = ev?.action;
+    if (!action) return;
+
+    if (action === 'mute') {
+      await this.setMicMuted(true);
+    } else if (action === 'unmute') {
+      await this.setMicMuted(false);
+    } else if (action === 'mute_playback') {
+      await this.setPlaybackMuted(true);
+    } else if (action === 'unmute_playback') {
+      await this.setPlaybackMuted(false);
+    } else if (action === 'return_to_session') {
+      this.setMinimized(false);
+      if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
+        this.onNavigateToCall?.(this.state.callData);
+      } else if (this.state.roomId) {
+        this.onNavigateToRoom?.(this.state.roomId);
+      }
+    } else if (action === 'end_call') {
+      await this.endPrivateCallSession('notification_end');
+    } else if (action === 'leave_room') {
+      await this.requestLeaveRoom({ fromNotification: true });
+    }
+  }
+
+  _handleAudioInterruption(ev) {
+    if (this.state.sessionType === SESSION_TYPES.NONE) return;
+    if (!this.state.micMuted) {
+      // Mute local mic safely during system interruption (do not auto-unmute afterward)
+      this.setMicMuted(true).catch(() => {});
+      this.onToast?.(
+        ev?.reason === 'cellular_or_system_hold'
+          ? 'Audio paused for cellular call.'
+          : 'Microphone muted during system interruption.'
+      );
+    }
+  }
+
+  _syncNativeNotification() {
+    if (!audioSessionNativeBridge.isSupported()) return;
+    const st = this.state;
+    if (st.sessionType === SESSION_TYPES.NONE || st.connectionState === SESSION_STATES.ENDED) {
+      if (st.nativeNotificationActive) {
+        audioSessionNativeBridge.endAudioSession(st.sessionId).catch(() => {});
+        this.state = { ...this.state, nativeNotificationActive: false };
+      }
+      return;
+    }
+
+    const payload = {
+      sessionId: st.sessionId,
+      sessionType: st.sessionType,
+      roomId: st.roomId || '',
+      callId: st.callId || '',
+      title:
+        st.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL
+          ? st.peerName || 'Handover Member'
+          : st.roomName || 'Handover Audio Room',
+      role: st.myRole,
+      canSpeak:
+        st.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL || STAGE_ROLES.has(st.myRole),
+      micMuted: Boolean(st.micMuted),
+      playbackMuted: Boolean(st.playbackMuted),
+      speakerState: st.speakerState,
+      connectionState: st.connectionState,
+      participantCount: st.participantCount || 0,
+      startedAtMs: st.startedAtMs || Date.now(),
+    };
+
+    if (!st.nativeNotificationActive) {
+      audioSessionNativeBridge.startAudioSession(payload).catch(() => {});
+      this.state = { ...this.state, nativeNotificationActive: true };
+    } else {
+      audioSessionNativeBridge.updateAudioSession(payload).catch(() => {});
+    }
+  }
+
+  async _flushPendingSyncOps() {
+    while (this.pendingSyncOps.length > 0) {
+      const op = this.pendingSyncOps.shift();
+      try {
+        await op();
+      } catch {
+        this.pendingSyncOps.unshift(op);
+        break;
+      }
+    }
+  }
+
+  // =========================================================================
+  // AUDIO ROOMS: JOIN, SYNC, ROLE-GATED CONTROLS, HOST LEAVE, END
+  // =========================================================================
+  async joinRoomSession({ roomId, userId, forceEndCall = false }) {
+    if (!roomId || !userId) throw new Error('INVALID_ROOM_SESSION');
+
+    // Already connected to this exact room -> restore without reconnecting
+    if (
+      (this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+        this.state.sessionType === SESSION_TYPES.PRIVATE_ROOM) &&
+      this.state.roomId === roomId &&
+      this.state.connectionState !== SESSION_STATES.ENDED
+    ) {
+      this.setMinimized(false);
+      return { ok: true, reused: true };
+    }
+
+    // Single active session policy: block joining Room B while inside Room A
+    if (
+      (this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+        this.state.sessionType === SESSION_TYPES.PRIVATE_ROOM) &&
+      this.state.roomId !== roomId
+    ) {
+      throw new Error(
+        'You are already connected to another audio room. Leave your current room to continue.'
+      );
+    }
+
+    // Active private call confirmation check
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
+      if (!forceEndCall) {
+        return { ok: false, requiresConfirmation: 'ACTIVE_CALL' };
+      }
+      await this.endPrivateCallSession('switched_to_room');
+    }
+
+    await joinAudioRoom(roomId);
+    const data = await getAudioRoomState(roomId);
+    await this._activateRoomSession({
+      roomId,
+      userId,
+      initialData: data,
+      minimized: false,
+    });
+    return { ok: true };
+  }
+
+  async _activateRoomSession({
+    roomId,
+    userId,
+    initialData,
+    minimized = false,
+    speakerState = 'speaker',
+    startedAtMs = Date.now(),
+  }) {
+    this._teardownMediaClientsOnly();
+
+    const room = initialData?.room || {};
+    const myRole = initialData?.my_role || 'listener';
+    const participants = initialData?.participants || [];
+    const sessionType =
+      room.visibility === 'private' ? SESSION_TYPES.PRIVATE_ROOM : SESSION_TYPES.PUBLIC_ROOM;
+
+    this.roomRtc = new AudioRoomWebRtcClient({
+      roomId,
+      myUserId: userId,
+      onSpeakingChange: (speaking) => {
+        this._setState({ localSpeaking: speaking });
+        updateAudioRoomMicState(roomId, this.state.micMuted, speaking).catch(() => {});
+      },
+      onConnectionStateChange: (connState) => {
+        if (this.state.roomId === roomId) {
+          this._setState({ connectionState: connState });
+          this._syncNativeNotification();
+        }
+      },
+    });
+
+    this.roomRtc.syncServerParticipants(participants, myRole);
+
+    this.roomSyncUnsub = subscribeAudioRoomEvents(roomId, () => {
+      this.syncRoomState();
+    });
+
+    this.userNotifUnsub = subscribeUserRoomNotifications(userId, (notif) => {
+      if (notif?.message) this.onToast?.(notif.message);
+      if (notif?.type === 'room_ended' || notif?.type === 'remove_participant') {
+        this._finalizeRoomLocalCleanup();
+      } else {
+        this.syncRoomState();
+      }
+    });
+
+    this.roomPollTimer = setInterval(() => {
+      this.syncRoomState();
+    }, 3500);
+
+    this._setState({
+      sessionId: `room:${roomId}`,
+      sessionType,
+      connectionState: SESSION_STATES.ACTIVE,
+      roomId,
+      roomName: room.name || 'Audio Room',
+      roomCode: room.room_code || '',
+      roomVisibility: room.visibility || 'public',
+      roomData: initialData,
+      participants,
+      participantCount: participants.length,
+      callId: null,
+      callData: null,
+      myUserId: userId,
+      myRole,
+      micMuted: true,
+      playbackMuted: false,
+      speakerState,
+      startedAtMs,
+      minimized,
+      hostLeavePromptOpen: false,
+      errorMsg: '',
+    });
+
+    this._syncNativeNotification();
+  }
+
+  async syncRoomState() {
+    const roomId = this.state.roomId;
+    if (
+      !roomId ||
+      (this.state.sessionType !== SESSION_TYPES.PUBLIC_ROOM &&
+        this.state.sessionType !== SESSION_TYPES.PRIVATE_ROOM)
+    ) {
+      return;
+    }
+
+    try {
+      const data = await getAudioRoomState(roomId);
+      if (!data?.room || data.room.status === 'ended') {
+        this.onToast?.('This room has ended.');
+        this._finalizeRoomLocalCleanup();
+        return;
+      }
+
+      const prevRole = this.state.myRole;
+      const nextRole = data.my_role || 'listener';
+      const participants = data.participants || [];
+      const stillPresent = participants.some((p) => p.user_id === this.state.myUserId);
+      if (!stillPresent) {
+        this._finalizeRoomLocalCleanup();
+        return;
+      }
+
+      this.roomRtc?.syncServerParticipants(participants, nextRole);
+
+      let nextMicMuted = this.state.micMuted;
+      if (!STAGE_ROLES.has(nextRole) && !this.state.micMuted) {
+        // Server demoted speaker to listener while backgrounded or foregrounded: stop mic immediately
+        this.roomRtc?.disableMic();
+        nextMicMuted = true;
+        audioSessionNativeBridge.setMicMuted(true).catch(() => {});
+        if (prevRole !== nextRole) {
+          this.onToast?.('You were moved to Audience.');
+        }
+      }
+
+      const prevCount = this.state.participantCount;
+      this._setState({
+        roomData: data,
+        roomName: data.room.name || this.state.roomName,
+        participants,
+        participantCount: participants.length,
+        myRole: nextRole,
+        micMuted: nextMicMuted,
+      });
+
+      if (prevRole !== nextRole || prevCount !== participants.length) {
+        this._syncNativeNotification();
+      }
+    } catch {
+      // Transient failure keeps background session alive until verified ended/removed
+      this._setState({ connectionState: SESSION_STATES.RECONNECTING });
+      this._syncNativeNotification();
+    }
+  }
+
+  async requestLeaveRoom({ fromNotification = false } = {}) {
+    const roomId = this.state.roomId;
+    if (!roomId) return { ok: true };
+
+    const others = (this.state.participants || []).filter(
+      (p) => p.user_id !== this.state.myUserId
+    );
+    if (this.state.myRole === 'host' && others.length > 0) {
+      // Never leave a live room without an authorized host
+      this._setState({
+        hostLeavePromptOpen: true,
+        minimized: false,
+      });
+      if (fromNotification) {
+        this.onNavigateToRoom?.(roomId);
+      }
+      return { ok: false, requiresHostAction: true };
+    }
+
+    await this.leaveRoomConfirmed();
+    return { ok: true };
+  }
+
+  async transferHostAndLeave(newHostUserId) {
+    const roomId = this.state.roomId;
+    if (!roomId || !newHostUserId) return;
+    await moderateRoomParticipant(roomId, newHostUserId, 'transfer_host');
+    await this.leaveRoomConfirmed();
+  }
+
+  async leaveRoomConfirmed() {
+    const roomId = this.state.roomId;
+    if (!roomId) return;
+    this._setState({ connectionState: SESSION_STATES.ENDING, hostLeavePromptOpen: false });
+    this._finalizeRoomLocalCleanup();
+    await leaveAudioRoom(roomId).catch(() => {});
+  }
+
+  async endRoomForEveryone() {
+    const roomId = this.state.roomId;
+    if (!roomId) return;
+    this._setState({ connectionState: SESSION_STATES.ENDING, hostLeavePromptOpen: false });
+    this._finalizeRoomLocalCleanup();
+    await endAudioRoom(roomId).catch(() => {});
+  }
+
+  dismissHostLeavePrompt() {
+    this._setState({ hostLeavePromptOpen: false });
+  }
+
+  _finalizeRoomLocalCleanup() {
+    this._teardownMediaClientsOnly();
+    const oldSessionId = this.state.sessionId;
+    this._setState({ ...INITIAL_STATE, myUserId: this.state.myUserId });
+    if (audioSessionNativeBridge.isSupported()) {
+      audioSessionNativeBridge.endAudioSession(oldSessionId).catch(() => {});
+    }
+  }
+
+  // =========================================================================
+  // PRIVATE VOICE CALLS: ATTACH, MEDIA, MINIMIZE, END
+  // =========================================================================
+  async attachVoiceCallSession({ call, userId }) {
+    if (!call || !userId) return;
+    const callId = call.call_id || call.id;
+
+    if (CALL_TERMINAL_STATES.has(call.state)) {
+      if (this.state.callId === callId) {
+        this._finalizeCallLocalCleanup(call);
+      }
+      return;
+    }
+
+    // If switching from an active audio room into a private call, tear down room media cleanly
+    if (
+      this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+      this.state.sessionType === SESSION_TYPES.PRIVATE_ROOM
+    ) {
+      this._finalizeRoomLocalCleanup();
+    }
+
+    const isCaller = call.caller_id === userId;
+    const peerId = isCaller ? call.receiver_id : call.caller_id;
+    const peerName = isCaller ? call.receiver_name : call.caller_name;
+    const peerUsername = isCaller ? call.receiver_username : call.caller_username;
+    const peerAvatar = isCaller ? call.receiver_avatar : call.caller_avatar;
+    const startedAtMs = call.connected_at
+      ? new Date(call.connected_at).getTime()
+      : this.state.callId === callId
+        ? this.state.startedAtMs
+        : null;
+
+    const mappedConn =
+      call.state === 'ACTIVE'
+        ? SESSION_STATES.ACTIVE
+        : call.state === 'RECONNECTING'
+          ? SESSION_STATES.RECONNECTING
+          : SESSION_STATES.CONNECTING;
+
+    const isMediaPhase =
+      call.state === 'ACCEPTED' ||
+      call.state === 'CONNECTING' ||
+      call.state === 'ACTIVE' ||
+      call.state === 'RECONNECTING';
+
+    if (isMediaPhase && call.media_session_id && !this.callRtc) {
+      transitionVoiceCall(callId, 'connecting').catch(() => {});
+      const rtc = new PrivateCallWebRtcClient({
+        mediaSessionId: call.media_session_id,
+        mediaToken: call.media_token,
+        myUserId: userId,
+        peerUserId: peerId,
+        isCaller,
+        onConnectionState: (st) => {
+          if (this.state.callId !== callId) return;
+          if (st === 'connected') {
+            const nowTs = this.state.startedAtMs || Date.now();
+            this._setState({
+              connectionState: SESSION_STATES.ACTIVE,
+              startedAtMs: nowTs,
+              micMuted: rtc.muted,
+              errorMsg: '',
+            });
+            this._syncNativeNotification();
+            transitionVoiceCall(callId, 'connected').catch(() => {});
+          } else if (st === 'disconnected' || st === 'failed') {
+            this._setState({ connectionState: SESSION_STATES.RECONNECTING });
+            this._syncNativeNotification();
+            transitionVoiceCall(callId, 'reconnecting').catch(() => {});
+          }
+        },
+        onLocalSpeaking: (sp) => {
+          this._setState({ localSpeaking: sp });
+          updateVoiceCallMediaState(callId, rtc.muted, sp).catch(() => {});
+        },
+        onRemoteSpeaking: (sp) => {
+          this._setState({ remoteSpeaking: sp });
+        },
+        onQualityChange: (q) => {
+          this._setState({ qualityInfo: q });
+        },
+        onReconnectTimeout: async () => {
+          this._setState({
+            connectionState: SESSION_STATES.FAILED,
+            errorMsg: 'Connection failed after network timeout.',
+          });
+          await transitionVoiceCall(callId, 'end', 'connection_failed').catch(() => {});
+        },
+      });
+      this.callRtc = rtc;
+
+      rtc.start().catch(async (err) => {
+        const denied =
+          err?.message === 'MICROPHONE_PERMISSION_DENIED' ||
+          err?.message === 'Permission denied' ||
+          err?.name === 'NotAllowedError';
+        this._setState({
+          connectionState: SESSION_STATES.FAILED,
+          errorMsg: denied
+            ? 'Microphone permission denied. Allow mic access in Settings to place voice calls.'
+            : 'Microphone unavailable. Ending call safely.',
+        });
+        await transitionVoiceCall(
+          callId,
+          'end',
+          denied ? 'mic_permission_denied' : 'connection_failed'
+        ).catch(() => {});
+      });
+    }
+
+    this._setState({
+      sessionId: `call:${callId}`,
+      sessionType: SESSION_TYPES.PRIVATE_VOICE_CALL,
+      connectionState: mappedConn,
+      roomId: null,
+      roomName: '',
+      roomData: null,
+      participants: [],
+      participantCount: 2,
+      callId,
+      callData: call,
+      peerId,
+      peerName: peerName || 'Handover Member',
+      peerUsername: peerUsername || '',
+      peerAvatar: peerAvatar || '',
+      myUserId: userId,
+      myRole: isCaller ? 'caller' : 'receiver',
+      micMuted: this.callRtc ? this.callRtc.muted : false,
+      playbackMuted: false,
+      startedAtMs,
+    });
+
+    if (isMediaPhase) {
+      this._syncNativeNotification();
+    }
+  }
+
+  async endPrivateCallSession(reason = 'completed') {
+    const callId = this.state.callId;
+    if (!callId) return;
+    this._setState({ connectionState: SESSION_STATES.ENDING });
+    this._finalizeCallLocalCleanup();
+    await transitionVoiceCall(callId, 'end', reason).catch(() => {});
+    callNativeBridge.endCall(callId).catch(() => {});
+  }
+
+  _finalizeCallLocalCleanup() {
+    this._teardownMediaClientsOnly();
+    const oldSessionId = this.state.sessionId;
+    this._setState({ ...INITIAL_STATE, myUserId: this.state.myUserId });
+    if (audioSessionNativeBridge.isSupported()) {
+      audioSessionNativeBridge.endAudioSession(oldSessionId).catch(() => {});
+    }
+  }
+
+  // =========================================================================
+  // SHARED CONTROLS: MIC, PLAYBACK, OUTPUT ROUTE, MINIMIZE
+  // =========================================================================
+  async setMicMuted(muted) {
+    const nextMuted = Boolean(muted);
+    if (this.state.sessionType === SESSION_TYPES.NONE) return;
+
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
+      this.callRtc?.setMuted(nextMuted);
+      this._setState({ micMuted: nextMuted, localSpeaking: false });
+      callNativeBridge.setMuted(this.state.callId, nextMuted).catch(() => {});
+      audioSessionNativeBridge.setMicMuted(nextMuted).catch(() => {});
+      this._syncNativeNotification();
+
+      const callId = this.state.callId;
+      const syncFn = () => updateVoiceCallMediaState(callId, nextMuted, false);
+      syncFn().catch(() => {
+        this.pendingSyncOps.push(syncFn);
+      });
+      return;
+    }
+
+    // Room microphone control strictly gated to stage roles
+    if (!nextMuted && !STAGE_ROLES.has(this.state.myRole)) {
+      this.onToast?.('Listeners cannot unmute. Raise your hand to speak.');
+      return;
+    }
+
+    const roomId = this.state.roomId;
+    if (!nextMuted) {
+      try {
+        await this.roomRtc?.enableMic();
+      } catch (err) {
+        this.onToast?.(
+          err?.message === 'Permission denied' || err?.name === 'NotAllowedError'
+            ? 'Microphone permission denied.'
+            : 'Could not access microphone.'
+        );
+        return;
+      }
+    } else {
+      this.roomRtc?.disableMic();
+    }
+
+    this._setState({ micMuted: nextMuted, localSpeaking: false });
+    audioSessionNativeBridge.setMicMuted(nextMuted).catch(() => {});
+    this._syncNativeNotification();
+
+    const syncFn = () => updateAudioRoomMicState(roomId, nextMuted, false);
+    syncFn().catch(() => {
+      this.pendingSyncOps.push(syncFn);
+    });
+  }
+
+  async toggleMic() {
+    await this.setMicMuted(!this.state.micMuted);
+  }
+
+  async setPlaybackMuted(muted) {
+    const next = Boolean(muted);
+    this.roomRtc?.setPlaybackMuted(next);
+    this._setState({ playbackMuted: next });
+    audioSessionNativeBridge.setPlaybackMuted(next).catch(() => {});
+    this._syncNativeNotification();
+  }
+
+  async togglePlaybackMuted() {
+    await this.setPlaybackMuted(!this.state.playbackMuted);
+  }
+
+  async setAudioRoute(route) {
+    const normalized = route === 'speaker' || route === 'bluetooth' ? route : 'earpiece';
+    this._setState({ speakerState: normalized });
+    if (audioSessionNativeBridge.isSupported()) {
+      await audioSessionNativeBridge.setAudioRoute(normalized).catch(() => {});
+    }
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL && callNativeBridge.isSupported()) {
+      await callNativeBridge.setAudioRoute(normalized).catch(() => {});
+    }
+    this._syncNativeNotification();
+  }
+
+  async cycleAudioRoute() {
+    const order = ['earpiece', 'speaker', 'bluetooth'];
+    const next = order[(order.indexOf(this.state.speakerState) + 1) % order.length];
+    await this.setAudioRoute(next);
+  }
+
+  async switchInputDevice(deviceId) {
+    if (this.callRtc) {
+      await this.callRtc.switchInputDevice(deviceId);
+    } else if (this.roomRtc && !this.state.micMuted) {
+      this.roomRtc.disableMic();
+      await this.roomRtc.enableMic(deviceId);
+    }
+  }
+
+  async setOutputDevice(deviceId) {
+    this._setState({ audioOutputDevice: deviceId || '' });
+    if (this.callRtc) {
+      await this.callRtc.setOutputDevice(deviceId);
+    } else if (this.roomRtc) {
+      await this.roomRtc.setOutputDevice(deviceId);
+    }
+  }
+
+  setMinimized(minimized) {
+    if (this.state.minimized === Boolean(minimized)) return;
+    this._setState({ minimized: Boolean(minimized) });
+  }
+
+  _teardownMediaClientsOnly() {
+    if (this.roomPollTimer) {
+      clearInterval(this.roomPollTimer);
+      this.roomPollTimer = null;
+    }
+    this.roomSyncUnsub?.();
+    this.roomSyncUnsub = null;
+    this.userNotifUnsub?.();
+    this.userNotifUnsub = null;
+    if (this.roomRtc) {
+      this.roomRtc.destroy();
+      this.roomRtc = null;
+    }
+    if (this.callRtc) {
+      this.callRtc.destroy();
+      this.callRtc = null;
+    }
+  }
+
+  destroyAll() {
+    this._teardownMediaClientsOnly();
+    const oldSessionId = this.state.sessionId;
+    this.initializedForUser = '';
+    this._teardownNativeListeners();
+    this._setState({ ...INITIAL_STATE });
+    if (audioSessionNativeBridge.isSupported() && oldSessionId) {
+      audioSessionNativeBridge.endAudioSession(oldSessionId).catch(() => {});
+    }
+  }
+}
+
+export const persistentAudioSessionManager = new PersistentAudioSessionManagerImpl();
+
+export function usePersistentAudioSession() {
+  const [snapshot, setSnapshot] = useState(() => persistentAudioSessionManager.getState());
+  useEffect(() => persistentAudioSessionManager.subscribe(setSnapshot), []);
+  return snapshot;
+}

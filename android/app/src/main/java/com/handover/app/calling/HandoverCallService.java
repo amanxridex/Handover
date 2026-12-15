@@ -13,6 +13,8 @@ import android.os.IBinder;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
+import com.handover.app.audio.AudioSessionNotificationManager;
+
 /**
  * Foreground service keeping Handover voice calls alive in the background,
  * managing audio focus, earpiece/speaker/Bluetooth routing, proximity wake-lock,
@@ -140,7 +142,9 @@ public class HandoverCallService extends Service {
 
         if (CMD_ACTIVE.equals(action)) {
             CallNotificationManager.dismissIncomingNotification(this);
-            Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, false);
+            Notification notif = AudioSessionNotificationManager.buildOngoingCallNotification(
+                    this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
+            );
             startForegroundWithTypes(notif, true);
             audioManagerInstance.activateVoiceAudioSession();
             HandoverConnectionService.markActive(activeCallId);

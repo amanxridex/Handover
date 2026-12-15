@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
   acceptVoiceCall,
@@ -6,11 +6,14 @@ import {
   cancelVoiceCall,
   declineVoiceCall,
   formatCallStatusLabel,
-  transitionVoiceCall,
-  updateVoiceCallMediaState,
 } from '../services/callEngine';
+import {
+  persistentAudioSessionManager,
+  SESSION_STATES,
+  SESSION_TYPES,
+  usePersistentAudioSession,
+} from '../services/persistentAudioSessionManager';
 import { callNativeBridge } from '../utils/callNativeBridge';
-import { PrivateCallWebRtcClient } from '../utils/privateCallWebRtc';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import {
   BluetoothAudioIcon,
@@ -37,6 +40,8 @@ export default function VoiceCallOverlay({
   onCallUpdated,
   onCallClosed,
 }) {
+  const persistent = usePersistentAudioSession();
+
   const isCaller = call.caller_id === myUserId;
   const peerId = isCaller ? call.receiver_id : call.caller_id;
   const peerName = isCaller ? call.receiver_name : call.caller_name;
@@ -51,18 +56,20 @@ export default function VoiceCallOverlay({
     call.state === 'ACTIVE' ||
     call.state === 'RECONNECTING';
 
-  const [connStatus, setConnStatus] = useState(() =>
-    formatCallStatusLabel(call.state, terminalStatusText)
-  );
-  const [connectedAtMs, setConnectedAtMs] = useState(
-    call.connected_at ? new Date(call.connected_at).getTime() : null
-  );
+  const isOwnedByManager =
+    persistent.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL &&
+    persistent.callId === (call.id || call.call_id);
+
+  const startedAtMs =
+    (isOwnedByManager && persistent.startedAtMs) ||
+    (call.connected_at ? new Date(call.connected_at).getTime() : null);
+  const muted = isOwnedByManager ? persistent.micMuted : false;
+  const audioRoute = isOwnedByManager ? persistent.speakerState : 'earpiece';
+  const localSpeaking = isOwnedByManager ? persistent.localSpeaking : false;
+  const remoteSpeaking = isOwnedByManager ? persistent.remoteSpeaking : false;
+  const qualityInfo = isOwnedByManager ? persistent.qualityInfo : null;
+
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [muted, setMuted] = useState(false);
-  const [audioRoute, setAudioRoute] = useState('earpiece'); // earpiece | speaker | bluetooth
-  const [qualityInfo, setQualityInfo] = useState(null);
-  const [localSpeaking, setLocalSpeaking] = useState(false);
-  const [remoteSpeaking, setRemoteSpeaking] = useState(false);
   const [inputDevices, setInputDevices] = useState([]);
   const [outputDevices, setOutputDevices] = useState([]);
   const [selectedInput, setSelectedInput] = useState('');
@@ -70,17 +77,21 @@ export default function VoiceCallOverlay({
   const [busyAction, setBusyAction] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const rtcRef = useRef(null);
   const isNative = callNativeBridge.isSupported();
 
-  // Keep status label synchronized with authoritative server state
+  // Hand off media ownership to PersistentAudioSessionManager (idempotent across remounts)
   useEffect(() => {
-    setConnStatus(formatCallStatusLabel(call.state, terminalStatusText));
-    if (call.connected_at) {
-      const ts = new Date(call.connected_at).getTime();
-      if (!Number.isNaN(ts)) setConnectedAtMs((prev) => prev || ts);
+    if (!myUserId) return;
+    if (isMediaPhase) {
+      persistentAudioSessionManager.attachVoiceCallSession({ call, userId: myUserId });
     }
-  }, [call.state, call.connected_at, terminalStatusText]);
+  }, [isMediaPhase, call, myUserId]);
+
+  useEffect(() => {
+    if (isOwnedByManager && persistent.errorMsg) {
+      setErrorMsg(persistent.errorMsg);
+    }
+  }, [isOwnedByManager, persistent.errorMsg]);
 
   // Enumerate desktop/browser audio devices
   useEffect(() => {
@@ -94,131 +105,41 @@ export default function VoiceCallOverlay({
       .catch(() => {});
   }, [call.state]);
 
-  // Listen for native audio route updates
+  // Live duration timer driven by authoritative startedAtMs (never resets on remount)
   useEffect(() => {
-    if (!isNative) return undefined;
-    let handle = null;
-    callNativeBridge
-      .onAudioRouteChanged((ev) => {
-        if (ev?.route) setAudioRoute(ev.route);
-      })
-      .then((h) => {
-        handle = h;
-      });
-    return () => handle?.remove?.();
-  }, [isNative]);
-
-  // Initialize isolated WebRTC session once call is ACCEPTED / CONNECTING / ACTIVE
-  useEffect(() => {
-    if (!isMediaPhase || !call.media_session_id) return undefined;
-    if (rtcRef.current) return undefined;
-
-    transitionVoiceCall(call.id || call.call_id, 'connecting').catch(() => {});
-
-    const rtc = new PrivateCallWebRtcClient({
-      mediaSessionId: call.media_session_id,
-      mediaToken: call.media_token,
-      myUserId,
-      peerUserId: peerId,
-      isCaller,
-      onConnectionState: (st) => {
-        if (st === 'connected') {
-          setConnStatus('Connected');
-          setErrorMsg('');
-          transitionVoiceCall(call.id || call.call_id, 'connected')
-            .then((res) => {
-              const ts = res?.call?.connected_at
-                ? new Date(res.call.connected_at).getTime()
-                : Date.now();
-              setConnectedAtMs((prev) => prev || ts);
-              if (res?.call) onCallUpdated?.(res.call);
-            })
-            .catch(() => {
-              setConnectedAtMs((prev) => prev || Date.now());
-            });
-        } else if (st === 'disconnected') {
-          setConnStatus('Reconnecting...');
-          transitionVoiceCall(call.id || call.call_id, 'reconnecting').catch(() => {});
-        } else if (st === 'failed') {
-          setConnStatus('Reconnecting...');
-          setErrorMsg('Network interrupted. Reconnecting...');
-        }
-      },
-      onLocalSpeaking: (sp) => {
-        setLocalSpeaking(sp);
-        updateVoiceCallMediaState(call.id || call.call_id, rtc.muted, sp).catch(() => {});
-      },
-      onRemoteSpeaking: (sp) => {
-        setRemoteSpeaking(sp);
-      },
-      onQualityChange: (q) => {
-        setQualityInfo(q);
-      },
-      onReconnectTimeout: async () => {
-        setConnStatus('Connection failed');
-        setErrorMsg('Connection failed after network timeout.');
-        await transitionVoiceCall(call.id || call.call_id, 'end', 'connection_failed').catch(() => {});
-      },
-    });
-
-    rtcRef.current = rtc;
-    rtc.start().catch(async (err) => {
-      const denied =
-        err?.message === 'MICROPHONE_PERMISSION_DENIED' ||
-        err?.message === 'Permission denied' ||
-        err?.name === 'NotAllowedError';
-      setErrorMsg(
-        denied
-          ? 'Microphone permission denied. Allow mic access in Settings to place voice calls.'
-          : 'Microphone unavailable. Ending call safely.'
-      );
-      setConnStatus('Connection failed');
-      await transitionVoiceCall(
-        call.id || call.call_id,
-        'end',
-        denied ? 'mic_permission_denied' : 'connection_failed'
-      ).catch(() => {});
-    });
-
-    return () => {
-      rtc.destroy();
-      if (rtcRef.current === rtc) rtcRef.current = null;
-    };
-  }, [isMediaPhase, call.id, call.call_id, call.media_session_id, call.media_token, myUserId, peerId, isCaller]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Call duration timer (starts only after Connected)
-  useEffect(() => {
-    if (!connectedAtMs || CALL_TERMINAL_STATES.has(call.state)) {
-      if (!connectedAtMs) setElapsedSec(0);
+    if (!startedAtMs || CALL_TERMINAL_STATES.has(call.state)) {
+      if (!startedAtMs) setElapsedSec(0);
       return undefined;
     }
     const tick = () => {
-      setElapsedSec(Math.max(0, Math.floor((Date.now() - connectedAtMs) / 1000)));
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)));
     };
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [connectedAtMs, call.state]);
+  }, [startedAtMs, call.state]);
+
+  // When minimized (and not incoming ring or terminal), GlobalMinimizedAudioBar renders the persistent bar
+  if (minimized && !isIncomingRinging && !CALL_TERMINAL_STATES.has(call.state)) {
+    return null;
+  }
+
+  const connStatus =
+    terminalStatusText ||
+    (isOwnedByManager && persistent.connectionState === SESSION_STATES.RECONNECTING
+      ? 'Reconnecting...'
+      : isOwnedByManager && persistent.connectionState === SESSION_STATES.ACTIVE
+        ? 'Connected'
+        : formatCallStatusLabel(call.state, terminalStatusText));
 
   const handleToggleMute = () => {
     triggerLightHaptic();
-    const next = !muted;
-    setMuted(next);
-    rtcRef.current?.setMuted(next);
-    if (isNative) {
-      callNativeBridge.setMuted(call.id || call.call_id, next).catch(() => {});
-    }
-    updateVoiceCallMediaState(call.id || call.call_id, next, false).catch(() => {});
+    persistentAudioSessionManager.toggleMic();
   };
 
-  const handleCycleAudioRoute = async () => {
+  const handleCycleAudioRoute = () => {
     triggerLightHaptic();
-    const order = ['earpiece', 'speaker', 'bluetooth'];
-    const next = order[(order.indexOf(audioRoute) + 1) % order.length];
-    setAudioRoute(next);
-    if (isNative) {
-      await callNativeBridge.setAudioRoute(next).catch(() => {});
-    }
+    persistentAudioSessionManager.cycleAudioRoute();
   };
 
   const handleAccept = async () => {
@@ -262,13 +183,11 @@ export default function VoiceCallOverlay({
     if (busyAction) return;
     setBusyAction(true);
     triggerLightHaptic();
-    rtcRef.current?.destroy();
-    rtcRef.current = null;
     try {
       if (isCaller && isRingingPhase) {
         await cancelVoiceCall(call.id || call.call_id);
       } else {
-        await transitionVoiceCall(call.id || call.call_id, 'end', 'completed');
+        await persistentAudioSessionManager.endPrivateCallSession('completed');
       }
     } catch {
       // Ignore if already ended by peer
@@ -278,47 +197,7 @@ export default function VoiceCallOverlay({
     }
   };
 
-  // Minimized Persistent Call Banner across the entire app
-  if (minimized && !isIncomingRinging && !CALL_TERMINAL_STATES.has(call.state)) {
-    const timerStr = connectedAtMs ? formatTimer(elapsedSec) : connStatus;
-    return (
-      <div className="pcall-mini-pill" role="region" aria-label={`Voice call with ${peerName}`}>
-        <button
-          type="button"
-          className="pcall-mini-expand"
-          onClick={() => {
-            triggerLightHaptic();
-            onToggleMinimize?.(false);
-          }}
-        >
-          <span className={`pcall-mini-dot ${call.state === 'RECONNECTING' ? 'is-reconnecting' : ''}`} />
-          <img src={peerAvatar} alt={peerName} className="pcall-mini-avatar" />
-          <span className="pcall-mini-info">
-            <strong>Voice call with {peerName} — {timerStr}</strong>
-            <span>{muted ? 'Muted' : 'Tap to return to call'}</span>
-          </span>
-        </button>
-        <button
-          type="button"
-          className={`pcall-mini-btn ${muted ? 'is-muted' : ''}`}
-          onClick={handleToggleMute}
-          aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
-        >
-          {muted ? 'Unmute' : 'Mute'}
-        </button>
-        <button
-          type="button"
-          className="pcall-mini-end"
-          onClick={handleEndOrCancel}
-          aria-label="End voice call"
-        >
-          End
-        </button>
-      </div>
-    );
-  }
-
-  // Incoming Call Interface (in-app / web / unlocked)
+  // Incoming Call Interface
   if (isIncomingRinging) {
     return (
       <div className="pcall-screen pcall-incoming-screen" role="dialog" aria-label={`Incoming voice call from ${peerName}`}>
@@ -389,6 +268,7 @@ export default function VoiceCallOverlay({
           className="pcall-min-btn"
           onClick={() => {
             triggerLightHaptic();
+            persistentAudioSessionManager.setMinimized(true);
             onToggleMinimize?.(true);
             if (onReturnToChat && peerId) {
               onReturnToChat(peerId);
@@ -409,7 +289,7 @@ export default function VoiceCallOverlay({
           </div>
           <div className="pcall-status-line">
             {connStatus}
-            {connectedAtMs ? ` · ${formatTimer(elapsedSec)}` : ''}
+            {startedAtMs ? ` · ${formatTimer(elapsedSec)}` : ''}
           </div>
         </div>
 
@@ -418,6 +298,7 @@ export default function VoiceCallOverlay({
           className="pcall-min-btn"
           onClick={() => {
             triggerLightHaptic();
+            persistentAudioSessionManager.setMinimized(true);
             onToggleMinimize?.(true);
           }}
           aria-label="Minimize call"
@@ -457,7 +338,7 @@ export default function VoiceCallOverlay({
                   value={selectedInput}
                   onChange={(e) => {
                     setSelectedInput(e.target.value);
-                    rtcRef.current?.switchInputDevice(e.target.value).catch(() => {});
+                    persistentAudioSessionManager.switchInputDevice(e.target.value).catch(() => {});
                   }}
                 >
                   <option value="">Default Microphone</option>
@@ -478,7 +359,7 @@ export default function VoiceCallOverlay({
                   value={selectedOutput}
                   onChange={(e) => {
                     setSelectedOutput(e.target.value);
-                    rtcRef.current?.setOutputDevice(e.target.value).catch(() => {});
+                    persistentAudioSessionManager.setOutputDevice(e.target.value).catch(() => {});
                   }}
                 >
                   <option value="">Default Output</option>
