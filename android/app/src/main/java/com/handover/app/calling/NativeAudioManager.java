@@ -135,7 +135,7 @@ public final class NativeAudioManager {
         try {
             audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                         .setAudioAttributes(
                                 new AudioAttributes.Builder()
                                         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -183,7 +183,7 @@ public final class NativeAudioManager {
 
     @SuppressWarnings("deprecation")
     private void requestLegacyFocus() {
-        audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+        audioManager.requestAudioFocus(focusListener, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN);
     }
 
     @SuppressWarnings("deprecation")

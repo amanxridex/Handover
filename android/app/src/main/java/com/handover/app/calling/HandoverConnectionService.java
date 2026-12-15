@@ -116,6 +116,13 @@ public class HandoverConnectionService extends ConnectionService {
         Bundle extras = request != null ? request.getExtras() : null;
         String callId = extras != null ? extras.getString("callId", "") : "";
         String peerName = extras != null ? extras.getString("peerName", "Handover Member") : "Handover Member";
+        if (callId.isEmpty() && extras != null) {
+            Bundle nested = extras.getBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS);
+            if (nested != null) {
+                callId = nested.getString("callId", "");
+                peerName = nested.getString("peerName", peerName);
+            }
+        }
 
         HandoverConnection conn = new HandoverConnection(getApplicationContext(), callId);
         try {
@@ -181,7 +188,12 @@ public class HandoverConnectionService extends ConnectionService {
 
         @Override
         public void onAbort() {
-            onDisconnect();
+            // Only detach the Telecom wrapper so OEM Telecom aborts never tear down an active WebRTC call
+            try {
+                setDisconnected(new DisconnectCause(DisconnectCause.CANCELED));
+                destroy();
+            } catch (Throwable ignored) {}
+            ACTIVE_CONNECTIONS.remove(callId);
         }
 
         @Override

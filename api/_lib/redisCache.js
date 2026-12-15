@@ -116,4 +116,3 @@ export async function respondWithRedisCache(
     .status(200)
     .json({ ok: true, cache: hasRedis ? 'MISS' : 'BYPASS', data });
 }
-}

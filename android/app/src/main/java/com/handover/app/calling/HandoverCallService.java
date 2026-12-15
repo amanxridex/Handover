@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -36,9 +37,28 @@ public class HandoverCallService extends Service {
     private static volatile NativeAudioManager audioManagerInstance;
     private static volatile String activeCallId = "";
     private static volatile boolean running = false;
+    private static volatile boolean micTypeActive = false;
+    private static volatile boolean activePhase = false;
+    private PowerManager.WakeLock cpuWakeLock;
 
     public static boolean isRunning() {
         return running;
+    }
+
+    public static boolean hasMicForegroundType() {
+        return running && micTypeActive;
+    }
+
+    public static boolean isActivePhase() {
+        return running && activePhase;
+    }
+
+    public static boolean needsForegroundUpgrade(Context ctx, boolean wantActivePhase) {
+        if (!running) return true;
+        if (wantActivePhase && !activePhase) return true;
+        boolean hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+        return hasMic && !micTypeActive;
     }
 
     public static void startIncoming(Context ctx, String callId, String callerName) {
@@ -90,6 +110,8 @@ public class HandoverCallService extends Service {
 
     public static void stopService(Context ctx) {
         running = false;
+        micTypeActive = false;
+        activePhase = false;
         CallNotificationManager.dismissAllCallNotifications(ctx);
         if (audioManagerInstance != null) {
             try {
@@ -157,6 +179,7 @@ public class HandoverCallService extends Service {
         }
 
         if (CMD_INCOMING.equals(action)) {
+            activePhase = false;
             Notification notif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, false);
             startForegroundWithTypes(CallNotificationManager.INCOMING_NOTIFICATION_ID, notif, false, fallbackNotif);
@@ -167,9 +190,11 @@ public class HandoverCallService extends Service {
         }
 
         if (CMD_OUTGOING.equals(action)) {
+            activePhase = false;
             Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, true);
             startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
+            acquireCpuWakeLock();
             try {
                 audioManagerInstance.activateVoiceAudioSession();
             } catch (Throwable ignored) {}
@@ -177,6 +202,7 @@ public class HandoverCallService extends Service {
         }
 
         if (CMD_ACTIVE.equals(action)) {
+            activePhase = true;
             CallNotificationManager.dismissIncomingNotification(this);
             Notification notif = AudioSessionNotificationManager.buildOngoingCallNotification(
                     this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
@@ -185,6 +211,7 @@ public class HandoverCallService extends Service {
                     this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
             );
             startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
+            acquireCpuWakeLock();
             try {
                 audioManagerInstance.activateVoiceAudioSession();
                 HandoverConnectionService.markActive(activeCallId);
@@ -204,25 +231,43 @@ public class HandoverCallService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             boolean hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED;
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
-            if (includeMicrophoneIfPermitted && hasMic) {
-                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            }
+            boolean wantMic = includeMicrophoneIfPermitted && hasMic;
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                    | (wantMic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
             try {
                 startForeground(notificationId, notif, types);
                 running = true;
+                micTypeActive = wantMic;
                 return;
             } catch (Throwable e) {
+                Notification safeNotif = fallbackNotif != null ? fallbackNotif : notif;
+                if (wantMic) {
+                    try {
+                        // Preserve microphone foreground capture if PHONE_CALL type is rejected on Android 14+
+                        startForeground(
+                                notificationId,
+                                safeNotif,
+                                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                        );
+                        running = true;
+                        micTypeActive = true;
+                        return;
+                    } catch (Throwable ignored) {}
+                }
                 try {
                     startForeground(
                             notificationId,
-                            fallbackNotif != null ? fallbackNotif : notif,
+                            safeNotif,
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                     );
                     running = true;
+                    micTypeActive = false;
                     return;
                 } catch (Throwable ignored) {
                     running = false;
+                    micTypeActive = false;
+                    activePhase = false;
                     stopSelf();
                 }
             }
@@ -230,14 +275,42 @@ public class HandoverCallService extends Service {
             try {
                 startForeground(notificationId, notif);
                 running = true;
+                micTypeActive = includeMicrophoneIfPermitted;
             } catch (Throwable ignored) {
                 running = false;
+                micTypeActive = false;
+                activePhase = false;
             }
         }
     }
 
+    private void acquireCpuWakeLock() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return;
+            if (cpuWakeLock == null) {
+                cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Handover:VoiceCallCpu");
+                cpuWakeLock.setReferenceCounted(false);
+            }
+            if (!cpuWakeLock.isHeld()) {
+                cpuWakeLock.acquire(2 * 60 * 60 * 1000L);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void releaseCpuWakeLock() {
+        try {
+            if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
+                cpuWakeLock.release();
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void stopForegroundCompat() {
         running = false;
+        micTypeActive = false;
+        activePhase = false;
+        releaseCpuWakeLock();
         if (audioManagerInstance != null) {
             try {
                 audioManagerInstance.deactivateVoiceAudioSession();

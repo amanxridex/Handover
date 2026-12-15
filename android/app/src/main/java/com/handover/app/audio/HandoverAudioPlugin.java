@@ -147,11 +147,14 @@ public class HandoverAudioPlugin extends Plugin {
 
         if ("PRIVATE_VOICE_CALL".equals(sessionType)) {
             // Private calls reuse HandoverCallService (no duplicate foreground services)
-            HandoverAudioService.stopService(getContext());
-            if (!HandoverCallService.isRunning()
-                    && ("ACTIVE".equalsIgnoreCase(connectionState)
+            if (HandoverAudioService.isRunning()) {
+                HandoverAudioService.stopService(getContext());
+            }
+            boolean isConnectedOrConnecting = "ACTIVE".equalsIgnoreCase(connectionState)
                     || "CONNECTING".equalsIgnoreCase(connectionState)
-                    || "RECONNECTING".equalsIgnoreCase(connectionState))) {
+                    || "RECONNECTING".equalsIgnoreCase(connectionState);
+            boolean wantActive = "ACTIVE".equalsIgnoreCase(connectionState);
+            if (isConnectedOrConnecting && HandoverCallService.needsForegroundUpgrade(getContext(), wantActive)) {
                 HandoverCallService.startActive(getContext(), callId, title);
             } else {
                 AudioSessionNotificationManager.updateCallNotification(
