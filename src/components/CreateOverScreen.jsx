@@ -30,11 +30,14 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
     if (!file) return;
     setError('');
     const nextUrl = URL.createObjectURL(file);
-    const videoFlag = file.type.startsWith('video/');
+    const videoFlag =
+      file.type.startsWith('video/') ||
+      /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(file.name || '');
     setMediaFile(file);
     setPreviewUrl(nextUrl);
     setIsVideo(videoFlag);
     setDurationSeconds(15);
+    e.target.value = '';
   };
 
   const handlePublish = async (e) => {
@@ -74,11 +77,12 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
   return (
     <div className="ig-over-screen">
       <input
+        id="ig-over-file-input"
         ref={fileInputRef}
         type="file"
-        accept="video/*,image/*"
+        accept="video/*,video/mp4,video/quicktime,video/webm,image/*"
         onChange={handleFileChange}
-        hidden
+        className="ig-over-sr-input"
       />
 
       {step === 'pick' ? (
@@ -148,26 +152,20 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
                       {muted ? 'Unmute' : 'Sound On'}
                     </button>
                   )}
-                  <button
-                    type="button"
+                  <label
+                    htmlFor="ig-over-file-input"
                     className="ig-over-tool-pill"
-                    onClick={() => {
-                      triggerLightHaptic();
-                      fileInputRef.current?.click();
-                    }}
+                    onClick={() => triggerLightHaptic()}
                   >
                     Change Clip
-                  </button>
+                  </label>
                 </div>
               </div>
             ) : (
-              <button
-                type="button"
+              <label
+                htmlFor="ig-over-file-input"
                 className="ig-over-empty-picker"
-                onClick={() => {
-                  triggerLightHaptic();
-                  fileInputRef.current?.click();
-                }}
+                onClick={() => triggerLightHaptic()}
               >
                 <span className="ig-over-picker-circle">
                   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -183,21 +181,18 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
                 <span className="ig-over-picker-sub">
                   Vertical 9:16 clips look best on Overs
                 </span>
-              </button>
+              </label>
             )}
           </div>
 
           <footer className="ig-over-bottom-bar">
-            <button
-              type="button"
+            <label
+              htmlFor="ig-over-file-input"
               className="ig-over-gallery-btn"
-              onClick={() => {
-                triggerLightHaptic();
-                fileInputRef.current?.click();
-              }}
+              onClick={() => triggerLightHaptic()}
             >
               {previewUrl ? 'Choose Another Video' : 'Open Gallery'}
-            </button>
+            </label>
           </footer>
         </>
       ) : (
