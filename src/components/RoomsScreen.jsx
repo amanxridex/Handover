@@ -168,6 +168,12 @@ export default function RoomsScreen({
   const [callMinimized, setCallMinimized] = useState(false);
   const [returnRoomId, setReturnRoomId] = useState(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  const roomsScrollRef = useRef(null);
+  const pullStartYRef = useRef(null);
+  const pullStartXRef = useRef(null);
+  const pullTriggeredHapticRef = useRef(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isRefreshingRooms, setIsRefreshingRooms] = useState(false);
 
   // Legacy TEST room UI toggles
   const [micMuted, setMicMuted] = useState(false);
@@ -184,8 +190,8 @@ export default function RoomsScreen({
     }, 2800);
   }, []);
 
-  const refreshPublicRooms = useCallback(async () => {
-    const list = await listPublicAudioRooms();
+  const refreshPublicRooms = useCallback(async ({ force = false } = {}) => {
+    const list = await listPublicAudioRooms({ force });
     setLivePublicRooms(list);
   }, []);
 
@@ -1317,6 +1323,71 @@ export default function RoomsScreen({
     !hasRemoteResults &&
     filteredTestRooms.length === 0;
 
+  const PULL_THRESHOLD = 58;
+
+  const triggerRoomsPullRefresh = async () => {
+    if (isRefreshingRooms) return;
+    setIsRefreshingRooms(true);
+    setPullDistance(56);
+    try {
+      await Promise.all([
+        refreshPublicRooms({ force: true }),
+        syncPrivateCallState(),
+      ]);
+      triggerLightHaptic();
+    } finally {
+      setIsRefreshingRooms(false);
+      setPullDistance(0);
+    }
+  };
+
+  const handleRoomsTouchStart = (e) => {
+    const scroller = roomsScrollRef.current;
+    if (!scroller || scroller.scrollTop > 2 || isRefreshingRooms) {
+      pullStartYRef.current = null;
+      return;
+    }
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    pullStartYRef.current = touch.clientY;
+    pullStartXRef.current = touch.clientX;
+    pullTriggeredHapticRef.current = false;
+  };
+
+  const handleRoomsTouchMove = (e) => {
+    if (pullStartYRef.current === null || isRefreshingRooms) return;
+    const scroller = roomsScrollRef.current;
+    if (!scroller || scroller.scrollTop > 2) {
+      pullStartYRef.current = null;
+      setPullDistance(0);
+      return;
+    }
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dy = touch.clientY - pullStartYRef.current;
+    const dx = Math.abs(touch.clientX - (pullStartXRef.current || 0));
+    if (dy <= 8 || dx > dy) {
+      if (dy <= 0) setPullDistance(0);
+      return;
+    }
+    const damped = Math.min(84, Math.pow(dy - 8, 0.84));
+    setPullDistance(damped);
+    if (damped >= PULL_THRESHOLD && !pullTriggeredHapticRef.current) {
+      pullTriggeredHapticRef.current = true;
+      triggerLightHaptic();
+    }
+  };
+
+  const handleRoomsTouchEnd = () => {
+    if (pullStartYRef.current === null) return;
+    pullStartYRef.current = null;
+    if (pullDistance >= PULL_THRESHOLD) {
+      triggerRoomsPullRefresh();
+    } else {
+      setPullDistance(0);
+    }
+  };
+
   const roomsSwipeHandlers = useHorizontalSwipe({
     disabled: Boolean(
       activeRoom ||
@@ -1336,9 +1407,77 @@ export default function RoomsScreen({
     },
   });
 
+  const ptrVisible = pullDistance > 0 || isRefreshingRooms;
+  const pullProgress = Math.min(1, pullDistance / PULL_THRESHOLD);
+  const arcCircumference = 2 * Math.PI * 12;
+  const arcDashOffset = isRefreshingRooms
+    ? arcCircumference * 0.28
+    : arcCircumference * (1 - pullProgress * 0.85);
+
   return (
     <div className="rooms-screen" {...roomsSwipeHandlers}>
-      <div className="rooms-scroll">
+      {ptrVisible && (
+        <div
+          className={`feed-ptr-aurora ${isRefreshingRooms ? 'is-refreshing' : ''}`}
+          style={{
+            height: `${Math.max(48, Math.round(pullDistance + 22))}px`,
+            opacity: isRefreshingRooms ? 1 : Math.min(1, pullProgress * 1.15),
+          }}
+          aria-live="polite"
+        >
+          <div
+            className="feed-ptr-orb"
+            style={
+              isRefreshingRooms
+                ? undefined
+                : {
+                    transform: `scale(${0.68 + pullProgress * 0.38}) rotate(${Math.round(
+                      pullProgress * 220
+                    )}deg)`,
+                  }
+            }
+          >
+            <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+              <defs>
+                <linearGradient id="roomsPtrRingGrad" x1="0" y1="0" x2="32" y2="32">
+                  <stop stopColor="#38BDF8" />
+                  <stop offset="1" stopColor="#1A66FF" />
+                </linearGradient>
+              </defs>
+              <circle cx="16" cy="16" r="12" stroke="rgba(96, 165, 250, 0.22)" strokeWidth="2.5" />
+              <circle
+                cx="16"
+                cy="16"
+                r="12"
+                stroke="url(#roomsPtrRingGrad)"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+                strokeDasharray={arcCircumference}
+                strokeDashoffset={arcDashOffset}
+                transform="rotate(-90 16 16)"
+              />
+            </svg>
+          </div>
+        </div>
+      )}
+      <div
+        ref={roomsScrollRef}
+        className="rooms-scroll"
+        onTouchStart={handleRoomsTouchStart}
+        onTouchMove={handleRoomsTouchMove}
+        onTouchEnd={handleRoomsTouchEnd}
+        onTouchCancel={handleRoomsTouchEnd}
+        style={
+          pullDistance > 0
+            ? {
+                transform: `translateY(${pullDistance}px)`,
+                transition: pullStartYRef.current
+                  ? 'none'
+                  : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+            : { transition: 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)' }
+        }
+      >
         {returnRoomId && (
           <div className="rooms-return-banner">
             <span>Call ended</span>
