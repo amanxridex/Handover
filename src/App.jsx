@@ -19,6 +19,7 @@ import ChatScreen from './components/ChatScreen';
 import BottomNav from './components/BottomNav';
 import BrandDealDetailScreen from './components/BrandDealDetailScreen';
 import BrandDealsScreen from './components/BrandDealsScreen';
+import CallsHistoryScreen from './components/CallsHistoryScreen';
 import CreateBrandDealScreen from './components/CreateBrandDealScreen';
 import CreateOverScreen from './components/CreateOverScreen';
 import CreatePostScreen from './components/CreatePostScreen';
@@ -40,6 +41,7 @@ import RoomsScreen from './components/RoomsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import SignInScreen from './components/SignInScreen';
 import SplashScreen from './components/SplashScreen';
+import VoiceCallOverlay from './components/VoiceCallOverlay';
 import {
   clearStoredOnboardingState,
   getStoredOnboardingState,
@@ -74,6 +76,15 @@ import {
   saveUserSettings,
 } from './services/settingsService';
 import { playNotificationSound } from './services/soundService';
+import {
+  acceptVoiceCall,
+  CALL_TERMINAL_STATES,
+  declineVoiceCall,
+  formatCallStatusLabel,
+  initiateVoiceCall,
+  startCallEngineLifecycle,
+  unregisterDeviceOnLogout,
+} from './services/callEngine';
 import { triggerLightHaptic } from './utils/nativeBridge';
 
 const TABS = [
@@ -109,6 +120,7 @@ function routeForSnapshot(snap) {
     return '/home';
   }
   if (snap.activeTab === 'chat') {
+    if (snap.callsHistoryOpen) return '/calls';
     return snap.activeChatId ? `/chat/${snap.activeChatId}` : '/chat';
   }
   if (snap.activeTab === 'overs') {
@@ -140,6 +152,7 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     viewedUsername: null,
     hasPostModal: false,
     activeChatId: null,
+    callsHistoryOpen: false,
     activeCommentsPostId: null,
     notificationsOpen: false,
     foundersOpen: false,
@@ -190,6 +203,7 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     };
   }
   if (path === '/chat') return { ...base, flowStep: 'main', activeTab: 'chat' };
+  if (path === '/calls') return { ...base, flowStep: 'main', activeTab: 'chat', callsHistoryOpen: true };
   if (path === '/overs') return { ...base, flowStep: 'main', activeTab: 'overs' };
   if (path.startsWith('/chat/')) {
     return {
@@ -292,6 +306,14 @@ export default function App() {
   const [selectedPost, setSelectedPost] = useState(null);
   const [customOvers, setCustomOvers] = useState([]);
   const [activeChatId, setActiveChatId] = useState(initialRouteSnap.activeChatId);
+  const [callsHistoryOpen, setCallsHistoryOpen] = useState(
+    Boolean(initialRouteSnap.callsHistoryOpen)
+  );
+  const [activeVoiceCall, setActiveVoiceCall] = useState(null);
+  const [callMinimized, setCallMinimized] = useState(false);
+  const [callTerminalText, setCallTerminalText] = useState('');
+  const [callNoticeToast, setCallNoticeToast] = useState('');
+  const callTerminalTimerRef = useRef(null);
   const [activeCommentsPostId, setActiveCommentsPostId] = useState(
     initialRouteSnap.activeCommentsPostId || null
   );
@@ -598,6 +620,119 @@ export default function App() {
     refreshGlobalIncomingDms,
   ]);
 
+  const showCallToast = useCallback((msg) => {
+    setCallNoticeToast(msg);
+    setTimeout(() => setCallNoticeToast(''), 2600);
+  }, []);
+
+  // Global Unified Handover Voice Call Engine (WebSocket + Native Bridge + State Sync)
+  useEffect(() => {
+    if (!profileId || flowStep !== 'main') return undefined;
+
+    return startCallEngineLifecycle({
+      userId: profileId,
+      onStateChange: (nextCall) => {
+        if (!nextCall) {
+          if (!callTerminalTimerRef.current) {
+            setActiveVoiceCall(null);
+            setCallMinimized(false);
+            setCallTerminalText('');
+          }
+          return;
+        }
+        if (CALL_TERMINAL_STATES.has(nextCall.state)) {
+          const label = formatCallStatusLabel(nextCall.state);
+          setCallTerminalText(label);
+          setActiveVoiceCall(nextCall);
+          setCallMinimized(false);
+          if (callTerminalTimerRef.current) clearTimeout(callTerminalTimerRef.current);
+          callTerminalTimerRef.current = setTimeout(() => {
+            callTerminalTimerRef.current = null;
+            setActiveVoiceCall(null);
+            setCallMinimized(false);
+            setCallTerminalText('');
+          }, 1800);
+          return;
+        }
+        if (callTerminalTimerRef.current) {
+          clearTimeout(callTerminalTimerRef.current);
+          callTerminalTimerRef.current = null;
+        }
+        setCallTerminalText('');
+        setActiveVoiceCall(nextCall);
+      },
+      onTerminalNotice: (termCall) => {
+        const label = formatCallStatusLabel(termCall.state);
+        showCallToast(label);
+      },
+      onNativeIncomingAction: async (pending) => {
+        if (!pending?.callId) return;
+        if (pending.action === 'accept') {
+          const res = await acceptVoiceCall(pending.callId);
+          if (res?.ok && res?.call) {
+            setActiveVoiceCall(res.call);
+            setCallMinimized(false);
+          } else if (res?.error) {
+            showCallToast(formatCallStatusLabel(res.state || 'MISSED'));
+          }
+        } else if (pending.action === 'decline') {
+          await declineVoiceCall(pending.callId, 'declined_native');
+        }
+      },
+    });
+  }, [profileId, flowStep, showCallToast]);
+
+  const handleStartVoiceCall = useCallback(
+    async (peer, opts = {}) => {
+      if (!peer?.id || !profileId) return;
+      if (activeVoiceCall && !CALL_TERMINAL_STATES.has(activeVoiceCall.state)) {
+        setCallMinimized(false);
+        showCallToast('You are already in an active call.');
+        return;
+      }
+      const res = await initiateVoiceCall({
+        receiverId: peer.id,
+        originType: opts.originType || 'CHAT',
+        originRoomId: opts.originRoomId || null,
+      });
+
+      if (!res?.ok) {
+        if (res?.error === 'USER_BUSY') {
+          if (res.call) {
+            setActiveVoiceCall(res.call);
+            setCallTerminalText('User busy');
+            if (callTerminalTimerRef.current) clearTimeout(callTerminalTimerRef.current);
+            callTerminalTimerRef.current = setTimeout(() => {
+              callTerminalTimerRef.current = null;
+              setActiveVoiceCall(null);
+              setCallTerminalText('');
+            }, 1800);
+          } else {
+            showCallToast('User busy');
+          }
+          return;
+        }
+        const errMap = {
+          USER_BLOCKED: 'Unable to place call to this user.',
+          CALLS_DISABLED_BY_USER: `${peer.name || 'User'} has voice calls disabled.`,
+          CALL_RESTRICTED_TO_FOLLOWING: `${peer.name || 'User'} only accepts calls from people they follow.`,
+          RATE_LIMITED: 'Too many call attempts. Please wait a moment.',
+          HOST_TRANSFER_REQUIRED: 'Transfer room host role before starting a private call.',
+          CALL_CAPACITY_REACHED: 'Calling servers are busy. Please try again shortly.',
+        };
+        showCallToast(errMap[res?.error] || 'Could not start voice call.');
+        return;
+      }
+
+      if (res.call) {
+        setCallTerminalText('');
+        setCallMinimized(false);
+        setActiveVoiceCall(res.call);
+      }
+    },
+    [profileId, activeVoiceCall, showCallToast]
+  );
+
   // Ask signed-in user once to allow native OS notifications + register APNs/FCM push
   useEffect(() => {
     if (!profileId || flowStep !== 'main' || showSplash) return undefined;
@@ -639,6 +774,7 @@ export default function App() {
       viewedUsername,
       hasPostModal: Boolean(selectedPost),
       activeChatId,
+      callsHistoryOpen,
       activeCommentsPostId,
       notificationsOpen,
       foundersOpen,
@@ -655,6 +791,7 @@ export default function App() {
       viewedUsername,
       selectedPost,
       activeChatId,
+      callsHistoryOpen,
       activeCommentsPostId,
       notificationsOpen,
       foundersOpen,
@@ -769,6 +906,7 @@ export default function App() {
           setSelectedPost(null);
         }
         setActiveChatId(target.activeChatId || null);
+        setCallsHistoryOpen(Boolean(target.callsHistoryOpen));
         setActiveCommentsPostId(target.activeCommentsPostId || null);
         setNotificationsOpen(Boolean(target.notificationsOpen));
         setFoundersOpen(Boolean(target.foundersOpen));
@@ -797,6 +935,7 @@ export default function App() {
         viewedUsername,
         hasPostModal: Boolean(selectedPost),
         activeChatId,
+        callsHistoryOpen,
         activeCommentsPostId,
         notificationsOpen,
         foundersOpen,
@@ -822,6 +961,7 @@ export default function App() {
     viewedUsername,
     selectedPost,
     activeChatId,
+    callsHistoryOpen,
     activeCommentsPostId,
     notificationsOpen,
     foundersOpen,
@@ -979,6 +1119,9 @@ export default function App() {
     setCreatePage(null);
     setNotificationsOpen(false);
     setActiveChatId(null);
+    setCallsHistoryOpen(false);
+    setActiveVoiceCall(null);
+    setCallMinimized(false);
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
     setTransitionMode('push');
@@ -1021,6 +1164,7 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    unregisterDeviceOnLogout().catch(() => {});
     clearStoredOnboardingState();
     clearStoredSettings();
     setSettings({ ...DEFAULT_SETTINGS });
@@ -1046,6 +1190,9 @@ export default function App() {
     setCreatePage(null);
     setNotificationsOpen(false);
     setActiveChatId(null);
+    setCallsHistoryOpen(false);
+    setActiveVoiceCall(null);
+    setCallMinimized(false);
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
     const resetRoot = {
@@ -1644,6 +1791,16 @@ export default function App() {
             activeTab={activeTab}
             onSelectTab={handleTabSelect}
           />
+        ) : activeTab === 'chat' && callsHistoryOpen ? (
+          <CallsHistoryScreen
+            onBack={goBackInHistory}
+            onCallPeer={(peer) => handleStartVoiceCall(peer, { originType: 'CHAT' })}
+            onOpenThread={(peerId, peerObj) => {
+              setCallsHistoryOpen(false);
+              if (peerObj) setActiveChatPeer(peerObj);
+              setActiveChatId(peerId);
+            }}
+          />
         ) : activeTab === 'chat' ? (
           <ChatScreen
             tabs={TABS}
@@ -1652,8 +1809,17 @@ export default function App() {
             currentUserId={profileId}
             activeThreadId={activeChatId}
             activePeer={activeChatPeer}
-            onOpenThread={(id) => setActiveChatId(id)}
+            onOpenThread={(id) => {
+              setCallsHistoryOpen(false);
+              setActiveChatId(id);
+            }}
             onCloseThread={goBackInHistory}
+            onOpenCallsHistory={() => {
+              setTransitionMode('push');
+              setActiveChatId(null);
+              setCallsHistoryOpen(true);
+            }}
+            onStartVoiceCall={(peer) => handleStartVoiceCall(peer, { originType: 'CHAT' })}
             onOpenProfile={(username) => {
               if (!username) return;
               setTransitionMode('push');
@@ -1799,6 +1965,40 @@ export default function App() {
             setNotifPromptMode(null);
           }}
         />
+
+        {activeVoiceCall && profileId && (
+          <div className={callMinimized ? 'pcall-global-mini-host' : 'pcall-global-overlay-host'}>
+            <VoiceCallOverlay
+              call={activeVoiceCall}
+              myUserId={profileId}
+              minimized={callMinimized}
+              terminalStatusText={callTerminalText}
+              onToggleMinimize={(next) => setCallMinimized(Boolean(next))}
+              onReturnToChat={(peerId) => {
+                setCallMinimized(true);
+                setCallsHistoryOpen(false);
+                setActiveChatId(peerId);
+                setActiveTab('chat');
+              }}
+              onCallUpdated={(updated) => setActiveVoiceCall(updated)}
+              onCallClosed={() => {
+                if (callTerminalTimerRef.current) {
+                  clearTimeout(callTerminalTimerRef.current);
+                  callTerminalTimerRef.current = null;
+                }
+                setActiveVoiceCall(null);
+                setCallMinimized(false);
+                setCallTerminalText('');
+              }}
+            />
+          </div>
+        )}
+
+        {callNoticeToast && (
+          <div className="feed-toast" role="status" style={{ zIndex: 999 }}>
+            {callNoticeToast}
+          </div>
+        )}
 
         {exitHint && (
           <div className="app-exit-toast" role="status">

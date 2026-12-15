@@ -4,6 +4,14 @@ dist/
 *.local
 .env
 .env.*
+!.env.example
+!.env.lightsail.example
+
+secrets/
+*.p8
+firebase-service-account*.json
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
 
 
 .vercel

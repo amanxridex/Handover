@@ -15,8 +15,10 @@ import { triggerLightHaptic } from '../utils/nativeBridge';
 import BottomNav from './BottomNav';
 import {
   BackChevronIcon,
+  CallDirectionIcon,
   ChevronDownIcon,
   PaperPlaneIcon,
+  PhoneIcon,
   UserInfoIcon,
 } from './Icons';
 
@@ -59,6 +61,8 @@ export default function ChatScreen({
   onOpenThread,
   onCloseThread,
   onOpenProfile,
+  onStartVoiceCall,
+  onOpenCallsHistory,
 }) {
   const messagesEndRef = useRef(null);
   const initialCachedThreads = getCachedDirectThreads();
@@ -482,6 +486,26 @@ export default function ChatScreen({
             </div>
 
             <div className="chat-thread-actions">
+              {isUuid(activeThread.id) && activeThread.id !== currentUserId && onStartVoiceCall && (
+                <button
+                  type="button"
+                  className="chat-thread-pill-btn chat-thread-call-btn"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    onStartVoiceCall({
+                      id: activeThread.id,
+                      name: activeThread.name,
+                      username: activeThread.username,
+                      avatar: activeThread.avatar,
+                    });
+                  }}
+                  aria-label={`Voice call ${activeThread.name}`}
+                  title={`Voice call ${activeThread.name}`}
+                >
+                  <PhoneIcon />
+                </button>
+              )}
+
               <button
                 type="button"
                 className="chat-thread-pill-btn"
@@ -512,6 +536,51 @@ export default function ChatScreen({
               </div>
             )}
             {activeThread.messages.map((msg) => {
+              if (msg.kind === 'call') {
+                const isMissed =
+                  msg.outcome === 'missed' ||
+                  msg.outcome === 'busy' ||
+                  msg.outcome === 'failed';
+                return (
+                  <div
+                    key={msg.id}
+                    className={`chat-call-event ${isMissed ? 'is-missed' : 'is-completed'}`}
+                    role="article"
+                    aria-label={msg.text}
+                  >
+                    <div className="chat-call-event-left">
+                      <span className="chat-call-event-icon">
+                        <CallDirectionIcon
+                          direction={msg.direction || 'outgoing'}
+                          outcome={msg.outcome || 'completed'}
+                        />
+                      </span>
+                      <div className="chat-call-event-meta">
+                        <span className="chat-call-event-title">{msg.text}</span>
+                        <span className="chat-call-event-time">{msg.time}</span>
+                      </div>
+                    </div>
+                    {isUuid(activeThread.id) && activeThread.id !== currentUserId && onStartVoiceCall && (
+                      <button
+                        type="button"
+                        className="chat-call-back-btn"
+                        onClick={() => {
+                          triggerLightHaptic();
+                          onStartVoiceCall({
+                            id: activeThread.id,
+                            name: activeThread.name,
+                            username: activeThread.username,
+                            avatar: activeThread.avatar,
+                          });
+                        }}
+                        aria-label={`Call ${activeThread.name} back`}
+                      >
+                        Call Back
+                      </button>
+                    )}
+                  </div>
+                );
+              }
               const isShort = msg.text.length <= 36 && !msg.text.includes('\n');
               const isFlying =
                 Boolean(msg.isFlying) ||
@@ -587,6 +656,21 @@ export default function ChatScreen({
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
+
+            {onOpenCallsHistory && (
+              <button
+                type="button"
+                className="chat-calls-history-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  onOpenCallsHistory();
+                }}
+                aria-label="Open call history"
+                title="Call history"
+              >
+                <PhoneIcon />
+              </button>
+            )}
 
             <button
               type="button"

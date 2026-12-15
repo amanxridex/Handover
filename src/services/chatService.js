@@ -83,10 +83,15 @@ function mapDirectMessagesPayload(data) {
   const messages = Array.isArray(data.messages)
     ? data.messages.map((m) => ({
         id: m.id,
+        kind: m.kind || 'message',
         from: m.from === 'me' ? 'me' : 'them',
         text: m.text,
         createdAt: m.createdAt || null,
         time: formatMessageTime(m.createdAt),
+        callId: m.callId || null,
+        direction: m.direction || null,
+        outcome: m.outcome || null,
+        durationSeconds: typeof m.durationSeconds === 'number' ? m.durationSeconds : null,
       }))
     : [];
 

@@ -344,3 +344,63 @@ export function PaperPlaneIcon() {
     </svg>
   );
 }
+
+export function PhoneEndIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M3.2 14.6C5.5 12.1 8.6 10.8 12 10.8C15.4 10.8 18.5 12.1 20.8 14.6C21.2 15.05 21.2 15.72 20.76 16.14L19.05 17.78C18.58 18.23 17.85 18.25 17.36 17.82L15.48 16.18C15.16 15.9 15 15.48 15.04 15.05L15.15 13.85C14.12 13.56 13.07 13.42 12 13.42C10.93 13.42 9.88 13.56 8.85 13.85L8.96 15.05C9 15.48 8.84 15.9 8.52 16.18L6.64 17.82C6.15 18.25 5.42 18.23 4.95 17.78L3.24 16.14C2.8 15.72 2.8 15.05 3.2 14.6Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+export function MicControlIcon({ muted = false }) {
+  return muted ? (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M9 5C9 3.34 10.34 2 12 2C13.66 2 15 3.34 15 5V11C15 12.66 13.66 14 12 14C10.34 14 9 12.66 9 11V5Z" stroke="currentColor" strokeWidth="1.9" />
+      <path d="M5.5 11.5C5.5 15.09 8.41 18 12 18C13.38 18 14.66 17.57 15.71 16.84" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path d="M12 18V21.5M3.5 3.5L20.5 20.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  ) : (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <rect x="9" y="2.5" width="6" height="11" rx="3" stroke="currentColor" strokeWidth="1.9" />
+      <path d="M5.5 11.5C5.5 15.09 8.41 18 12 18C15.59 18 18.5 15.09 18.5 11.5M12 18V21.5" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function SpeakerAudioIcon({ active = false }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.2 : 0} />
+      <path d="M15.2 8.7a4.6 4.6 0 0 1 0 6.6M18.4 5.5a9.2 9.2 0 0 1 0 13" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function BluetoothAudioIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M6.5 7L17 16.5L12 21V3L17 7.5L6.5 17" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function CallDirectionIcon({ direction = 'outgoing', outcome = 'completed' }) {
+  const isMissed = outcome === 'missed' || outcome === 'busy' || outcome === 'failed';
+  const color = isMissed ? '#fca5a5' : direction === 'incoming' ? '#86efac' : '#fde68a';
+  if (direction === 'incoming') {
+    return (
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ color }}>
+        <path d="M17 7L7 17M7 17H15M7 17V9" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true" style={{ color }}>
+      <path d="M7 17L17 7M17 7H9M17 7V15" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

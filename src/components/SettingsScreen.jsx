@@ -16,6 +16,12 @@ import {
   triggerMediumHaptic,
   triggerSuccessHaptic,
 } from '../utils/nativeBridge';
+import {
+  fetchBlockedUsersForCalls,
+  fetchCallPrivacySettings,
+  saveCallPrivacySettings,
+  unblockUserForCalls,
+} from '../services/callEngine';
 import { playNotificationSound } from '../services/soundService';
 import BadgesPage from './BadgesPage';
 import { BackTriangleIcon, SearchIcon } from './Icons';
@@ -225,6 +231,17 @@ function SettingIcon({ name }) {
           />
         </svg>
       );
+    case 'phone':
+      return (
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M6.6 3.5H9.4C9.95 3.5 10.42 3.88 10.54 4.42L11.2 7.4C11.3 7.86 11.12 8.34 10.74 8.62L9.1 9.85C10.15 12.1 11.9 13.85 14.15 14.9L15.38 13.26C15.66 12.88 16.14 12.7 16.6 12.8L19.58 13.46C20.12 13.58 20.5 14.05 20.5 14.6V17.4C20.5 18.56 19.54 19.5 18.38 19.45C10.65 19.08 4.92 13.35 4.55 5.62C4.5 4.46 5.44 3.5 6.6 3.5Z"
+            stroke={stroke}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     default:
       return null;
   }
@@ -248,6 +265,15 @@ export default function SettingsScreen({
   const [pendingBioEnable, setPendingBioEnable] = useState(false);
   const [osNotifPerm, setOsNotifPerm] = useState(() => getNotificationPermission());
   const [toastMsg, setToastMsg] = useState('');
+  const [callPrivacy, setCallPrivacy] = useState({
+    allow_voice_calls: settings.allowVoiceCalls !== false,
+    who_can_call: settings.whoCanCall || 'everyone',
+    call_notifications_enabled: settings.callNotificationsEnabled !== false,
+    call_ringtone_enabled: settings.callRingtoneEnabled !== false,
+    call_vibration_enabled: settings.callVibrationEnabled !== false,
+    call_lockscreen_preview: settings.callLockscreenPreview !== false,
+  });
+  const [blockedUsers, setBlockedUsers] = useState([]);
 
   // Edit profile form state
   const avatarInputRef = useRef(null);
@@ -720,6 +746,34 @@ export default function SettingsScreen({
             </div>
           )}
 
+          {matchesQuery('voice calls privacy ringtone vibration blocked lockscreen') && (
+            <button
+              type="button"
+              className="settings-row"
+              onClick={async () => {
+                triggerLightHaptic();
+                setActiveSheet('calls');
+                const [cp, blocked] = await Promise.all([
+                  fetchCallPrivacySettings(),
+                  fetchBlockedUsersForCalls(),
+                ]);
+                if (cp) setCallPrivacy(cp);
+                setBlockedUsers(blocked);
+              }}
+            >
+              <span className="settings-row-icon">
+                <SettingIcon name="phone" />
+              </span>
+              <span className="settings-row-label">Voice Calls &amp; Privacy</span>
+              <span className="settings-row-value">
+                {callPrivacy.allow_voice_calls ? 'On' : 'Off'}
+              </span>
+              <span className="settings-row-chevron">
+                <ChevronRight />
+              </span>
+            </button>
+          )}
+
           {matchesQuery('preferences notifications privacy autoplay') && (
             <button
               type="button"
@@ -1045,6 +1099,127 @@ export default function SettingsScreen({
                     label="Display badges publicly"
                   />
                 </div>
+              </div>
+            )}
+
+            {activeSheet === 'calls' && (
+              <div className="settings-sheet-body">
+                <h2 className="settings-sheet-title">Voice Calls &amp; Privacy</h2>
+
+                {[
+                  {
+                    key: 'allow_voice_calls',
+                    localKey: 'allowVoiceCalls',
+                    label: 'Allow Voice Calls',
+                    desc: 'Let people call you directly from personal chats',
+                  },
+                  {
+                    key: 'call_notifications_enabled',
+                    localKey: 'callNotificationsEnabled',
+                    label: 'Incoming Call Notifications',
+                    desc: 'Receive high-priority push alerts when the app is closed',
+                  },
+                  {
+                    key: 'call_ringtone_enabled',
+                    localKey: 'callRingtoneEnabled',
+                    label: 'Call Ringtone',
+                    desc: 'Play original Handover ringtone for incoming calls',
+                  },
+                  {
+                    key: 'call_vibration_enabled',
+                    localKey: 'callVibrationEnabled',
+                    label: 'Call Vibration',
+                    desc: 'Vibrate when receiving a voice call',
+                  },
+                  {
+                    key: 'call_lockscreen_preview',
+                    localKey: 'callLockscreenPreview',
+                    label: 'Show Caller on Lock Screen',
+                    desc: 'Display caller name and avatar on lock-screen alerts',
+                  },
+                ].map((item) => {
+                  const val = callPrivacy[item.key] !== false;
+                  const toggleCallPref = async (nextVal) => {
+                    triggerLightHaptic();
+                    setCallPrivacy((prev) => ({ ...prev, [item.key]: nextVal }));
+                    await onUpdateSettings({ [item.localKey]: nextVal });
+                    await saveCallPrivacySettings({ [item.key]: nextVal });
+                  };
+                  return (
+                    <div
+                      key={item.key}
+                      className="settings-pref-row"
+                      onClick={() => toggleCallPref(!val)}
+                    >
+                      <div>
+                        <div className="settings-pref-title">{item.label}</div>
+                        <div className="settings-pref-desc">{item.desc}</div>
+                      </div>
+                      <ToggleSwitch
+                        checked={val}
+                        onChange={toggleCallPref}
+                        label={item.label}
+                      />
+                    </div>
+                  );
+                })}
+
+                <div className="settings-input-label" style={{ marginTop: 12 }}>
+                  Who can call me
+                  <div className="settings-theme-segment" style={{ marginTop: 8 }}>
+                    {[
+                      { id: 'everyone', label: 'Everyone' },
+                      { id: 'following', label: 'Following' },
+                      { id: 'nobody', label: 'Nobody' },
+                    ].map((opt) => {
+                      const active = (callPrivacy.who_can_call || 'everyone') === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`settings-theme-opt ${active ? 'active' : ''}`}
+                          onClick={async () => {
+                            triggerLightHaptic();
+                            setCallPrivacy((prev) => ({ ...prev, who_can_call: opt.id }));
+                            await onUpdateSettings({ whoCanCall: opt.id });
+                            await saveCallPrivacySettings({ who_can_call: opt.id });
+                            showToast(`Caller access: ${opt.label}`);
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {blockedUsers.length > 0 && (
+                  <div style={{ marginTop: 14 }}>
+                    <div className="settings-pref-title" style={{ marginBottom: 6 }}>
+                      Blocked Users ({blockedUsers.length})
+                    </div>
+                    {blockedUsers.map((u) => (
+                      <div key={u.id} className="settings-pref-row">
+                        <div>
+                          <div className="settings-pref-title">{u.fullName}</div>
+                          <div className="settings-pref-desc">@{u.username}</div>
+                        </div>
+                        <button
+                          type="button"
+                          className="settings-secondary-btn"
+                          onClick={async () => {
+                            triggerLightHaptic();
+                            await unblockUserForCalls(u.id);
+                            setBlockedUsers((prev) => prev.filter((x) => x.id !== u.id));
+                            showToast(`Unblocked ${u.fullName}`);
+                          }}
+                        >
+                          Unblock
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

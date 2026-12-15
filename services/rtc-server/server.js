@@ -4,6 +4,9 @@ import { buildTimeLimitedIceServers } from '../../api/rtc/ice-servers.js';
 import { HandoverMediasoupEngine } from '../media/mediasoupEngine.js';
 import { attachHandoverSignalingServer } from '../signaling/wsServer.js';
 import { startOutboxWorker } from '../event-worker/outboxWorker.js';
+import { HandoverPushDeliveryService } from '../push/pushDeliveryService.js';
+import { HandoverCallController } from '../calls/callController.js';
+import { startCallExpiryWorker } from '../calls/callExpiryWorker.js';
 
 const PORT = Number(process.env.PORT || 4000);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_WS_ORIGINS || '')
@@ -52,7 +55,15 @@ const mediaEngine = new HandoverMediasoupEngine({
   rtcMaxPort: Number(process.env.RTC_MAX_PORT || 40100),
 });
 
+const pushService = new HandoverPushDeliveryService({ pgPool });
 let signaling = null;
+
+const callController = new HandoverCallController({
+  pgPool,
+  signaling: null,
+  pushService,
+  verifySession,
+});
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -69,6 +80,7 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/health') {
     const mem = process.memoryUsage();
+    const activeCalls = await callController.getConcurrentCallCount();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
@@ -76,6 +88,9 @@ const server = http.createServer(async (req, res) => {
         status: 'healthy',
         rssMb: Math.round(mem.rss / 1048576),
         wsConnections: signaling ? signaling.getMetrics().activeConnections : 0,
+        concurrentCalls: activeCalls,
+        fcmConfigured: pushService.isFcmConfigured(),
+        apnsConfigured: pushService.isApnsConfigured(),
       })
     );
     return;
@@ -85,6 +100,9 @@ const server = http.createServer(async (req, res) => {
     const mem = process.memoryUsage();
     const sigMetrics = signaling ? signaling.getMetrics() : { activeConnections: 0, activeTopics: 0, eventsBroadcasted: 0, rateLimitedDrops: 0 };
     const medMetrics = mediaEngine.getMetrics();
+    const callMetrics = callController.getMetrics();
+    const pushMetrics = pushService.getMetrics();
+    const activeCalls = await callController.getConcurrentCallCount();
     const lines = [
       `handover_ws_connections ${sigMetrics.activeConnections}`,
       `handover_ws_topics ${sigMetrics.activeTopics}`,
@@ -92,6 +110,24 @@ const server = http.createServer(async (req, res) => {
       `handover_ws_rate_limited_total ${sigMetrics.rateLimitedDrops}`,
       `handover_mediasoup_worker_active ${medMetrics.workerActive ? 1 : 0}`,
       `handover_mediasoup_routers ${medMetrics.activeRouters}`,
+      `handover_calls_concurrent ${activeCalls}`,
+      `handover_calls_initiated_total ${callMetrics.initiatedTotal}`,
+      `handover_calls_ring_acks_total ${callMetrics.ringAcksTotal}`,
+      `handover_calls_accepted_total ${callMetrics.acceptedTotal}`,
+      `handover_calls_connected_total ${callMetrics.connectedTotal}`,
+      `handover_calls_failed_total ${callMetrics.failedTotal}`,
+      `handover_calls_declined_total ${callMetrics.declinedTotal}`,
+      `handover_calls_cancelled_total ${callMetrics.cancelledTotal}`,
+      `handover_calls_missed_total ${callMetrics.missedTotal}`,
+      `handover_calls_busy_total ${callMetrics.busyTotal}`,
+      `handover_calls_avg_setup_latency_ms ${callMetrics.avgSetupLatencyMs}`,
+      `handover_calls_avg_ring_ack_latency_ms ${callMetrics.avgRingAckLatencyMs}`,
+      `handover_push_fcm_sent_total ${pushMetrics.fcmSent}`,
+      `handover_push_fcm_errors_total ${pushMetrics.fcmErrors}`,
+      `handover_push_apns_sent_total ${pushMetrics.apnsSent}`,
+      `handover_push_apns_errors_total ${pushMetrics.apnsErrors}`,
+      `handover_push_tokens_revoked_total ${pushMetrics.tokensRevoked}`,
+      `handover_push_queue_depth ${pushMetrics.queueDepth}`,
       `handover_process_rss_bytes ${mem.rss}`,
       `handover_process_heap_used_bytes ${mem.heapUsed}`,
     ];
@@ -122,6 +158,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  try {
+    const handled = await callController.handleRequest(req, res, url);
+    if (handled) return;
+  } catch (err) {
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: err?.message || 'INTERNAL_ERROR' }));
+    return;
+  }
+
   res.writeHead(404, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ ok: false, error: 'NOT_FOUND' }));
 });
@@ -132,11 +177,27 @@ signaling = attachHandoverSignalingServer({
   redisPub,
   redisSub,
   allowedOrigins: ALLOWED_ORIGINS,
+  onTopicSubscribed: (topic, userId) => {
+    if (topic === `call_user:${userId}`) {
+      callController.syncUserCallState(userId);
+    }
+  },
 });
+
+callController.setSignaling(signaling);
 
 const outbox = startOutboxWorker({
   pgPool,
   publishEvent: signaling.publishEvent,
+});
+
+const callExpiryWorker = startCallExpiryWorker({
+  pgPool,
+  publishEvent: signaling.publishEvent,
+  pushService,
+  onMissed: () => {
+    callController.metrics.missedTotal += 1;
+  },
 });
 
 server.listen(PORT, () => {
@@ -145,6 +206,7 @@ server.listen(PORT, () => {
 
 function shutdown() {
   outbox.stop();
+  callExpiryWorker.stop();
   server.close(() => process.exit(0));
 }
 

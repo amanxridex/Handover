@@ -19,6 +19,12 @@ export const DEFAULT_SETTINGS = {
   showBadges: true,
   language: 'English',
   themeMode: 'dark', // dark | light
+  allowVoiceCalls: true,
+  whoCanCall: 'everyone',
+  callNotificationsEnabled: true,
+  callRingtoneEnabled: true,
+  callVibrationEnabled: true,
+  callLockscreenPreview: true,
 };
 
 export function applyThemeMode(mode) {

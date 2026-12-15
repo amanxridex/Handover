@@ -14,6 +14,7 @@ export function attachHandoverSignalingServer({
   redisSub = null,
   allowedOrigins = [],
   maxConnections = Number(process.env.MAX_WS_CONNECTIONS || 250),
+  onTopicSubscribed = null,
 }) {
   const wss = new WebSocketServer({
     server: httpServer,
@@ -181,6 +182,7 @@ export function attachHandoverSignalingServer({
         }
         set.add(ws);
         ws.subscribedTopics.add(raw.topic);
+        onTopicSubscribed?.(raw.topic, ws.userId);
         return;
       }
 
