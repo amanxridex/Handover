@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   fetchCreatorsDirectory,
+  getCachedCreatorsDirectory,
   getFallbackCreatorsData,
 } from '../services/creatorsService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
@@ -61,7 +62,9 @@ function CircleArrowRight() {
 }
 
 export default function CreatorsScreen({ onBack, onOpenProfile, onOpenChat }) {
-  const [directory, setDirectory] = useState(() => getFallbackCreatorsData());
+  const [directory, setDirectory] = useState(
+    () => getCachedCreatorsDirectory() || getFallbackCreatorsData()
+  );
   const [query, setQuery] = useState('');
   const [activeCreator, setActiveCreator] = useState(null);
 

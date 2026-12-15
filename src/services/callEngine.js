@@ -522,6 +522,8 @@ export function startCallEngineLifecycle({
   if (!userId) return () => {};
 
   let stopped = false;
+  let hasLiveCall = false;
+  let pollTimer = null;
   let lastSeenVersionByCall = new Map();
   let lastNotifiedIncomingId = '';
   let lastSoundPhase = '';
@@ -536,6 +538,7 @@ export function startCallEngineLifecycle({
 
     const isCaller = call.caller_id === userId;
     const state = call.state;
+    hasLiveCall = !CALL_TERMINAL_STATES.has(state);
 
     if (state === 'INITIATED' || state === 'RINGING') {
       if (isCaller) {
@@ -580,8 +583,15 @@ export function startCallEngineLifecycle({
     onStateChange?.(call, source);
   };
 
-  const syncFromServer = async () => {
+  const syncFromServer = async ({ force = false } = {}) => {
     if (stopped) return;
+    if (
+      !force &&
+      typeof document !== 'undefined' &&
+      document.visibilityState !== 'visible'
+    ) {
+      return;
+    }
     const snap = await fetchMyActiveVoiceCallState();
     if (stopped) return;
     if (snap?.active_call) {
@@ -591,6 +601,7 @@ export function startCallEngineLifecycle({
     } else if (snap?.incoming_call) {
       applyCallState(snap.incoming_call, 'poll');
     } else {
+      hasLiveCall = false;
       stopAllCallSounds();
       onStateChange?.(null, 'poll_clear');
     }
@@ -733,12 +744,22 @@ export function startCallEngineLifecycle({
     }).then((h) => nativeHandles.push(h));
   }
 
-  syncFromServer();
-  const pollTimer = setInterval(syncFromServer, 5000);
+  const schedulePoll = () => {
+    if (stopped) return;
+    const delayMs = hasLiveCall ? 4000 : 15000;
+    pollTimer = setTimeout(async () => {
+      await syncFromServer();
+      schedulePoll();
+    }, delayMs);
+  };
+
+  syncFromServer({ force: true }).finally(() => {
+    schedulePoll();
+  });
 
   return () => {
     stopped = true;
-    clearInterval(pollTimer);
+    if (pollTimer) clearTimeout(pollTimer);
     unsubs.forEach((u) => u());
     nativeHandles.forEach((h) => h?.remove?.());
     stopAllCallSounds();

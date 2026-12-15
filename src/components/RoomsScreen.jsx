@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BottomNav from './BottomNav';
+import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import ParticipantProfileDrawer from './ParticipantProfileDrawer';
 import PrivateCallScreen from './PrivateCallScreen';
 import {
@@ -11,6 +12,7 @@ import {
 } from '../services/privateCallsService';
 import {
   createAudioRoom,
+  getCachedPublicAudioRooms,
   listPublicAudioRooms,
   moderateRoomParticipant,
   requestPrivateRoomJoin,
@@ -121,7 +123,10 @@ export default function RoomsScreen({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [rooms, setRooms] = useState(INITIAL_ROOMS);
-  const [livePublicRooms, setLivePublicRooms] = useState([]);
+  const [livePublicRooms, setLivePublicRooms] = useState(
+    () => getCachedPublicAudioRooms() || []
+  );
+  const [joiningRoomId, setJoiningRoomId] = useState(null);
   const [searchResults, setSearchResults] = useState(null);
   const [searchingRemote, setSearchingRemote] = useState(false);
   const [searchError, setSearchError] = useState('');
@@ -186,7 +191,12 @@ export default function RoomsScreen({
 
   useEffect(() => {
     refreshPublicRooms();
-    const timer = setInterval(refreshPublicRooms, 10000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      refreshPublicRooms();
+    }, 20000);
     return () => clearInterval(timer);
   }, [refreshPublicRooms]);
 
@@ -260,6 +270,16 @@ export default function RoomsScreen({
     };
   }, []);
 
+  const hasActivePrivateCallSignal = Boolean(
+    callState.incoming_request ||
+      callState.outgoing_request ||
+      callState.active_session
+  );
+  const pollFastRef = useRef(hasActivePrivateCallSignal);
+  useEffect(() => {
+    pollFastRef.current = hasActivePrivateCallSignal;
+  }, [hasActivePrivateCallSignal]);
+
   // Sync private 1:1 call state (incoming, outgoing, active session)
   const syncPrivateCallState = useCallback(async () => {
     if (!currentUser?.id) return;
@@ -272,24 +292,50 @@ export default function RoomsScreen({
 
   useEffect(() => {
     if (!currentUser?.id) return undefined;
+    let cancelled = false;
+    let timer = null;
+
     syncPrivateCallState();
     const unsub = subscribePrivateCallUserEvents(currentUser.id, (ev) => {
       if (ev?.message) showToast(ev.message);
       syncPrivateCallState();
     });
-    const timer = setInterval(syncPrivateCallState, 4000);
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const delayMs = pollFastRef.current ? 4000 : 12000;
+      timer = setTimeout(async () => {
+        if (
+          typeof document === 'undefined' ||
+          document.visibilityState === 'visible'
+        ) {
+          await syncPrivateCallState();
+        }
+        scheduleNext();
+      }, delayMs);
+    };
+    scheduleNext();
+
     return () => {
+      cancelled = true;
       unsub();
-      clearInterval(timer);
+      if (timer) clearTimeout(timer);
     };
   }, [currentUser?.id, syncPrivateCallState, showToast]);
 
-  // 1-second tick for live speaker request & incoming call countdown display
+  const needsCountdownTick = Boolean(
+    (liveState?.speaker_requests?.length || 0) > 0 ||
+      liveState?.my_speaker_request?.status === 'pending' ||
+      callState.incoming_request ||
+      callState.outgoing_request
+  );
+
+  // 1-second tick only when an expiring speaker request or incoming/outgoing call is visible
   useEffect(() => {
-    if (!liveRoomId && !callState.incoming_request && !callState.outgoing_request) return undefined;
-    const t = setInterval(() => setNowTick(Date.now()), 500);
+    if (!needsCountdownTick) return undefined;
+    const t = setInterval(() => setNowTick(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [liveRoomId, callState.incoming_request, callState.outgoing_request]);
+  }, [needsCountdownTick]);
 
   const filteredTestRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -326,6 +372,7 @@ export default function RoomsScreen({
 
   const handleOpenLiveRoom = async (room, forceEndCall = false) => {
     triggerLightHaptic();
+    if (joiningRoomId === room.id) return;
     if (room.status === 'ended') {
       showToast('This room is closed.');
       return;
@@ -334,6 +381,7 @@ export default function RoomsScreen({
       setPrivateGate({ room, status: 'idle' });
       return;
     }
+    setJoiningRoomId(room.id);
     try {
       const res = await persistentAudioSessionManager.joinRoomSession({
         roomId: room.id,
@@ -349,6 +397,8 @@ export default function RoomsScreen({
       } else {
         showToast(err?.message || 'Unable to join room.');
       }
+    } finally {
+      setJoiningRoomId((prev) => (prev === room.id ? null : prev));
     }
   };
 
@@ -1265,8 +1315,27 @@ export default function RoomsScreen({
     !hasRemoteResults &&
     filteredTestRooms.length === 0;
 
+  const roomsSwipeHandlers = useHorizontalSwipe({
+    disabled: Boolean(
+      activeRoom ||
+        liveRoomId ||
+        createOpen ||
+        privateGate ||
+        switchCallConfirmRoom ||
+        modTarget ||
+        profileDrawerTarget ||
+        callState.incoming_request ||
+        callState.outgoing_request ||
+        callState.active_session
+    ),
+    onSwipeLeft: () => {
+      triggerLightHaptic();
+      onSelectTab?.('home');
+    },
+  });
+
   return (
-    <div className="rooms-screen">
+    <div className="rooms-screen" {...roomsSwipeHandlers}>
       <div className="rooms-scroll">
         {returnRoomId && (
           <div className="rooms-return-banner">
@@ -1379,6 +1448,8 @@ export default function RoomsScreen({
                     src={room.host_avatar || avatarDefault}
                     alt={room.host_name || room.name}
                     className="rooms-row-avatar"
+                    loading="lazy"
+                    decoding="async"
                   />
                   <span className="rooms-online-dot" aria-hidden="true" />
                 </div>
@@ -1394,7 +1465,9 @@ export default function RoomsScreen({
                 </div>
 
                 <div className="rooms-row-right">
-                  <span className="rooms-live-badge">LIVE</span>
+                  <span className="rooms-live-badge">
+                    {joiningRoomId === room.id ? 'JOINING...' : 'LIVE'}
+                  </span>
                 </div>
               </button>
             ))}

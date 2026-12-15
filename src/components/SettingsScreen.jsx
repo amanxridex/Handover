@@ -307,7 +307,7 @@ export default function SettingsScreen({
   const handleAvatarPick = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const compressed = await compressImageFile(file, 512, 0.84);
+    const compressed = await compressImageFile(file, 360, 0.8, 45 * 1024);
     if (compressed) {
       setEditAvatar(compressed);
     }
@@ -318,11 +318,16 @@ export default function SettingsScreen({
     e.preventDefault();
     if (!editName.trim() || savingProfile) return;
     triggerLightHaptic();
+    const avatarChanged = Boolean(
+      editAvatar &&
+        editAvatar !== (currentUser?.avatar || avatarDefault) &&
+        !String(editAvatar).startsWith('/api/avatar')
+    );
     setSavingProfile(true);
     const res = await updateProfileDetailsInDb(currentUser?.id, {
       fullName: editName.trim(),
       bio: editBio.trim(),
-      avatarUrl: editAvatar,
+      avatarUrl: avatarChanged ? editAvatar : undefined,
       companyName:
         roleDetails?.role === 'founder' ? editCompany.trim() : undefined,
     });
@@ -332,7 +337,7 @@ export default function SettingsScreen({
       onProfileUpdated?.({
         name: editName.trim(),
         bio: editBio.trim(),
-        avatar: editAvatar,
+        avatar: avatarChanged ? editAvatar : currentUser?.avatar || avatarDefault,
         companyName:
           roleDetails?.role === 'founder' ? editCompany.trim() : undefined,
       });

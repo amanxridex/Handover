@@ -1,8 +1,19 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  fetchRedisEndpoint,
+  getCachedValue,
+  invalidateCachePrefix,
+  invalidateServerRedisTags,
+  withSwrCache,
+} from './clientCache';
 import { getClientActorKey } from './feedService';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Never select author_avatar_url in bulk feed queries: rows can hold multi-MB base64 blobs
+const OVERS_SLIM_COLUMNS =
+  'id, author_id, author_name, author_username, author_role, media_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at';
 
 function isUuid(value) {
   return UUID_RE.test(String(value || ''));
@@ -15,6 +26,20 @@ function formatDurationBadge(seconds) {
   return `${mins}:${String(rem).padStart(2, '0')}`;
 }
 
+function resolveOverAvatar(row) {
+  const raw = String(row.author_avatar_url || '');
+  if (raw && !raw.startsWith('data:')) {
+    return raw;
+  }
+  if (raw && raw.length <= 2048) {
+    return raw;
+  }
+  if (import.meta.env.PROD && isUuid(row.author_id)) {
+    return `/api/avatar?id=${row.author_id}&kind=avatar`;
+  }
+  return '';
+}
+
 function mapOverRow(row) {
   const isVideo = row.media_type !== 'image';
   return {
@@ -23,7 +48,7 @@ function mapOverRow(row) {
     username: row.author_username || 'creator',
     displayName: row.author_name || 'Creator',
     role: row.author_role === 'founder' ? 'Founder' : 'Creator',
-    avatar: row.author_avatar_url || '',
+    avatar: resolveOverAvatar(row),
     videoUrl: isVideo ? row.media_url : undefined,
     media: isVideo ? undefined : row.media_url,
     caption: row.caption || '',
@@ -37,18 +62,73 @@ function mapOverRow(row) {
   };
 }
 
-export async function fetchOversFeed() {
+export function getCachedOversFeed() {
+  const cached = getCachedValue('overs:feed:v1');
+  return Array.isArray(cached) ? cached : null;
+}
+
+export async function fetchOversFeed({
+  limit = 15,
+  before = null,
+  force = false,
+} = {}) {
   if (!isSupabaseConfigured || !supabase) return [];
+
+  const cleanLimit = Math.max(1, Math.min(40, Number(limit) || 15));
+
+  const loader = async () => {
+    const endpoint = before
+      ? `/api/overs?limit=${cleanLimit}&before=${encodeURIComponent(before)}`
+      : `/api/overs?limit=${cleanLimit}`;
+    const redisRows = await fetchRedisEndpoint(endpoint, { force });
+    if (Array.isArray(redisRows)) {
+      return redisRows.map(mapOverRow);
+    }
+
+    try {
+      let query = supabase
+        .from('overs')
+        .select(OVERS_SLIM_COLUMNS)
+        .order('created_at', { ascending: false })
+        .limit(cleanLimit);
+
+      if (before) {
+        query = query.lt('created_at', before);
+      }
+
+      const { data, error } = await query;
+      if (error || !Array.isArray(data)) return [];
+      return data.map(mapOverRow);
+    } catch {
+      return [];
+    }
+  };
+
+  if (before) {
+    return loader();
+  }
+
+  return withSwrCache('overs:feed:v1', loader, { ttlMs: 45000, force });
+}
+
+export async function fetchMyLikedOvers(overIds = [], profileId = null) {
+  if (!isSupabaseConfigured || !supabase || !Array.isArray(overIds) || overIds.length === 0) {
+    return new Set();
+  }
+  const uuidIds = overIds.filter(isUuid);
+  if (uuidIds.length === 0) return new Set();
+
+  const actorKey = getClientActorKey(profileId);
   try {
     const { data, error } = await supabase
-      .from('overs')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(40);
-    if (error || !Array.isArray(data)) return [];
-    return data.map(mapOverRow);
+      .from('over_likes')
+      .select('over_id')
+      .eq('actor_key', actorKey)
+      .in('over_id', uuidIds);
+    if (error || !Array.isArray(data)) return new Set();
+    return new Set(data.map((r) => r.over_id));
   } catch {
-    return [];
+    return new Set();
   }
 }
 
@@ -132,6 +212,12 @@ export async function publishOverRecord({
   audioLabel = 'Original audio',
   durationSeconds = 15,
 }) {
+  const validAuthorId = isUuid(authorId) ? authorId : null;
+  const safeStoredAvatar =
+    validAuthorId && authorAvatarUrl && authorAvatarUrl.length > 2048
+      ? null
+      : authorAvatarUrl || null;
+
   const localItem = {
     id: `over-${Date.now()}`,
     feedType: 'for-you',
@@ -155,10 +241,10 @@ export async function publishOverRecord({
 
   try {
     const payload = {
-      author_id: isUuid(authorId) ? authorId : null,
+      author_id: validAuthorId,
       author_name: authorName || 'Creator',
       author_username: authorUsername || 'creator',
-      author_avatar_url: authorAvatarUrl || null,
+      author_avatar_url: safeStoredAvatar,
       author_role: authorRole || 'creator',
       media_url: mediaUrl,
       media_type: mediaType,
@@ -171,10 +257,12 @@ export async function publishOverRecord({
     const { data, error } = await supabase
       .from('overs')
       .insert(payload)
-      .select('*')
+      .select(OVERS_SLIM_COLUMNS)
       .single();
 
     if (error || !data) return localItem;
+    invalidateCachePrefix('overs:');
+    invalidateServerRedisTags(['overs']);
     return mapOverRow(data);
   } catch {
     return localItem;
@@ -185,21 +273,27 @@ export async function toggleOverLikeInDb(overId, profileId, nextLiked, nextCount
   if (!isSupabaseConfigured || !supabase || !isUuid(overId)) return;
   const actorKey = getClientActorKey(profileId);
   try {
-    if (nextLiked) {
-      await supabase
-        .from('over_likes')
-        .upsert({ over_id: overId, actor_key: actorKey }, { onConflict: 'over_id,actor_key' });
-    } else {
-      await supabase
-        .from('over_likes')
-        .delete()
-        .eq('over_id', overId)
-        .eq('actor_key', actorKey);
-    }
-    await supabase
-      .from('overs')
-      .update({ likes_count: Math.max(0, nextCount) })
-      .eq('id', overId);
+    const tasks = [
+      nextLiked
+        ? supabase
+            .from('over_likes')
+            .upsert(
+              { over_id: overId, actor_key: actorKey },
+              { onConflict: 'over_id,actor_key' }
+            )
+        : supabase
+            .from('over_likes')
+            .delete()
+            .eq('over_id', overId)
+            .eq('actor_key', actorKey),
+      supabase
+        .from('overs')
+        .update({ likes_count: Math.max(0, nextCount) })
+        .eq('id', overId),
+    ];
+    await Promise.all(tasks);
+    invalidateCachePrefix('overs:');
+    invalidateServerRedisTags(['overs']);
   } catch {
     // Ignore when table is not yet migrated
   }
@@ -210,9 +304,10 @@ export async function fetchOverCommentsFromDb(overId) {
   try {
     const { data, error } = await supabase
       .from('over_comments')
-      .select('*')
+      .select('id, author_username, body, created_at')
       .eq('over_id', overId)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(80);
     if (error || !Array.isArray(data)) return [];
     return data.map((row) => ({
       id: row.id,
@@ -227,21 +322,25 @@ export async function fetchOverCommentsFromDb(overId) {
 export async function addOverCommentInDb({ overId, authorId, authorUsername, body, nextCount }) {
   if (!isSupabaseConfigured || !supabase || !isUuid(overId)) return null;
   try {
-    const { data } = await supabase
-      .from('over_comments')
-      .insert({
-        over_id: overId,
-        author_id: isUuid(authorId) ? authorId : null,
-        author_username: authorUsername || 'you',
-        body,
-      })
-      .select('*')
-      .single();
+    const [{ data }] = await Promise.all([
+      supabase
+        .from('over_comments')
+        .insert({
+          over_id: overId,
+          author_id: isUuid(authorId) ? authorId : null,
+          author_username: authorUsername || 'you',
+          body,
+        })
+        .select('id, author_username, body')
+        .single(),
+      supabase
+        .from('overs')
+        .update({ comments_count: Math.max(0, nextCount) })
+        .eq('id', overId),
+    ]);
 
-    await supabase
-      .from('overs')
-      .update({ comments_count: Math.max(0, nextCount) })
-      .eq('id', overId);
+    invalidateCachePrefix('overs:');
+    invalidateServerRedisTags(['overs']);
 
     return data
       ? { id: data.id, user: data.author_username || 'you', text: data.body }

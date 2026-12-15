@@ -1,5 +1,6 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
+  fetchRedisEndpoint,
   invalidateCachePrefix,
   invalidateServerRedisTags,
   withSwrCache,
@@ -26,41 +27,41 @@ const RESERVED_USERNAMES = new Set([
 function isProfileComplete(record) {
   if (!record || !record.onboardingCompleted) return false;
   const setup = record.setupData;
-  const role = record.roleDetails;
-  if (!setup?.name?.trim() || !setup?.username?.trim()) return false;
-  if (!role?.role) return false;
+  if (!setup?.username?.trim()) return false;
+  return Boolean(record.id || setup?.name?.trim());
+}
 
-  if (role.role === 'founder') {
-    const hasContact = role.hasWebsite
-      ? Boolean(role.websiteUrl?.trim())
-      : Boolean(role.instagram?.trim());
-    return Boolean(
-      role.companyName?.trim() &&
-        hasContact &&
-        role.companyPitch?.trim() &&
-        role.sector?.trim()
-    );
+function sanitizeStoredMediaRef(raw, profileId, kind = 'avatar') {
+  const val = String(raw || '');
+  if (
+    import.meta.env.PROD &&
+    profileId &&
+    val.startsWith('data:') &&
+    val.length > 16000
+  ) {
+    return `/api/avatar?id=${profileId}&kind=${kind}`;
   }
-
-  if (role.role === 'creator') {
-    return Boolean(
-      role.instagram?.trim() &&
-        Array.isArray(role.contentTypes) &&
-        role.contentTypes.length > 0
-    );
-  }
-
-  return false;
+  return val;
 }
 
 function mapDbRowToRecord(data, fallbackAvatar = '', fallbackLogo = '') {
+  const avatar = sanitizeStoredMediaRef(
+    data.avatar_url || fallbackAvatar || '',
+    data.id,
+    'avatar'
+  );
+  const logo = sanitizeStoredMediaRef(
+    data.company_logo_url || fallbackLogo || '',
+    data.id,
+    'logo'
+  );
   return {
     id: data.id,
     onboardingCompleted: Boolean(data.onboarding_completed),
     setupData: {
       name: data.full_name,
       username: data.username,
-      avatar: data.avatar_url || fallbackAvatar || '',
+      avatar,
       bio: data.bio || '',
     },
     roleDetails:
@@ -68,7 +69,7 @@ function mapDbRowToRecord(data, fallbackAvatar = '', fallbackLogo = '') {
         ? {
             role: 'founder',
             companyName: data.company_name || '',
-            companyLogoUrl: data.company_logo_url || fallbackLogo || '',
+            companyLogoUrl: logo,
             hasWebsite: Boolean(data.has_website),
             websiteUrl: data.website_url || '',
             instagram: data.instagram_handle || '',
@@ -104,15 +105,40 @@ export function setStoredSessionToken(token) {
 }
 
 export function persistLocalProfile(profileRecord) {
+  const safeRecord = profileRecord?.id
+    ? {
+        ...profileRecord,
+        setupData: {
+          ...profileRecord.setupData,
+          avatar: sanitizeStoredMediaRef(
+            profileRecord.setupData?.avatar || '',
+            profileRecord.id,
+            'avatar'
+          ),
+        },
+        roleDetails:
+          profileRecord.roleDetails?.role === 'founder'
+            ? {
+                ...profileRecord.roleDetails,
+                companyLogoUrl: sanitizeStoredMediaRef(
+                  profileRecord.roleDetails?.companyLogoUrl || '',
+                  profileRecord.id,
+                  'logo'
+                ),
+              }
+            : profileRecord.roleDetails,
+      }
+    : profileRecord;
+
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(profileRecord));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safeRecord));
   } catch {
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({
-          ...profileRecord,
-          setupData: { ...profileRecord.setupData, avatar: '' },
+          ...safeRecord,
+          setupData: { ...safeRecord.setupData, avatar: '' },
         })
       );
     } catch {
@@ -261,6 +287,15 @@ export async function saveOnboardedProfile({ setupData, roleDetails }) {
       );
       synced.setupData.phone = setupData.phone || row.phone || '';
       persistLocalProfile(synced);
+      invalidateCachePrefix('creators:');
+      invalidateCachePrefix('founders:');
+      invalidateCachePrefix('profile:');
+      invalidateServerRedisTags([
+        'creators',
+        'founders',
+        `profile:${cleanUsername}`,
+        `profile:${row.id}`,
+      ]);
       return { profile: synced };
     }
     return { error: 'REGISTRATION_FAILED' };
@@ -360,58 +395,64 @@ export async function searchProfilesByName({
     .trim()
     .toLowerCase();
 
-  try {
-    const isProd = Boolean(import.meta.env.PROD);
-    const selectCols = isProd
-      ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types'
-      : 'id, full_name, username, avatar_url, role, company_name, sector, company_pitch, bio, content_types';
+  return withSwrCache(
+    `profile:search:${sanitized.toLowerCase()}:${excludeProfileId || 'none'}`,
+    async () => {
+      try {
+        const isProd = Boolean(import.meta.env.PROD);
+        const selectCols = isProd
+          ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types'
+          : 'id, full_name, username, avatar_url, role, company_name, sector, company_pitch, bio, content_types';
 
-    let req = supabase
-      .from('profiles')
-      .select(selectCols)
-      .eq('onboarding_completed', true)
-      .or(
-        `full_name.ilike.%${sanitized}%,username.ilike.%${sanitized}%,company_name.ilike.%${sanitized}%`
-      )
-      .order('created_at', { ascending: false })
-      .limit(20);
+        let req = supabase
+          .from('profiles')
+          .select(selectCols)
+          .eq('onboarding_completed', true)
+          .or(
+            `full_name.ilike.%${sanitized}%,username.ilike.%${sanitized}%,company_name.ilike.%${sanitized}%`
+          )
+          .order('created_at', { ascending: false })
+          .limit(20);
 
-    if (excludeProfileId) {
-      req = req.neq('id', excludeProfileId);
-    }
-
-    const { data, error } = await req;
-    if (error || !Array.isArray(data)) {
-      return [];
-    }
-
-    return data
-      .filter((row) => {
-        if (excludeProfileId && row.id === excludeProfileId) return false;
-        if (
-          selfUsername &&
-          String(row.username || '').trim().toLowerCase() === selfUsername
-        ) {
-          return false;
+        if (excludeProfileId) {
+          req = req.neq('id', excludeProfileId);
         }
-        return true;
-      })
-      .map((row) => ({
-        id: row.id,
-        fullName: row.full_name || 'Handover Member',
-        username: row.username || 'member',
-        avatar: isProd
-          ? `/api/avatar?id=${row.id}&kind=avatar`
-          : row.avatar_url || '',
-        role: row.role || 'creator',
-        companyName: row.company_name || '',
-        sector: row.sector || '',
-        bio: row.bio || row.company_pitch || '',
-        contentTypes: Array.isArray(row.content_types) ? row.content_types : [],
-      }));
-  } catch {
-    return [];
-  }
+
+        const { data, error } = await req;
+        if (error || !Array.isArray(data)) {
+          return [];
+        }
+
+        return data
+          .filter((row) => {
+            if (excludeProfileId && row.id === excludeProfileId) return false;
+            if (
+              selfUsername &&
+              String(row.username || '').trim().toLowerCase() === selfUsername
+            ) {
+              return false;
+            }
+            return true;
+          })
+          .map((row) => ({
+            id: row.id,
+            fullName: row.full_name || 'Handover Member',
+            username: row.username || 'member',
+            avatar: isProd
+              ? `/api/avatar?id=${row.id}&kind=avatar`
+              : row.avatar_url || '',
+            role: row.role || 'creator',
+            companyName: row.company_name || '',
+            sector: row.sector || '',
+            bio: row.bio || row.company_pitch || '',
+            contentTypes: Array.isArray(row.content_types) ? row.content_types : [],
+          }));
+      } catch {
+        return [];
+      }
+    },
+    { ttlMs: 15000 }
+  );
 }
 
 export async function fetchPublicProfileByUsername(username, { force = false } = {}) {
@@ -423,12 +464,23 @@ export async function fetchPublicProfileByUsername(username, { force = false } =
   return withSwrCache(
     `profile:public:${clean}`,
     async () => {
+      const redisProfile = await fetchRedisEndpoint(
+        `/api/profile?mode=public&username=${encodeURIComponent(clean)}`,
+        { force }
+      );
+      if (redisProfile?.id) {
+        return redisProfile;
+      }
+
       try {
+        const isProd = Boolean(import.meta.env.PROD);
+        const selectCols = isProd
+          ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types'
+          : 'id, full_name, username, avatar_url, role, company_name, company_logo_url, sector, company_pitch, bio, content_types';
+
         const { data, error } = await supabase
           .from('profiles')
-          .select(
-            'id, full_name, username, avatar_url, role, company_name, company_logo_url, sector, company_pitch, bio, content_types'
-          )
+          .select(selectCols)
           .ilike('username', clean)
           .limit(1)
           .maybeSingle();
@@ -441,10 +493,16 @@ export async function fetchPublicProfileByUsername(username, { force = false } =
           id: data.id,
           fullName: data.full_name || 'Handover Member',
           username: data.username || clean,
-          avatar: data.avatar_url || '',
+          avatar: isProd
+            ? `/api/avatar?id=${data.id}&kind=avatar`
+            : data.avatar_url || '',
           role: data.role || 'creator',
           companyName: data.company_name || '',
-          companyLogoUrl: data.company_logo_url || '',
+          companyLogoUrl: isProd
+            ? data.role === 'founder'
+              ? `/api/avatar?id=${data.id}&kind=logo`
+              : ''
+            : data.company_logo_url || '',
           sector: data.sector || '',
           companyPitch: data.company_pitch || '',
           bio: data.bio || data.company_pitch || '',

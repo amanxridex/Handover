@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import handoverMark from '../assets/logos/handover-mark-splash.png';
 import GlassIconReveal from './GlassIconReveal';
 
-export default function SplashScreen({ onFinish }) {
+export default function SplashScreen({ onFinish, fast = false }) {
   const [exiting, setExiting] = useState(false);
 
   const finishSplash = React.useCallback(() => {
@@ -10,19 +10,20 @@ export default function SplashScreen({ onFinish }) {
       if (prev) return prev;
       setTimeout(() => {
         onFinish();
-      }, 420);
+      }, fast ? 180 : 420);
       return true;
     });
-  }, [onFinish]);
+  }, [onFinish, fast]);
 
-  // Safety fallback timer in case WebGL is unavailable or reduced-motion is enabled
+  // Safety fallback timer (fast-path for returning signed-in users)
   useEffect(() => {
     const reduceMotion = window.matchMedia(
       '(prefers-reduced-motion: reduce)'
     ).matches;
-    const timeout = setTimeout(finishSplash, reduceMotion ? 1200 : 3800);
+    const delayMs = fast ? 260 : reduceMotion ? 1200 : 3800;
+    const timeout = setTimeout(finishSplash, delayMs);
     return () => clearTimeout(timeout);
-  }, [finishSplash]);
+  }, [finishSplash, fast]);
 
   return (
     <div

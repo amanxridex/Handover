@@ -7,9 +7,33 @@ import { initNativeShell, isNativePlatform } from './utils/nativeBridge';
 
 initNativeShell();
 
-// Enable instant CSS :active feedback on iOS Safari & Android touch screens
+// Guarantee unmistakable instant visual press feedback on every tap (even ultra-fast taps)
 if (typeof document !== 'undefined') {
   document.addEventListener('touchstart', () => {}, { passive: true });
+  const PRESS_SELECTOR =
+    'button:not(:disabled), [role="button"], .nav-item, .rooms-row, .deal-card, .chat-row, a[href]';
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const target = e.target?.closest?.(PRESS_SELECTOR);
+      if (!target) return;
+      target.classList.add('is-pressed');
+      let cleared = false;
+      const clear = () => {
+        if (cleared) return;
+        cleared = true;
+        target.classList.remove('is-pressed');
+      };
+      const minTimer = setTimeout(clear, 130);
+      const release = () => {
+        clearTimeout(minTimer);
+        setTimeout(clear, 85);
+      };
+      window.addEventListener('pointerup', release, { once: true, passive: true });
+      window.addEventListener('pointercancel', clear, { once: true, passive: true });
+    },
+    { passive: true }
+  );
 }
 
 if (

@@ -2,8 +2,11 @@ import { redisDeleteKeys } from './_lib/redisCache.js';
 
 const TAG_MAP = {
   feed: ['handover:feed:posts:v2', 'handover:feed:posts:v1'],
+  overs: ['handover:overs:feed:v1', 'handover:overs:feed:v1:12', 'handover:overs:feed:v1:15', 'handover:overs:feed:v1:20'],
   deals: ['handover:deals:active:v1'],
   founders: ['handover:founders:directory:v2', 'handover:founders:directory:v1'],
+  creators: ['handover:creators:directory:v1'],
+  rooms: ['handover:rooms:public:v1'],
 };
 
 export default async function handler(req, res) {
@@ -22,7 +25,25 @@ export default async function handler(req, res) {
       } else if (typeof tag === 'string' && tag.startsWith('profile:')) {
         const suffix = tag.slice('profile:'.length).trim().toLowerCase();
         if (suffix) {
-          keysToDelete.push(`handover:profile:overview:v1:${suffix}`);
+          keysToDelete.push(
+            `handover:profile:overview:v1:${suffix}`,
+            `handover:profile:public:v1:${suffix}`
+          );
+        }
+      } else if (typeof tag === 'string' && tag.startsWith('comments:')) {
+        const postKey = tag.slice('comments:'.length).trim();
+        if (postKey) {
+          keysToDelete.push(`handover:comments:v1:${postKey}`);
+        }
+      } else if (typeof tag === 'string' && tag.startsWith('chat:')) {
+        const [a, b] = tag.slice('chat:'.length).split(':').map((s) => s.trim()).filter(Boolean);
+        if (a && b) {
+          const pair = [a, b].sort().join(':');
+          keysToDelete.push(
+            `handover:dm:threads:v1:${a}`,
+            `handover:dm:threads:v1:${b}`,
+            `handover:dm:pair:v1:${pair}`
+          );
         }
       }
     }

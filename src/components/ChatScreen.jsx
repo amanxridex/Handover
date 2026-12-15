@@ -244,42 +244,96 @@ export default function ChatScreen({
 
   // Load live messages for open thread + subscribe to real-time broadcasts + calm backup poll
   useEffect(() => {
+    if (activeThreadId && isUuid(activeThreadId)) {
+      const cached = getCachedDirectMessages(activeThreadId);
+      if (cached?.messages?.length > 0) {
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === activeThreadId && c.messages.length === 0
+              ? { ...c, messages: cached.messages }
+              : c
+          )
+        );
+      }
+    }
     loadActiveMessages({ force: false });
-  }, [loadActiveMessages]);
+  }, [activeThreadId, loadActiveMessages]);
 
   useEffect(() => {
     const syncForced = (payload) => {
       if (
-        payload?.id &&
-        payload?.senderId &&
-        payload.senderId !== currentUserId &&
-        payload.text
+        !payload?.id ||
+        !payload?.senderId ||
+        payload.senderId === currentUserId ||
+        !payload.text
       ) {
-        playNotificationSound({ type: 'message' });
-        const incomingMsg = {
-          id: payload.id,
-          from: 'them',
-          text: payload.text,
-          time: formatMessageTime(payload.createdAt),
-          isIncoming: true,
-        };
-        setChats((prev) =>
-          prev.map((c) => {
-            if (c.id !== payload.senderId) return c;
-            if (c.messages.some((m) => m.id === payload.id)) return c;
-            return {
-              ...c,
-              time: 'Just Now',
-              preview: payload.text,
-              messages: [...c.messages, incomingMsg],
-            };
-          })
-        );
+        return;
       }
 
-      refreshThreads({ force: true });
-      if (activeThreadId && isUuid(activeThreadId)) {
-        loadActiveMessages({ force: true });
+      const incomingMsg = {
+        id: payload.id,
+        from: 'them',
+        text: payload.text,
+        time: formatMessageTime(payload.createdAt),
+        isIncoming: true,
+      };
+
+      let isNewMessage = true;
+      let senderKnown = false;
+
+      setChats((prev) => {
+        const existsThread = prev.some((c) => c.id === payload.senderId);
+        senderKnown = existsThread;
+        if (!existsThread) {
+          const senderName = payload.senderName || 'Handover Member';
+          return [
+            {
+              id: payload.senderId,
+              shortName: senderName.split(' ')[0] || senderName,
+              name: senderName,
+              username: '',
+              avatar: payload.senderAvatar || avatarDefault,
+              time: 'Just Now',
+              preview: payload.text,
+              isDbThread: true,
+              messages: [incomingMsg],
+            },
+            ...prev,
+          ];
+        }
+
+        return prev.map((c) => {
+          if (c.id !== payload.senderId) return c;
+          if (c.messages.some((m) => m.id === payload.id)) {
+            isNewMessage = false;
+            return c;
+          }
+          if (
+            payload.clientTempId &&
+            c.messages.some((m) => m.id === payload.clientTempId)
+          ) {
+            isNewMessage = false;
+            return {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === payload.clientTempId ? { ...m, id: payload.id } : m
+              ),
+            };
+          }
+          return {
+            ...c,
+            time: 'Just Now',
+            preview: payload.text,
+            messages: [...c.messages, incomingMsg],
+          };
+        });
+      });
+
+      if (isNewMessage) {
+        playNotificationSound({ type: 'message' });
+      }
+      if (!senderKnown) {
+        refreshThreads({ force: false });
       }
     };
 
@@ -288,11 +342,14 @@ export default function ChatScreen({
       : () => {};
 
     const timer = setInterval(() => {
-      refreshThreads({ force: true });
-      if (activeThreadId && isUuid(activeThreadId)) {
-        loadActiveMessages({ force: true });
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
       }
-    }, 8000);
+      refreshThreads({ force: false });
+      if (activeThreadId && isUuid(activeThreadId)) {
+        loadActiveMessages({ force: false });
+      }
+    }, 15000);
     return () => {
       unsubscribe();
       clearInterval(timer);

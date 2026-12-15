@@ -37,10 +37,11 @@ export function setCachedValue(key, value) {
   const entry = { ts: Date.now(), value };
   memoryCache.set(key, entry);
   try {
-    window.sessionStorage.setItem(
-      `${SESSION_PREFIX}${key}`,
-      JSON.stringify(entry)
-    );
+    const serialized = JSON.stringify(entry);
+    // Avoid blocking the main thread or blowing sessionStorage quota on large payloads
+    if (serialized.length <= 262144) {
+      window.sessionStorage.setItem(`${SESSION_PREFIX}${key}`, serialized);
+    }
   } catch {
     // Ignore storage quota errors (memoryCache still stays warm)
   }
@@ -99,10 +100,20 @@ export async function withSwrCache(
   return promise;
 }
 
-export async function fetchRedisEndpoint(path, { force = false } = {}) {
+export async function fetchRedisEndpoint(
+  path,
+  { force = false, timeoutMs = 8000 } = {}
+) {
   if (typeof window === 'undefined') return null;
   // In local vite dev without Vercel functions, skip straight to Supabase fallback
   if (!import.meta.env.PROD) return null;
+
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
 
   try {
     const sep = path.includes('?') ? '&' : '?';
@@ -110,6 +121,7 @@ export async function fetchRedisEndpoint(path, { force = false } = {}) {
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
       cache: force ? 'no-store' : 'default',
+      ...(controller ? { signal: controller.signal } : {}),
     });
     if (!res.ok) return null;
     const ct = res.headers.get('content-type') || '';
@@ -119,6 +131,8 @@ export async function fetchRedisEndpoint(path, { force = false } = {}) {
     return json.data;
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

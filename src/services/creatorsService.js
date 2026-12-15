@@ -10,6 +10,11 @@ import feedPillowFight from '../assets/feed-pillow-fight.jpg';
 import feedWarmPost from '../assets/feed-warm-post.jpg';
 import profileHero from '../assets/profile-hero.jpg';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  fetchRedisEndpoint,
+  getCachedValue,
+  withSwrCache,
+} from './clientCache';
 
 const FEATURED_CREATORS = [
   {
@@ -117,64 +122,87 @@ export function getFallbackCreatorsData() {
   };
 }
 
-export async function fetchCreatorsDirectory() {
+export function getCachedCreatorsDirectory() {
+  return getCachedValue('creators:directory');
+}
+
+export async function fetchCreatorsDirectory({ force = false } = {}) {
   if (!isSupabaseConfigured || !supabase) {
     return getFallbackCreatorsData();
   }
 
-  try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select(
-        'id, full_name, username, avatar_url, role, content_types, instagram_handle, bio, created_at'
-      )
-      .eq('role', 'creator')
-      .eq('onboarding_completed', true)
-      .order('created_at', { ascending: false })
-      .limit(30);
+  return withSwrCache(
+    'creators:directory',
+    async () => {
+      const redisRows = await fetchRedisEndpoint('/api/creators', { force });
+      const isProd = Boolean(import.meta.env.PROD);
 
-    if (error || !Array.isArray(data)) {
-      return getFallbackCreatorsData();
-    }
+      let rows = Array.isArray(redisRows) ? redisRows : null;
+      if (!rows) {
+        try {
+          const selectCols = isProd
+            ? 'id, full_name, username, role, content_types, instagram_handle, bio, created_at'
+            : 'id, full_name, username, avatar_url, role, content_types, instagram_handle, bio, created_at';
 
-    const dbCreators = data.map((row) => {
-      const types =
-        Array.isArray(row.content_types) && row.content_types.length > 0
-          ? row.content_types
-          : ['Creator'];
-      const primaryNiche = types[0];
+          const { data, error } = await supabase
+            .from('profiles')
+            .select(selectCols)
+            .eq('role', 'creator')
+            .eq('onboarding_completed', true)
+            .order('created_at', { ascending: false })
+            .limit(30);
+
+          if (error || !Array.isArray(data)) {
+            return getFallbackCreatorsData();
+          }
+          rows = data;
+        } catch {
+          return getFallbackCreatorsData();
+        }
+      }
+
+      const dbCreators = rows.map((row) => {
+        const types =
+          Array.isArray(row.content_types) && row.content_types.length > 0
+            ? row.content_types
+            : ['Creator'];
+        const primaryNiche = types[0];
+        const avatarRef =
+          row.avatar_url ||
+          (isProd && row.id ? `/api/avatar?id=${row.id}&kind=avatar` : '') ||
+          chatAlice;
+        return {
+          id: row.id,
+          fullName: row.full_name || 'Creator',
+          username: row.username || 'creator',
+          nicheSummary: `@${row.username || 'creator'} · ${primaryNiche}`,
+          statsLine: `${types.slice(0, 2).join(' · ')} · Verified`,
+          metricShort: 'New',
+          accentColor: '#0b45dc',
+          avatar: avatarRef,
+          coverImage: avatarRef,
+          contentTypes: types,
+          instagram: row.instagram_handle || '',
+          bio: row.bio || '',
+          fromDb: true,
+        };
+      });
+
+      const seenUsernames = new Set(
+        dbCreators.map((c) => c.username.trim().toLowerCase())
+      );
+      const mergedList = [
+        ...dbCreators,
+        ...DIRECTORY_CREATORS.filter(
+          (c) => !seenUsernames.has(c.username.trim().toLowerCase())
+        ),
+      ];
+
       return {
-        id: row.id,
-        fullName: row.full_name || 'Creator',
-        username: row.username || 'creator',
-        nicheSummary: `@${row.username || 'creator'} · ${primaryNiche}`,
-        statsLine: `${types.slice(0, 2).join(' · ')} · Verified`,
-        metricShort: 'New',
-        accentColor: '#0b45dc',
-        avatar: row.avatar_url || chatAlice,
-        coverImage: row.avatar_url || feedWarmPost,
-        contentTypes: types,
-        instagram: row.instagram_handle || '',
-        bio: row.bio || '',
-        fromDb: true,
+        featured: FEATURED_CREATORS,
+        list: mergedList,
       };
-    });
-
-    const seenUsernames = new Set(
-      dbCreators.map((c) => c.username.trim().toLowerCase())
-    );
-    const mergedList = [
-      ...dbCreators,
-      ...DIRECTORY_CREATORS.filter(
-        (c) => !seenUsernames.has(c.username.trim().toLowerCase())
-      ),
-    ];
-
-    return {
-      featured: FEATURED_CREATORS,
-      list: mergedList,
-    };
-  } catch {
-    return getFallbackCreatorsData();
-  }
+    },
+    { ttlMs: 90000, force }
+  );
 }

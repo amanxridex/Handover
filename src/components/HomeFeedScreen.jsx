@@ -4,9 +4,7 @@ import avatarJacob from '../assets/avatar-jacob.jpg';
 import creation3 from '../assets/creation-3.jpg';
 import creation5 from '../assets/creation-5.jpg';
 import creation6 from '../assets/creation-6.jpg';
-import feedPillowFight from '../assets/feed-pillow-fight.jpg';
 import feedWarmPost from '../assets/feed-warm-post.jpg';
-import handoverMarkBlue from '../assets/logos/handover-mark-blue.jpg';
 import handoverMark from '../assets/logos/handover-mark.png';
 import profileHero from '../assets/profile-hero.jpg';
 import {
@@ -51,53 +49,17 @@ const STORY_CAPSULES = [
   },
 ];
 
-const INITIAL_POSTS = [
-  {
-    id: 'pillow-fight',
-    authorName: 'Maria Theodor',
-    authorHandle: '@mariatheodor',
-    authorRole: 'creator',
-    companyName: '',
-    companyLogoUrl: '',
-    time: '6h ago',
-    avatar: creation5,
-    headline: 'Check out my pillow fight with beautiful views',
-    image: feedPillowFight,
-    likesCount: 24,
-    commentsCount: 3,
-    liked: false,
-  },
-  {
-    id: 'skyline-sunset',
-    authorName: 'Olivia Beits',
-    authorHandle: '@oliviabeits',
-    authorRole: 'creator',
-    companyName: '',
-    companyLogoUrl: '',
-    time: '9h ago',
-    avatar: profileHero,
-    headline: 'Golden hour above the skyline with my favourite crew',
-    image: feedWarmPost,
-    likesCount: 18,
-    commentsCount: 1,
-    liked: false,
-  },
-  {
-    id: 'courtside-dusk',
-    authorName: 'Jacob Jones',
-    authorHandle: '@jacobjones',
-    authorRole: 'founder',
-    companyName: 'Handover',
-    companyLogoUrl: handoverMarkBlue,
-    time: '1d ago',
-    avatar: avatarJacob,
-    headline: 'Courtside dusk sessions & twilight match point',
-    image: creation3,
-    likesCount: 41,
-    commentsCount: 1,
-    liked: false,
-  },
-];
+const LEGACY_HARDCODED_POST_IDS = new Set([
+  'pillow-fight',
+  'skyline-sunset',
+  'courtside-dusk',
+]);
+
+function getInitialDbPosts() {
+  const cached = getCachedValue('home:merged_posts');
+  if (!Array.isArray(cached)) return [];
+  return cached.filter((p) => p && !LEGACY_HARDCODED_POST_IDS.has(p.id));
+}
 
 export default function HomeFeedScreen({
   currentUser,
@@ -130,8 +92,9 @@ export default function HomeFeedScreen({
   const [activeCapsule, setActiveCapsule] = useState('squad-1');
   const [feedMode, setFeedMode] = useState('Feed');
   const [feedMenuOpen, setFeedMenuOpen] = useState(false);
-  const [posts, setPosts] = useState(
-    () => getCachedValue('home:merged_posts') || INITIAL_POSTS
+  const [posts, setPosts] = useState(() => getInitialDbPosts());
+  const [loadingFeed, setLoadingFeed] = useState(
+    () => getInitialDbPosts().length === 0
   );
   const [postedNotice, setPostedNotice] = useState('');
   const [pullDistance, setPullDistance] = useState(0);
@@ -148,14 +111,31 @@ export default function HomeFeedScreen({
 
   const loadFeedData = useCallback(async ({ force = false } = {}) => {
     const remotePosts = await fetchFeedPosts({ force });
+    const remoteList = remotePosts || [];
+    setLoadingFeed(false);
 
-    const starterIds = INITIAL_POSTS.map((p) => p.id);
-    const allKeys = [
-      ...new Set([
-        ...starterIds,
-        ...(remotePosts || []).map((p) => String(p.id)),
-      ]),
-    ];
+    // Paint fetched posts immediately without waiting on engagement counts
+    if (remoteList.length > 0) {
+      setPosts((prev) => {
+        const prevById = new Map(prev.map((p) => [p.id, p]));
+        return remoteList.map((p) => {
+          const old = prevById.get(p.id);
+          return old
+            ? {
+                ...p,
+                liked: old.liked,
+                commentsCount: p.commentsCount || old.commentsCount || 0,
+              }
+            : p;
+        });
+      });
+    }
+
+    const allKeys = [...new Set(remoteList.map((p) => String(p.id)))];
+    if (allKeys.length === 0) {
+      setPosts([]);
+      return;
+    }
 
     const engagement = await fetchFeedEngagement({
       postKeys: allKeys,
@@ -163,14 +143,10 @@ export default function HomeFeedScreen({
     });
 
     setPosts((prev) => {
-      const remoteList = remotePosts || [];
-      const remoteIds = new Set(remoteList.map((p) => p.id));
-      const merged = [
-        ...remoteList,
-        ...prev.filter((p) => !remoteIds.has(p.id)),
-      ];
-
-      const hydrated = merged.map((post) => {
+      const prevById = new Map(prev.map((p) => [p.id, p]));
+      return remoteList.map((rawPost) => {
+        const old = prevById.get(rawPost.id);
+        const post = old ? { ...rawPost, liked: old.liked } : rawPost;
         const key = String(post.id);
         const counterOverride = engagement.countersByPost?.[key];
         const dbCommentCount = engagement.commentCountsByPost?.[key];
@@ -185,11 +161,13 @@ export default function HomeFeedScreen({
           liked: engagement.likedPostKeys?.has(key) || post.liked,
         };
       });
-
-      setCachedValue('home:merged_posts', hydrated);
-      return hydrated;
     });
   }, [actorKey]);
+
+  // Keep SWR cache updated outside state updaters (avoids main-thread stringify during clicks)
+  useEffect(() => {
+    setCachedValue('home:merged_posts', posts);
+  }, [posts]);
 
   // Load live feed posts + engagement only if client SWR cache is stale
   useEffect(() => {
@@ -364,21 +342,28 @@ export default function HomeFeedScreen({
 
   const toggleLike = (postId) => {
     triggerLightHaptic();
-    let nextState = null;
-    setPosts((prev) => {
-      const next = prev.map((p) => {
+    const currentPost = posts.find((p) => p.id === postId);
+    const nextState = currentPost
+      ? {
+          liked: !currentPost.liked,
+          likesCount: Math.max(
+            0,
+            (currentPost.likesCount || 0) + (!currentPost.liked ? 1 : -1)
+          ),
+        }
+      : null;
+
+    setPosts((prev) =>
+      prev.map((p) => {
         if (p.id !== postId) return p;
         const nextLiked = !p.liked;
         const updatedCount = Math.max(
           0,
           (p.likesCount || 0) + (nextLiked ? 1 : -1)
         );
-        nextState = { liked: nextLiked, likesCount: updatedCount };
         return { ...p, liked: nextLiked, likesCount: updatedCount };
-      });
-      setCachedValue('home:merged_posts', next);
-      return next;
-    });
+      })
+    );
     if (nextState) {
       togglePostLikeInDb({
         postId,
@@ -390,13 +375,9 @@ export default function HomeFeedScreen({
   };
 
   const handleCommentsCountChange = (postId, count) => {
-    setPosts((prev) => {
-      const next = prev.map((p) =>
-        p.id === postId ? { ...p, commentsCount: count } : p
-      );
-      setCachedValue('home:merged_posts', next);
-      return next;
-    });
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, commentsCount: count } : p))
+    );
   };
 
   const activeCommentsPost = useMemo(
@@ -640,11 +621,18 @@ export default function HomeFeedScreen({
 
         {/* Editorial Feed Cards */}
         <div className="feed-cards-list">
+          {posts.length === 0 ? (
+            <div className="overs-loading-state">
+              {loadingFeed ? 'Loading posts...' : 'No posts yet.'}
+            </div>
+          ) : null}
           {posts.map((post) => (
             <article key={post.id} className="feed-card">
               <img
                 src={post.image}
                 alt={post.headline}
+                loading="lazy"
+                decoding="async"
                 className="feed-card-img"
               />
               <div className="feed-card-scrim" aria-hidden="true" />
@@ -661,6 +649,8 @@ export default function HomeFeedScreen({
                   <img
                     src={post.avatar}
                     alt={post.authorName || post.author || 'Author'}
+                    loading="lazy"
+                    decoding="async"
                     className="feed-author-avatar"
                   />
                   <div className="feed-author-meta">

@@ -1,6 +1,34 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  fetchRedisEndpoint,
+  getCachedValue,
+  invalidateCachePrefix,
+  invalidateServerRedisTags,
+  withSwrCache,
+} from './clientCache';
 import { getStoredSessionToken } from './profileService';
 import { broadcastRealtimeEvent, subscribeRealtimeChannel } from './realtimeService';
+
+function compactRoomHostAvatar(room) {
+  if (!room || typeof room !== 'object') return room;
+  const rawAvatar = String(room.host_avatar || '');
+  if (
+    import.meta.env.PROD &&
+    room.host_id &&
+    (!rawAvatar || (rawAvatar.startsWith('data:') && rawAvatar.length > 16000))
+  ) {
+    return {
+      ...room,
+      host_avatar: `/api/avatar?id=${room.host_id}&kind=avatar`,
+    };
+  }
+  return room;
+}
+
+export function getCachedPublicAudioRooms() {
+  const cached = getCachedValue('rooms:public', { maxAgeMs: 120000 });
+  return Array.isArray(cached) ? cached.map(compactRoomHostAvatar) : null;
+}
 
 function requireSession() {
   const token = getStoredSessionToken();
@@ -34,17 +62,31 @@ export async function createAudioRoom({ name, visibility }) {
     p_visibility: visibility,
   });
   if (error) throw new Error(error.message || 'CREATE_ROOM_FAILED');
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
   return data;
 }
 
-export async function listPublicAudioRooms() {
-  const token = getStoredSessionToken();
-  if (!token || !isSupabaseConfigured || !supabase) return [];
-  const { data, error } = await supabase.rpc('list_public_audio_rooms', {
-    p_session_token: token,
-  });
-  if (error || !Array.isArray(data)) return [];
-  return data;
+export async function listPublicAudioRooms({ force = false } = {}) {
+  const rows = await withSwrCache(
+    'rooms:public',
+    async () => {
+      const redisRows = await fetchRedisEndpoint('/api/rooms', { force });
+      if (Array.isArray(redisRows)) {
+        return redisRows.map(compactRoomHostAvatar);
+      }
+
+      const token = getStoredSessionToken();
+      if (!token || !isSupabaseConfigured || !supabase) return [];
+      const { data, error } = await supabase.rpc('list_public_audio_rooms', {
+        p_session_token: token,
+      });
+      if (error || !Array.isArray(data)) return [];
+      return data.map(compactRoomHostAvatar);
+    },
+    { ttlMs: 12000, force }
+  );
+  return Array.isArray(rows) ? rows : [];
 }
 
 export async function searchAudioRooms(query) {
@@ -64,6 +106,8 @@ export async function joinAudioRoom(roomId) {
     p_room_id: roomId,
   });
   if (error) throw new Error(error.message || 'JOIN_FAILED');
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
   await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_joined', roomId });
   return data;
 }
@@ -202,6 +246,8 @@ export async function leaveAudioRoom(roomId) {
     p_session_token: token,
     p_room_id: roomId,
   });
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
   await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_left', roomId });
 }
 
@@ -212,6 +258,8 @@ export async function endAudioRoom(roomId) {
     p_room_id: roomId,
   });
   if (error) throw new Error(error.message || 'END_ROOM_FAILED');
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
   await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'room_ended', roomId });
   return data;
 }

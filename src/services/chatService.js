@@ -2,6 +2,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   getCachedValue,
   invalidateCachePrefix,
+  invalidateServerRedisTags,
   setCachedValue,
   withSwrCache,
 } from './clientCache';
@@ -98,10 +99,15 @@ function mapDirectMessagesPayload(data) {
   return { peer, messages };
 }
 
-async function fetchChatApi(path, token, { force = false } = {}) {
+async function fetchChatApi(path, token, { force = false, timeoutMs = 8000 } = {}) {
   if (!import.meta.env.PROD || typeof window === 'undefined' || !token) {
     return null;
   }
+  const controller =
+    typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), timeoutMs)
+    : null;
   try {
     const sep = path.includes('?') ? '&' : '?';
     const url = force ? `${path}${sep}refresh=1` : path;
@@ -111,6 +117,7 @@ async function fetchChatApi(path, token, { force = false } = {}) {
         Authorization: `Bearer ${token}`,
       },
       cache: force ? 'no-store' : 'default',
+      signal: controller?.signal,
     });
     if (!res.ok) return null;
     const ct = res.headers.get('content-type') || '';
@@ -119,6 +126,8 @@ async function fetchChatApi(path, token, { force = false } = {}) {
     return json?.ok && json.data !== undefined ? json.data : null;
   } catch {
     return null;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -321,6 +330,7 @@ export async function sendDirectMessage(recipientId, text) {
     if (savedMsg.id !== optimisticId) {
       broadcastRealtimeEvent(`dm:${recipientId}`, 'new_dm', {
         id: savedMsg.id,
+        clientTempId: optimisticId,
         senderId,
         senderName,
         senderAvatar: safeRealtimeAvatar,
@@ -332,6 +342,9 @@ export async function sendDirectMessage(recipientId, text) {
     // Invalidate local and server caches asynchronously
     invalidateCachePrefix(`chat:thread:${recipientId}`);
     invalidateCachePrefix('chat:threads');
+    if (senderId) {
+      invalidateServerRedisTags([`chat:${senderId}:${recipientId}`]);
+    }
 
     // Trigger push notification to recipient's phone / background service worker
     sendPriorityPushToRecipient({

@@ -55,11 +55,18 @@ import {
 } from './services/profileService';
 import {
   fetchMyNotifications,
+  getCachedNotifications,
   markAllNotificationsReadInDb,
   markNotificationReadInDb,
   subscribeRealtimeChannel,
 } from './services/notificationsService';
+import { fetchFeedPosts } from './services/feedService';
 import { fetchMyDirectThreads } from './services/chatService';
+import { fetchOversFeed } from './services/oversService';
+import { listPublicAudioRooms } from './services/audioRoomsService';
+import { fetchBrandDeals } from './services/dealsService';
+import { fetchFoundersDirectory } from './services/foundersService';
+import { fetchCreatorsDirectory } from './services/creatorsService';
 import {
   buildActivityAlert,
   buildDmAlert,
@@ -332,7 +339,9 @@ export default function App() {
   const [createPage, setCreatePage] = useState(
     initialRouteSnap.createPage || null
   );
-  const [notifications, setNotifications] = useState([]);
+  const [notifications, setNotifications] = useState(
+    () => getCachedNotifications() || []
+  );
   const [notifPromptMode, setNotifPromptMode] = useState(null); // null | 'permission' | 'ios-install'
   const [notifPromptBusy, setNotifPromptBusy] = useState(false);
   const [liveAlert, setLiveAlert] = useState(null);
@@ -476,14 +485,14 @@ export default function App() {
     [navigateFromNotification]
   );
 
-  const refreshNotifications = useCallback(async () => {
+  const refreshNotifications = useCallback(async ({ force = false } = {}) => {
     if (!profileId) {
       seenNotifIdsRef.current = new Set();
       notifHydratedRef.current = false;
       setNotifications([]);
       return;
     }
-    const rows = await fetchMyNotifications();
+    const rows = await fetchMyNotifications({ force });
     if (!Array.isArray(rows)) return;
 
     if (!notifHydratedRef.current) {
@@ -570,7 +579,7 @@ export default function App() {
             );
           }
         }
-        refreshNotifications();
+        refreshNotifications({ force: true });
       }
     );
     const unsubDm = subscribeRealtimeChannel(
@@ -605,9 +614,12 @@ export default function App() {
     );
 
     const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
       refreshNotifications();
-      refreshGlobalIncomingDms({ force: true });
-    }, 9000);
+      refreshGlobalIncomingDms({ force: false });
+    }, 25000);
 
     return () => {
       unsubNotif();
@@ -616,11 +628,34 @@ export default function App() {
     };
   }, [
     profileId,
-    notificationsOpen,
     dispatchIncomingAlert,
     refreshNotifications,
     refreshGlobalIncomingDms,
   ]);
+
+  // Warm home feed immediately during splash for returning signed-in users
+  useEffect(() => {
+    if (!alreadyOnboarded) return;
+    fetchFeedPosts().catch(() => {});
+  }, [alreadyOnboarded]);
+
+  // Idle prefetch slim tabs so switching to Overs, Rooms, Deals, Founders, or Creators is instant
+  useEffect(() => {
+    if (flowStep !== 'main' || showSplash || !profileId) return undefined;
+    const t1 = setTimeout(() => {
+      fetchOversFeed({ limit: 15 }).catch(() => {});
+      listPublicAudioRooms().catch(() => {});
+    }, 1200);
+    const t2 = setTimeout(() => {
+      fetchBrandDeals().catch(() => {});
+      fetchFoundersDirectory().catch(() => {});
+      fetchCreatorsDirectory().catch(() => {});
+    }, 2200);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [flowStep, showSplash, profileId]);
 
   const showCallToast = useCallback((msg) => {
     setCallNoticeToast(msg);
@@ -878,15 +913,6 @@ export default function App() {
               setAppLocked(true);
             }
           });
-          fetchUserSettings(synced.id).then((remoteSettings) => {
-            setSettings(remoteSettings);
-            if (
-              remoteSettings.biometricLockEnabled &&
-              remoteSettings.hasPasscode
-            ) {
-              setAppLocked(true);
-            }
-          });
         }
         setSetupData((prev) => ({
           ...prev,
@@ -1042,6 +1068,84 @@ export default function App() {
     triggerLightHaptic();
     window.history.back();
   }, []);
+
+  useEffect(() => {
+    window.__handoverHandleNativeBack = () => {
+      const hasOpenOverlayOrSubpage = Boolean(
+        brandDealsOpen ||
+          selectedDealId ||
+          viewedUsername ||
+          selectedPost ||
+          activeChatId ||
+          callsHistoryOpen ||
+          activeCommentsPostId ||
+          notificationsOpen ||
+          foundersOpen ||
+          creatorsOpen ||
+          createPage ||
+          settingsOpen
+      );
+      const isAtRoot =
+        (flowStep === 'main' && activeTab === 'home' && !hasOpenOverlayOrSubpage) ||
+        flowStep === 'onboarding';
+
+      if (isAtRoot) {
+        const now = Date.now();
+        if (now - lastRootBackRef.current < 1800) {
+          return 'exit';
+        }
+        lastRootBackRef.current = now;
+        setExitHint(true);
+        if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = setTimeout(() => setExitHint(false), 1800);
+        return 'handled';
+      }
+
+      if (window.history.state?.handoverNav) {
+        goBackInHistory();
+        return 'handled';
+      }
+
+      triggerLightHaptic();
+      setTransitionMode('pop');
+      if (activeCommentsPostId) setActiveCommentsPostId(null);
+      else if (selectedPost) setSelectedPost(null);
+      else if (activeChatId) setActiveChatId(null);
+      else if (callsHistoryOpen) setCallsHistoryOpen(false);
+      else if (selectedDealId) setSelectedDealId(null);
+      else if (brandDealsOpen) setBrandDealsOpen(false);
+      else if (viewedUsername) setViewedUsername(null);
+      else if (notificationsOpen) setNotificationsOpen(false);
+      else if (foundersOpen) setFoundersOpen(false);
+      else if (creatorsOpen) setCreatorsOpen(false);
+      else if (createPage) setCreatePage(null);
+      else if (settingsOpen) setSettingsOpen(false);
+      else if (activeTab !== 'home') setActiveTab('home');
+      return 'handled';
+    };
+
+    return () => {
+      if (window.__handoverHandleNativeBack) {
+        delete window.__handoverHandleNativeBack;
+      }
+    };
+  }, [
+    flowStep,
+    activeTab,
+    brandDealsOpen,
+    selectedDealId,
+    viewedUsername,
+    selectedPost,
+    activeChatId,
+    callsHistoryOpen,
+    activeCommentsPostId,
+    notificationsOpen,
+    foundersOpen,
+    creatorsOpen,
+    createPage,
+    settingsOpen,
+    goBackInHistory,
+  ]);
 
   const handleTabSelect = (tabId) => {
     triggerLightHaptic();
@@ -1507,7 +1611,7 @@ export default function App() {
           <CreateOverScreen
             currentUser={{
               id: profileId,
-              fullName: setupData.fullName,
+              fullName: setupData.name || setupData.fullName,
               username: setupData.username,
               avatar: setupData.avatar,
               role: roleDetails?.role || '',
@@ -1957,7 +2061,7 @@ export default function App() {
           <RoomsScreen
             currentUser={{
               id: profileId,
-              fullName: setupData.fullName,
+              fullName: setupData.name || setupData.fullName,
               username: setupData.username,
               avatar: setupData.avatar,
             }}
@@ -2096,7 +2200,7 @@ export default function App() {
         )}
 
         {showSplash && (
-          <SplashScreen onFinish={() => setShowSplash(false)} />
+          <SplashScreen fast={alreadyOnboarded} onFinish={() => setShowSplash(false)} />
         )}
       </main>
     </div>

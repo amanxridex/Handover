@@ -7,7 +7,7 @@ import {
 const FEED_CACHE_KEY = 'handover:feed:posts:v2';
 
 function compactImageRef(raw, fallbackUrl) {
-  if (!raw) return fallbackUrl || '';
+  if (!raw) return '';
   if (raw.length > 48000 && fallbackUrl) return fallbackUrl;
   return raw;
 }
@@ -32,6 +32,31 @@ export default async function handler(req, res) {
       key: FEED_CACHE_KEY,
       ttlSeconds: 60,
       loader: async () => {
+        // Prefer Postgres RPC that strips large data URIs inside the DB before transit
+        const { data: slimData, error: slimError } = await supabase.rpc(
+          'get_feed_posts_slim',
+          { p_limit: 25 }
+        );
+        if (!slimError && Array.isArray(slimData)) {
+          return slimData.map((row) => {
+            const authorAvatarEndpoint = row.author_id
+              ? `/api/avatar?id=${row.author_id}&kind=avatar`
+              : '';
+            const authorLogoEndpoint = row.author_id
+              ? `/api/avatar?id=${row.author_id}&kind=logo`
+              : '';
+            return {
+              ...row,
+              image_url: compactImageRef(
+                row.image_url,
+                `/api/avatar?id=${row.id}&kind=post`
+              ),
+              author_avatar_url: authorAvatarEndpoint,
+              author_company_logo_url: authorLogoEndpoint,
+            };
+          });
+        }
+
         const { data, error } = await supabase
           .from('posts')
           .select(
@@ -44,10 +69,8 @@ export default async function handler(req, res) {
             created_at,
             author_name,
             author_username,
-            author_avatar_url,
             author_role,
             author_company_name,
-            author_company_logo_url,
             author:profiles (
               id,
               full_name,
@@ -75,9 +98,8 @@ export default async function handler(req, res) {
               row.image_url,
               `/api/avatar?id=${row.id}&kind=post`
             ),
-            author_avatar_url: authorAvatarEndpoint || compactImageRef(row.author_avatar_url, ''),
-            author_company_logo_url:
-              authorLogoEndpoint || compactImageRef(row.author_company_logo_url, ''),
+            author_avatar_url: authorAvatarEndpoint,
+            author_company_logo_url: authorLogoEndpoint,
           };
         });
       },

@@ -1,6 +1,13 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  invalidateCachePrefix,
+  invalidateServerRedisTags,
+} from './clientCache';
 import { setHapticsEnabled } from '../utils/nativeBridge';
-import { getStoredSessionToken } from './profileService';
+import {
+  getStoredOnboardingState,
+  getStoredSessionToken,
+} from './profileService';
 
 const SETTINGS_STORAGE_KEY = 'handover_settings_v1';
 
@@ -358,16 +365,31 @@ export async function updateProfileDetailsInDb(
     return { ok: false, error: 'Session expired. Please sign in again.' };
   }
   try {
+    const safeAvatarUrl =
+      avatarUrl && !String(avatarUrl).startsWith('/api/avatar')
+        ? avatarUrl
+        : null;
     const { data, error } = await supabase.rpc('update_authenticated_profile', {
       p_session_token: token,
       p_full_name: fullName ?? null,
       p_bio: bio ?? null,
-      p_avatar_url: avatarUrl ?? null,
+      p_avatar_url: safeAvatarUrl,
       p_company_name: companyName ?? null,
     });
     if (error || data === false) {
       return { ok: false, error: 'Session invalid or expired' };
     }
+    const storedUsername = getStoredOnboardingState()?.setupData?.username;
+    invalidateCachePrefix('profile:');
+    invalidateCachePrefix('founders:');
+    invalidateCachePrefix('creators:');
+    invalidateCachePrefix('feed:');
+    invalidateCachePrefix('overs:');
+    const tags = ['founders', 'creators', 'feed', 'overs', `profile:${profileId}`];
+    if (storedUsername) {
+      tags.push(`profile:${storedUsername}`);
+    }
+    invalidateServerRedisTags(tags);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err?.message || 'Failed to update profile' };

@@ -69,11 +69,14 @@ export async function fetchFoundersDirectory({ force = false } = {}) {
       }
 
       try {
+        const isProd = Boolean(import.meta.env.PROD);
+        const selectCols = isProd
+          ? 'id, full_name, username, role, company_name, company_pitch, sector, website_url, instagram_handle, created_at'
+          : 'id, full_name, username, avatar_url, role, company_name, company_logo_url, company_pitch, sector, website_url, instagram_handle, created_at';
+
         const { data, error } = await supabase
           .from('profiles')
-          .select(
-            'id, full_name, username, avatar_url, role, company_name, company_logo_url, company_pitch, sector, website_url, instagram_handle, created_at'
-          )
+          .select(selectCols)
           .eq('role', 'founder')
           .eq('onboarding_completed', true)
           .order('created_at', { ascending: false })
@@ -83,7 +86,17 @@ export async function fetchFoundersDirectory({ force = false } = {}) {
           return [];
         }
 
-        return data.map(mapDbFounderRow);
+        return data.map((row) =>
+          mapDbFounderRow(
+            isProd
+              ? {
+                  ...row,
+                  avatar_url: `/api/avatar?id=${row.id}&kind=avatar`,
+                  company_logo_url: `/api/avatar?id=${row.id}&kind=founder`,
+                }
+              : row
+          )
+        );
       } catch {
         return [];
       }

@@ -37,7 +37,7 @@ export default function CreatePostScreen({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 1440, 0.9);
+      const compressed = await compressImageFile(file, 1080, 0.8, 150 * 1024);
       if (compressed) {
         setImageData(compressed);
         setErrorMsg('');

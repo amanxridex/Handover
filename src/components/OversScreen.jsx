@@ -1,13 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BottomNav from './BottomNav';
 import {
   addOverCommentInDb,
+  fetchMyLikedOvers,
   fetchOverCommentsFromDb,
   fetchOversFeed,
+  getCachedOversFeed,
   toggleOverLikeInDb,
 } from '../services/oversService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
+import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import avatarJacob from '../assets/avatar-jacob.jpg';
+
+const PAGE_SIZE = 15;
 
 function formatCompactCount(num) {
   if (num >= 1000) {
@@ -17,40 +22,135 @@ function formatCompactCount(num) {
 }
 
 export default function OversScreen({ currentUser, extraOvers = [], tabs, activeTab, onSelectTab }) {
+  const initialCached = useMemo(() => getCachedOversFeed() || [], []);
   const [filter, setFilter] = useState('for-you');
-  const [dbOvers, setDbOvers] = useState([]);
+  const [dbOvers, setDbOvers] = useState(initialCached);
+  const [loading, setLoading] = useState(initialCached.length === 0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(initialCached.length >= PAGE_SIZE);
   const [likedIds, setLikedIds] = useState({});
+  const [initialLikedIds, setInitialLikedIds] = useState({});
   const [savedIds, setSavedIds] = useState({});
   const [pausedIds, setPausedIds] = useState({});
   const [muted, setMuted] = useState(false);
-  const allOvers = [
-    ...extraOvers,
-    ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id)),
-  ];
+
+  const allOvers = useMemo(
+    () => [
+      ...extraOvers,
+      ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id)),
+    ],
+    [extraOvers, dbOvers]
+  );
+
   const [commentsMap, setCommentsMap] = useState({});
   const [activeCommentOverId, setActiveCommentOverId] = useState(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const feedRef = useRef(null);
   const videoRefs = useRef({});
-  const [activeSlideId, setActiveSlideId] = useState(null);
+  const [activeSlideId, setActiveSlideId] = useState(() => {
+    const first = extraOvers[0] || initialCached[0];
+    return first ? first.id : null;
+  });
 
   useEffect(() => {
     let active = true;
-    fetchOversFeed().then((rows) => {
-      if (active && rows.length > 0) {
-        setDbOvers(rows);
-        setActiveSlideId((prev) => prev || rows[0].id);
-      }
-    });
+    fetchOversFeed({ limit: PAGE_SIZE })
+      .then((rows) => {
+        if (!active) return;
+        if (Array.isArray(rows) && rows.length > 0) {
+          setDbOvers(rows);
+          setHasMore(rows.length >= PAGE_SIZE);
+          setActiveSlideId((prev) => prev || rows[0].id);
+          fetchMyLikedOvers(
+            rows.map((r) => r.id),
+            currentUser?.id
+          ).then((likedSet) => {
+            if (!active || !likedSet || likedSet.size === 0) return;
+            const obj = {};
+            likedSet.forEach((id) => {
+              obj[id] = true;
+            });
+            setInitialLikedIds((prev) => ({ ...prev, ...obj }));
+            setLikedIds((prev) => ({ ...obj, ...prev }));
+          });
+        } else {
+          setHasMore(false);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentUser?.id]);
+
+  const visibleOvers = useMemo(
+    () =>
+      filter === 'following'
+        ? allOvers.filter((item) => item.feedType === 'following')
+        : allOvers,
+    [allOvers, filter]
+  );
+
+  const activeIndex = useMemo(() => {
+    if (visibleOvers.length === 0) return 0;
+    const idx = visibleOvers.findIndex((item) => item.id === activeSlideId);
+    return idx >= 0 ? idx : 0;
+  }, [visibleOvers, activeSlideId]);
+
+  const loadMoreOvers = useCallback(async () => {
+    if (loadingMore || !hasMore || dbOvers.length === 0) return;
+    const last = dbOvers[dbOvers.length - 1];
+    if (!last?.createdAt) return;
+    setLoadingMore(true);
+    try {
+      const more = await fetchOversFeed({
+        limit: PAGE_SIZE,
+        before: last.createdAt,
+      });
+      if (!Array.isArray(more) || more.length === 0) {
+        setHasMore(false);
+        return;
+      }
+      setHasMore(more.length >= PAGE_SIZE);
+      setDbOvers((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const fresh = more.filter((m) => !seen.has(m.id));
+        return fresh.length > 0 ? [...prev, ...fresh] : prev;
+      });
+      fetchMyLikedOvers(
+        more.map((r) => r.id),
+        currentUser?.id
+      ).then((likedSet) => {
+        if (!likedSet || likedSet.size === 0) return;
+        const obj = {};
+        likedSet.forEach((id) => {
+          obj[id] = true;
+        });
+        setInitialLikedIds((prev) => ({ ...prev, ...obj }));
+        setLikedIds((prev) => ({ ...obj, ...prev }));
+      });
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, dbOvers, currentUser?.id]);
+
+  useEffect(() => {
+    if (
+      hasMore &&
+      !loadingMore &&
+      visibleOvers.length > 0 &&
+      activeIndex >= visibleOvers.length - 4
+    ) {
+      loadMoreOvers();
+    }
+  }, [activeIndex, visibleOvers.length, hasMore, loadingMore, loadMoreOvers]);
 
   useEffect(() => {
     const root = feedRef.current;
-    if (!root) return;
+    if (!root) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -65,7 +165,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     const slides = root.querySelectorAll('[data-over-id]');
     slides.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [allOvers.length, filter]);
+  }, [visibleOvers.length, filter]);
 
   useEffect(() => {
     Object.entries(videoRefs.current).forEach(([id, videoEl]) => {
@@ -86,11 +186,6 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     });
   }, [activeSlideId, pausedIds, muted]);
 
-  const visibleOvers =
-    filter === 'following'
-      ? allOvers.filter((item) => item.feedType === 'following')
-      : allOvers;
-
   const showToast = (msg) => {
     setToastMsg(msg);
     setTimeout(() => {
@@ -98,10 +193,19 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     }, 1800);
   };
 
+  const getLikeCount = (item) => {
+    const baseWasLiked = Boolean(initialLikedIds[item.id]);
+    const isNowLiked = Boolean(likedIds[item.id]);
+    const delta = (isNowLiked ? 1 : 0) - (baseWasLiked ? 1 : 0);
+    return Math.max(0, (item.likes || 0) + delta);
+  };
+
   const toggleLike = (item) => {
     triggerLightHaptic();
     const nextLiked = !likedIds[item.id];
-    const nextCount = item.likes + (nextLiked ? 1 : 0);
+    const baseWasLiked = Boolean(initialLikedIds[item.id]);
+    const delta = (nextLiked ? 1 : 0) - (baseWasLiked ? 1 : 0);
+    const nextCount = Math.max(0, (item.likes || 0) + delta);
     setLikedIds((prev) => ({ ...prev, [item.id]: nextLiked }));
     toggleOverLikeInDb(item.id, currentUser?.id, nextLiked, nextCount);
   };
@@ -143,25 +247,39 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     if (!text || !activeCommentOverId) return;
     triggerLightHaptic();
     const existing = commentsMap[activeCommentOverId] || [];
+    const targetItem = allOvers.find((o) => o.id === activeCommentOverId);
+    const nextCount = Math.max((targetItem?.commentsCount || 0) + 1, existing.length + 1);
     const optimistic = { id: `c-${Date.now()}`, user: currentUser?.username || 'you', text };
     setCommentsMap((prev) => ({
       ...prev,
       [activeCommentOverId]: [...existing, optimistic],
     }));
+    setDbOvers((prev) =>
+      prev.map((o) =>
+        o.id === activeCommentOverId ? { ...o, commentsCount: nextCount } : o
+      )
+    );
     setCommentDraft('');
     await addOverCommentInDb({
       overId: activeCommentOverId,
       authorId: currentUser?.id,
       authorUsername: currentUser?.username || 'you',
       body: text,
-      nextCount: existing.length + 1,
+      nextCount,
     });
   };
 
   const activeComments = activeCommentOverId ? commentsMap[activeCommentOverId] || [] : [];
+  const oversSwipeHandlers = useHorizontalSwipe({
+    disabled: Boolean(activeCommentOverId),
+    onSwipeRight: () => {
+      triggerLightHaptic();
+      onSelectTab?.('home');
+    },
+  });
 
   return (
-    <div className="overs-screen">
+    <div className="overs-screen" {...oversSwipeHandlers}>
       {/* Top Floating Header */}
       <header className="overs-header">
         <span className="overs-brand-title">Overs</span>
@@ -229,176 +347,201 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
 
       {/* Vertical Snap-Scrolling Reels Feed */}
       <div ref={feedRef} className="overs-feed">
-        {visibleOvers.map((item) => {
-          const isLiked = Boolean(likedIds[item.id]);
-          const isSaved = Boolean(savedIds[item.id]);
-          const isPaused = Boolean(pausedIds[item.id]);
-          const likeCount = item.likes + (isLiked ? 1 : 0);
-          const commentCount = (commentsMap[item.id] || []).length;
+        {loading && visibleOvers.length === 0 ? (
+          <div className="overs-loading-state">Loading Overs...</div>
+        ) : visibleOvers.length === 0 ? (
+          <div className="overs-loading-state">No Overs yet.</div>
+        ) : (
+          visibleOvers.map((item, idx) => {
+            const isLiked = Boolean(likedIds[item.id]);
+            const isSaved = Boolean(savedIds[item.id]);
+            const isPaused = Boolean(pausedIds[item.id]);
+            const isActiveSlide =
+              item.id === activeSlideId || (activeSlideId === null && idx === 0);
+            const shouldMountVideo = Math.abs(idx - activeIndex) <= 1;
+            const likeCount = getLikeCount(item);
+            const commentCount = Math.max(
+              item.commentsCount || 0,
+              (commentsMap[item.id] || []).length
+            );
 
-          return (
-            <article key={item.id} data-over-id={item.id} className="overs-slide">
-              <div
-                className="overs-media-stage"
-                onClick={() => togglePause(item.id)}
-                role="button"
-                tabIndex={0}
-                aria-label={isPaused ? `Play Over by @${item.username}` : `Pause Over by @${item.username}`}
-                onKeyDown={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault();
-                    togglePause(item.id);
-                  }
-                }}
+            return (
+              <article
+                key={item.id}
+                data-over-id={item.id}
+                className={`overs-slide ${isActiveSlide ? 'is-active' : ''}`}
               >
-                {item.videoUrl ? (
-                  <video
-                    ref={(el) => {
-                      if (el) videoRefs.current[item.id] = el;
-                    }}
-                    src={item.videoUrl}
-                    className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
-                    loop
-                    playsInline
-                    preload="metadata"
-                    muted={muted}
-                  />
-                ) : (
-                  <img
-                    src={item.media}
-                    alt={item.caption}
-                    className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
-                  />
-                )}
-                <div className="overs-gradient-top" aria-hidden="true" />
-                <div className="overs-gradient-bottom" aria-hidden="true" />
-
-                {isPaused && (
-                  <div className="overs-pause-badge" aria-hidden="true">
-                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-                      <path
-                        d="M8.5 6.4C8.5 5.65 9.33 5.2 9.96 5.6L18.4 11.2C18.96 11.57 18.96 12.43 18.4 12.8L9.96 18.4C9.33 18.8 8.5 18.35 8.5 17.6V6.4Z"
-                        fill="#FFFFFF"
-                      />
-                    </svg>
-                  </div>
-                )}
-
-                <div className="overs-progress-bar" aria-hidden="true">
-                  <div className={`overs-progress-fill ${isPaused ? 'is-paused' : ''}`} />
-                </div>
-              </div>
-
-              {/* Right Vertical Action Rail */}
-              <div className="overs-actions">
-                <button
-                  type="button"
-                  className={`overs-action-btn ${isLiked ? 'is-liked' : ''}`}
-                  onClick={() => toggleLike(item)}
-                  aria-label="Like Over"
-                >
-                  <span className="overs-action-circle">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M12 20.4C12 20.4 4 14.9 4 9.3C4 6.6 6.1 4.5 8.7 4.5C10.2 4.5 11.5 5.2 12 6.3C12.5 5.2 13.8 4.5 15.3 4.5C17.9 4.5 20 6.6 20 9.3C20 14.9 12 20.4 12 20.4Z"
-                        fill={isLiked ? '#E11D48' : 'none'}
-                        stroke={isLiked ? '#E11D48' : '#FFFFFF'}
-                        strokeWidth="2"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
-                  <span className="overs-action-count">{formatCompactCount(likeCount)}</span>
-                </button>
-
-                <button
-                  type="button"
-                  className="overs-action-btn"
-                  onClick={() => {
-                    triggerLightHaptic();
-                    setActiveCommentOverId(item.id);
-                    fetchOverCommentsFromDb(item.id).then((rows) => {
-                      if (rows.length > 0) {
-                        setCommentsMap((prev) => ({ ...prev, [item.id]: rows }));
-                      }
-                    });
+                <div
+                  className="overs-media-stage"
+                  onClick={() => togglePause(item.id)}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={isPaused ? `Play Over by @${item.username}` : `Pause Over by @${item.username}`}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      togglePause(item.id);
+                    }
                   }}
-                  aria-label="Open comments"
                 >
-                  <span className="overs-action-circle">
-                    <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M12 4C7.3 4 3.5 7.3 3.5 11.4C3.5 13.3 4.3 15 5.7 16.3L4.9 19.3C4.8 19.7 5.2 20.1 5.6 19.9L8.9 18.3C9.9 18.6 10.9 18.8 12 18.8C16.7 18.8 20.5 15.5 20.5 11.4C20.5 7.3 16.7 4 12 4Z"
-                        stroke="#FFFFFF"
-                        strokeWidth="2"
-                        strokeLinejoin="round"
+                  {item.videoUrl ? (
+                    shouldMountVideo ? (
+                      <video
+                        ref={(el) => {
+                          if (el) videoRefs.current[item.id] = el;
+                          else delete videoRefs.current[item.id];
+                        }}
+                        src={item.videoUrl}
+                        className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
+                        loop
+                        playsInline
+                        preload={idx === activeIndex ? 'auto' : 'metadata'}
+                        muted={muted}
                       />
-                    </svg>
-                  </span>
-                  <span className="overs-action-count">{formatCompactCount(commentCount)}</span>
-                </button>
+                    ) : (
+                      <div className="overs-media-placeholder" aria-hidden="true" />
+                    )
+                  ) : (
+                    <img
+                      src={item.media}
+                      alt={item.caption}
+                      loading="lazy"
+                      decoding="async"
+                      className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
+                    />
+                  )}
+                  <div className="overs-gradient-top" aria-hidden="true" />
+                  <div className="overs-gradient-bottom" aria-hidden="true" />
 
-                <button
-                  type="button"
-                  className={`overs-action-btn ${isSaved ? 'is-saved' : ''}`}
-                  onClick={() => toggleSave(item.id)}
-                  aria-label="Save Over"
-                >
-                  <span className="overs-action-circle">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M6.5 4.5H17.5C18.1 4.5 18.5 4.9 18.5 5.5V19.6L12 15.8L5.5 19.6V5.5C5.5 4.9 5.9 4.5 6.5 4.5Z"
-                        fill={isSaved ? '#FFFFFF' : 'none'}
-                        stroke="#FFFFFF"
-                        strokeWidth="2"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
-                  <span className="overs-action-count">{isSaved ? 'Saved' : 'Save'}</span>
-                </button>
+                  {isPaused && (
+                    <div className="overs-pause-badge" aria-hidden="true">
+                      <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                        <path
+                          d="M8.5 6.4C8.5 5.65 9.33 5.2 9.96 5.6L18.4 11.2C18.96 11.57 18.96 12.43 18.4 12.8L9.96 18.4C9.33 18.8 8.5 18.35 8.5 17.6V6.4Z"
+                          fill="#FFFFFF"
+                        />
+                      </svg>
+                    </div>
+                  )}
 
-                <button
-                  type="button"
-                  className="overs-action-btn"
-                  onClick={() => handleShare(item)}
-                  aria-label="Share Over"
-                >
-                  <span className="overs-action-circle">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M4 12V19C4 19.6 4.4 20 5 20H19C19.6 20 20 19.6 20 19V12M12 4V15M12 4L8 8M12 4L16 8"
-                        stroke="#FFFFFF"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                  </span>
-                  <span className="overs-action-count">Share</span>
-                </button>
-              </div>
-
-              {/* Bottom-Left Creator Overlay */}
-              <div className="overs-meta">
-                <div className="overs-creator-row">
-                  <img
-                    src={item.avatar || avatarJacob}
-                    alt={item.displayName}
-                    className="overs-creator-avatar"
-                  />
-                  <span className="overs-creator-handle">@{item.username}</span>
-                  <span className="overs-role-badge">{item.role}</span>
+                  <div className="overs-progress-bar" aria-hidden="true">
+                    <div className={`overs-progress-fill ${isPaused ? 'is-paused' : ''}`} />
+                  </div>
                 </div>
-                <p className="overs-caption">{item.caption}</p>
-                <div className="overs-tag-row">
-                  <span className="overs-tag-pill">{item.tag}</span>
-                  <span className="overs-duration-pill">{item.duration}</span>
+
+                {/* Right Vertical Action Rail */}
+                <div className="overs-actions">
+                  <button
+                    type="button"
+                    className={`overs-action-btn ${isLiked ? 'is-liked' : ''}`}
+                    onClick={() => toggleLike(item)}
+                    aria-label="Like Over"
+                  >
+                    <span className="overs-action-circle">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path
+                          d="M12 20.4C12 20.4 4 14.9 4 9.3C4 6.6 6.1 4.5 8.7 4.5C10.2 4.5 11.5 5.2 12 6.3C12.5 5.2 13.8 4.5 15.3 4.5C17.9 4.5 20 6.6 20 9.3C20 14.9 12 20.4 12 20.4Z"
+                          fill={isLiked ? '#E11D48' : 'none'}
+                          stroke={isLiked ? '#E11D48' : '#FFFFFF'}
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span className="overs-action-count">{formatCompactCount(likeCount)}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="overs-action-btn"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setActiveCommentOverId(item.id);
+                      fetchOverCommentsFromDb(item.id).then((rows) => {
+                        if (rows.length > 0) {
+                          setCommentsMap((prev) => ({ ...prev, [item.id]: rows }));
+                        }
+                      });
+                    }}
+                    aria-label="Open comments"
+                  >
+                    <span className="overs-action-circle">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path
+                          d="M12 4C7.3 4 3.5 7.3 3.5 11.4C3.5 13.3 4.3 15 5.7 16.3L4.9 19.3C4.8 19.7 5.2 20.1 5.6 19.9L8.9 18.3C9.9 18.6 10.9 18.8 12 18.8C16.7 18.8 20.5 15.5 20.5 11.4C20.5 7.3 16.7 4 12 4Z"
+                          stroke="#FFFFFF"
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span className="overs-action-count">{formatCompactCount(commentCount)}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`overs-action-btn ${isSaved ? 'is-saved' : ''}`}
+                    onClick={() => toggleSave(item.id)}
+                    aria-label="Save Over"
+                  >
+                    <span className="overs-action-circle">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path
+                          d="M6.5 4.5H17.5C18.1 4.5 18.5 4.9 18.5 5.5V19.6L12 15.8L5.5 19.6V5.5C5.5 4.9 5.9 4.5 6.5 4.5Z"
+                          fill={isSaved ? '#FFFFFF' : 'none'}
+                          stroke="#FFFFFF"
+                          strokeWidth="2"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span className="overs-action-count">{isSaved ? 'Saved' : 'Save'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="overs-action-btn"
+                    onClick={() => handleShare(item)}
+                    aria-label="Share Over"
+                  >
+                    <span className="overs-action-circle">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path
+                          d="M4 12V19C4 19.6 4.4 20 5 20H19C19.6 20 20 19.6 20 19V12M12 4V15M12 4L8 8M12 4L16 8"
+                          stroke="#FFFFFF"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span className="overs-action-count">Share</span>
+                  </button>
                 </div>
-              </div>
-            </article>
-          );
-        })}
+
+                {/* Bottom-Left Creator Overlay */}
+                <div className="overs-meta">
+                  <div className="overs-creator-row">
+                    <img
+                      src={item.avatar || avatarJacob}
+                      alt={item.displayName}
+                      loading="lazy"
+                      decoding="async"
+                      className="overs-creator-avatar"
+                    />
+                    <span className="overs-creator-handle">@{item.username}</span>
+                    <span className="overs-role-badge">{item.role}</span>
+                  </div>
+                  <p className="overs-caption">{item.caption}</p>
+                  <div className="overs-tag-row">
+                    <span className="overs-tag-pill">{item.tag}</span>
+                    <span className="overs-duration-pill">{item.duration}</span>
+                  </div>
+                </div>
+              </article>
+            );
+          })
+        )}
       </div>
 
       {toastMsg && (

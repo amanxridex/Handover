@@ -7,21 +7,23 @@ import {
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function buildProfileCacheKey(profileId, username) {
+function buildProfileCacheKey(profileId, username, mode = 'overview') {
   const cleanId = UUID_RE.test(String(profileId || '')) ? String(profileId) : '';
   const cleanUser = String(username || '')
     .trim()
     .replace(/^@+/, '')
     .toLowerCase();
-  return `handover:profile:overview:v1:${cleanId || cleanUser || 'unknown'}`;
+  const prefix = mode === 'public' ? 'handover:profile:public:v1' : 'handover:profile:overview:v1';
+  return `${prefix}:${cleanId || cleanUser || 'unknown'}`;
 }
 
 export default async function handler(req, res) {
   if (req.method === 'POST' || req.method === 'DELETE') {
     const body = typeof req.body === 'object' ? req.body : {};
     const keys = [
-      body.id ? buildProfileCacheKey(body.id, '') : null,
-      body.username ? buildProfileCacheKey('', body.username) : null,
+      body.id ? buildProfileCacheKey(body.id, '', 'overview') : null,
+      body.username ? buildProfileCacheKey('', body.username, 'overview') : null,
+      body.username ? buildProfileCacheKey('', body.username, 'public') : null,
     ].filter(Boolean);
     if (keys.length) await redisDeleteKeys(keys);
     return res.status(200).json({ ok: true, invalidated: keys });
@@ -31,6 +33,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED' });
   }
 
+  const mode = String(req.query?.mode || 'overview').trim().toLowerCase();
   const profileId = String(req.query?.id || '').trim();
   const cleanUsername = String(req.query?.username || '')
     .trim()
@@ -46,7 +49,45 @@ export default async function handler(req, res) {
     return res.status(503).json({ ok: false, error: 'DB_UNAVAILABLE' });
   }
 
-  const cacheKey = buildProfileCacheKey(hasId ? profileId : '', cleanUsername);
+  if (mode === 'public') {
+    const publicKey = buildProfileCacheKey('', cleanUsername, 'public');
+    try {
+      return await respondWithRedisCache(req, res, {
+        key: publicKey,
+        ttlSeconds: 90,
+        loader: async () => {
+          const { data, error } = await supabase
+            .from('profiles')
+            .select(
+              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types'
+            )
+            .ilike('username', cleanUsername)
+            .limit(1)
+            .maybeSingle();
+
+          if (error || !data) return null;
+          return {
+            id: data.id,
+            fullName: data.full_name || 'Handover Member',
+            username: data.username || cleanUsername.toLowerCase(),
+            avatar: `/api/avatar?id=${data.id}&kind=avatar`,
+            role: data.role || 'creator',
+            companyName: data.company_name || '',
+            companyLogoUrl:
+              data.role === 'founder' ? `/api/avatar?id=${data.id}&kind=logo` : '',
+            sector: data.sector || '',
+            companyPitch: data.company_pitch || '',
+            bio: data.bio || data.company_pitch || '',
+            contentTypes: Array.isArray(data.content_types) ? data.content_types : [],
+          };
+        },
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || 'ERROR' });
+    }
+  }
+
+  const cacheKey = buildProfileCacheKey(hasId ? profileId : '', cleanUsername, 'overview');
 
   try {
     return await respondWithRedisCache(req, res, {
@@ -57,7 +98,8 @@ export default async function handler(req, res) {
           .from('posts')
           .select('id, headline, image_url, category, likes_count, created_at')
           .eq('is_deleted', false)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(30);
 
         if (hasId && cleanUsername) {
           postsQuery = postsQuery.or(

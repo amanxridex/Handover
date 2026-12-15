@@ -49,8 +49,28 @@ export function formatRelativeTime(iso) {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
+function compactMediaField(raw, fallbackUrl, { allowEmptyFallback = true } = {}) {
+  const val = String(raw || '');
+  if (!val) return allowEmptyFallback ? fallbackUrl || '' : '';
+  if (import.meta.env.PROD && val.startsWith('data:') && val.length > 16000 && fallbackUrl) {
+    return fallbackUrl;
+  }
+  return val;
+}
+
 function mapFeedPostRow(row) {
   const prof = Array.isArray(row.author) ? row.author[0] : row.author;
+  const authorId = row.author_id || prof?.id || '';
+  const authorRole = prof?.role || row.author_role || 'creator';
+  const avatarFallback =
+    import.meta.env.PROD && isUuid(authorId) ? `/api/avatar?id=${authorId}&kind=avatar` : '';
+  const logoFallback =
+    import.meta.env.PROD && authorRole === 'founder' && isUuid(authorId)
+      ? `/api/avatar?id=${authorId}&kind=logo`
+      : '';
+  const postImgFallback =
+    import.meta.env.PROD && isUuid(row.id) ? `/api/avatar?id=${row.id}&kind=post` : '';
+
   return {
     id: row.id,
     authorName: prof?.full_name || row.author_name || 'Handover Member',
@@ -59,15 +79,19 @@ function mapFeedPostRow(row) {
       : row.author_username
         ? `@${row.author_username}`
         : '@member',
-    avatar: prof?.avatar_url || row.author_avatar_url || '',
-    authorRole: prof?.role || row.author_role || 'creator',
+    avatar: compactMediaField(prof?.avatar_url || row.author_avatar_url, avatarFallback),
+    authorRole,
     companyName: prof?.company_name || row.author_company_name || '',
-    companyLogoUrl:
-      prof?.company_logo_url || row.author_company_logo_url || '',
+    companyLogoUrl: compactMediaField(
+      prof?.company_logo_url || row.author_company_logo_url,
+      logoFallback
+    ),
     time: formatRelativeTime(row.created_at),
     createdAt: row.created_at || null,
     headline: row.headline,
-    image: row.image_url || '',
+    image: compactMediaField(row.image_url, postImgFallback, {
+      allowEmptyFallback: false,
+    }),
     likesCount: row.likes_count || 0,
     commentsCount: 0,
     liked: false,
@@ -85,10 +109,37 @@ export async function fetchFeedPosts({ force = false } = {}) {
       }
 
       try {
-        const { data, error } = await supabase
-          .from('posts')
-          .select(
-            `
+        if (import.meta.env.PROD) {
+          const { data: slimData, error: slimError } = await supabase.rpc(
+            'get_feed_posts_slim',
+            { p_limit: 25 }
+          );
+          if (!slimError && Array.isArray(slimData)) {
+            return slimData;
+          }
+        }
+
+        const selectCols = import.meta.env.PROD
+          ? `
+            id,
+            author_id,
+            headline,
+            image_url,
+            likes_count,
+            created_at,
+            author_name,
+            author_username,
+            author_role,
+            author_company_name,
+            author:profiles (
+              id,
+              full_name,
+              username,
+              role,
+              company_name
+            )
+          `
+          : `
             id,
             author_id,
             headline,
@@ -105,13 +156,14 @@ export async function fetchFeedPosts({ force = false } = {}) {
               id,
               full_name,
               username,
-              avatar_url,
               role,
-              company_name,
-              company_logo_url
+              company_name
             )
-          `
-          )
+          `;
+
+        const { data, error } = await supabase
+          .from('posts')
+          .select(selectCols)
           .eq('is_deleted', false)
           .order('created_at', { ascending: false })
           .limit(25);
@@ -133,7 +185,7 @@ export async function fetchFeedEngagement({ postKeys, actorKey }) {
     return { countersByPost: {}, likedPostKeys: new Set(), commentCountsByPost: {} };
   }
   try {
-    const [countersRes, likesRes, commentsRes] = await Promise.all([
+    const [countersRes, likesRes, rpcCommentsRes] = await Promise.all([
       supabase
         .from('post_counters')
         .select('post_key, likes_count')
@@ -143,10 +195,7 @@ export async function fetchFeedEngagement({ postKeys, actorKey }) {
         .select('post_key')
         .eq('actor_key', actorKey)
         .in('post_key', postKeys),
-      supabase
-        .from('post_comments')
-        .select('post_key')
-        .in('post_key', postKeys),
+      supabase.rpc('get_post_comment_counts', { p_post_keys: postKeys }),
     ]);
 
     const countersByPost = {};
@@ -164,10 +213,20 @@ export async function fetchFeedEngagement({ postKeys, actorKey }) {
     }
 
     const commentCountsByPost = {};
-    if (Array.isArray(commentsRes.data)) {
-      for (const row of commentsRes.data) {
-        commentCountsByPost[row.post_key] =
-          (commentCountsByPost[row.post_key] || 0) + 1;
+    if (!rpcCommentsRes.error && Array.isArray(rpcCommentsRes.data)) {
+      for (const row of rpcCommentsRes.data) {
+        commentCountsByPost[row.post_key] = Number(row.comments_count || 0);
+      }
+    } else {
+      const commentsRes = await supabase
+        .from('post_comments')
+        .select('post_key')
+        .in('post_key', postKeys);
+      if (Array.isArray(commentsRes.data)) {
+        for (const row of commentsRes.data) {
+          commentCountsByPost[row.post_key] =
+            (commentCountsByPost[row.post_key] || 0) + 1;
+        }
       }
     }
 
@@ -337,34 +396,40 @@ export async function togglePostLikeInDb({
   }
 }
 
-export async function fetchPostComments({ postId, actorKey }) {
+export async function fetchPostComments({ postId, actorKey, force = false }) {
   if (!isSupabaseConfigured || !supabase || !postId) return [];
   const postKey = String(postId);
+  const isProd = Boolean(import.meta.env.PROD);
   try {
-    const { data, error } = await supabase
-      .from('post_comments')
-      .select(
-        `
-        id,
-        post_id,
-        post_key,
-        parent_comment_id,
-        author_id,
-        author_name,
-        author_username,
-        author_avatar_url,
-        author_role,
-        author_company_name,
-        author_company_logo_url,
-        body,
-        likes_count,
-        created_at
-      `
-      )
-      .eq('post_key', postKey)
-      .order('created_at', { ascending: true });
+    const data = await withSwrCache(
+      `comments:${postKey}`,
+      async () => {
+        const redisComments = await fetchRedisEndpoint(
+          `/api/comments?postId=${encodeURIComponent(postKey)}`,
+          { force }
+        );
+        if (Array.isArray(redisComments)) {
+          return redisComments;
+        }
 
-    if (error || !Array.isArray(data)) return [];
+        const selectCols = isProd
+          ? 'id, post_id, post_key, parent_comment_id, author_id, author_name, author_username, author_role, author_company_name, body, likes_count, created_at'
+          : 'id, post_id, post_key, parent_comment_id, author_id, author_name, author_username, author_avatar_url, author_role, author_company_name, author_company_logo_url, body, likes_count, created_at';
+
+        const { data: rows, error } = await supabase
+          .from('post_comments')
+          .select(selectCols)
+          .eq('post_key', postKey)
+          .order('created_at', { ascending: true })
+          .limit(200);
+
+        if (error || !Array.isArray(rows)) return [];
+        return rows;
+      },
+      { ttlMs: 25000, force }
+    );
+
+    if (!Array.isArray(data)) return [];
 
     let likedIds = new Set();
     if (actorKey && data.length > 0) {
@@ -379,23 +444,34 @@ export async function fetchPostComments({ postId, actorKey }) {
       }
     }
 
-    return data.map((row) => ({
-      id: row.id,
-      postKey: row.post_key || postKey,
-      parentCommentId: row.parent_comment_id || null,
-      authorId: row.author_id || null,
-      authorName: row.author_name || 'Member',
-      authorUsername: row.author_username || '',
-      authorAvatar: row.author_avatar_url || '',
-      authorRole: row.author_role || 'creator',
-      companyName: row.author_company_name || '',
-      companyLogoUrl: row.author_company_logo_url || '',
-      body: row.body,
-      likesCount: row.likes_count || 0,
-      liked: likedIds.has(row.id),
-      time: formatRelativeTime(row.created_at),
-      createdAt: row.created_at,
-    }));
+    return data.map((row) => {
+      const authorRole = row.author_role || 'creator';
+      const avatarFallback =
+        isProd && isUuid(row.author_id)
+          ? `/api/avatar?id=${row.author_id}&kind=avatar`
+          : '';
+      const logoFallback =
+        isProd && authorRole === 'founder' && isUuid(row.author_id)
+          ? `/api/avatar?id=${row.author_id}&kind=logo`
+          : '';
+      return {
+        id: row.id,
+        postKey: row.post_key || postKey,
+        parentCommentId: row.parent_comment_id || null,
+        authorId: row.author_id || null,
+        authorName: row.author_name || 'Member',
+        authorUsername: row.author_username || '',
+        authorAvatar: compactMediaField(row.author_avatar_url, avatarFallback),
+        authorRole,
+        companyName: row.author_company_name || '',
+        companyLogoUrl: compactMediaField(row.author_company_logo_url, logoFallback),
+        body: row.body,
+        likesCount: row.likes_count || 0,
+        liked: likedIds.has(row.id),
+        time: formatRelativeTime(row.created_at),
+        createdAt: row.created_at,
+      };
+    });
   } catch {
     return [];
   }
@@ -417,18 +493,27 @@ export async function createPostComment({
     return null;
   }
   const postKey = String(postId);
+  const validAuthorId = isUuid(authorId) ? authorId : null;
+  const safeStoredAvatar =
+    validAuthorId && authorAvatar && authorAvatar.length > 2048
+      ? null
+      : authorAvatar || null;
+  const safeStoredLogo =
+    validAuthorId && companyLogoUrl && companyLogoUrl.length > 2048
+      ? null
+      : companyLogoUrl || null;
   try {
     const payload = {
       post_id: isUuid(postKey) ? postKey : null,
       post_key: postKey,
       parent_comment_id: isUuid(parentCommentId) ? parentCommentId : null,
-      author_id: isUuid(authorId) ? authorId : null,
+      author_id: validAuthorId,
       author_name: authorName || 'Member',
       author_username: authorUsername ? authorUsername.replace(/^@/, '') : null,
-      author_avatar_url: authorAvatar || null,
+      author_avatar_url: safeStoredAvatar,
       author_role: authorRole || 'creator',
       author_company_name: companyName || null,
-      author_company_logo_url: companyLogoUrl || null,
+      author_company_logo_url: safeStoredLogo,
       body: body.trim(),
       likes_count: 0,
     };
@@ -437,11 +522,14 @@ export async function createPostComment({
       .from('post_comments')
       .insert(payload)
       .select(
-        'id, post_key, parent_comment_id, author_id, author_name, author_username, author_avatar_url, author_role, author_company_name, author_company_logo_url, body, likes_count, created_at'
+        'id, post_key, parent_comment_id, author_id, author_name, author_username, author_role, author_company_name, body, likes_count, created_at'
       )
       .single();
 
     if (error || !data) return null;
+
+    invalidateCachePrefix(`comments:${postKey}`);
+    invalidateServerRedisTags([`comments:${postKey}`]);
 
     if (isUuid(postKey)) {
       createActivityNotification({
@@ -458,10 +546,10 @@ export async function createPostComment({
       authorId: data.author_id || null,
       authorName: data.author_name,
       authorUsername: data.author_username || '',
-      authorAvatar: data.author_avatar_url || '',
+      authorAvatar: authorAvatar || '',
       authorRole: data.author_role || 'creator',
       companyName: data.author_company_name || '',
-      companyLogoUrl: data.author_company_logo_url || '',
+      companyLogoUrl: companyLogoUrl || '',
       body: data.body,
       likesCount: data.likes_count || 0,
       liked: false,
@@ -591,7 +679,8 @@ export async function fetchUserProfileOverview(
           .from('posts')
           .select('id, headline, image_url, category, likes_count, created_at')
           .eq('is_deleted', false)
-          .order('created_at', { ascending: false });
+          .order('created_at', { ascending: false })
+          .limit(30);
 
         if (hasId && cleanUsername) {
           postsQuery = postsQuery.or(

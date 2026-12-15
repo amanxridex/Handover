@@ -34,6 +34,14 @@ export default async function handler(req, res) {
         .eq('id', id)
         .maybeSingle();
       rawValue = data?.image_url || '';
+    } else if (kind === 'over') {
+      if (!UUID_RE.test(id)) return sendSvgFallback(res);
+      const { data } = await supabase
+        .from('overs')
+        .select('author_avatar_url')
+        .eq('id', id)
+        .maybeSingle();
+      rawValue = data?.author_avatar_url || '';
     } else if (kind === 'deal') {
       const { data } = await supabase
         .from('brand_deals')

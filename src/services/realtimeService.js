@@ -30,8 +30,14 @@ function resolveSignalingUrl(token) {
   let base = explicit;
   if (!base && typeof window !== 'undefined') {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.port === '5173' ? `${window.location.hostname}:4000` : window.location.host;
-    base = `${proto}//${host}/ws`;
+    const host = window.location.hostname;
+    if (window.location.port === '5173') {
+      base = `${proto}//${host}:4000/ws`;
+    } else if (host.endsWith('playstax.xyz')) {
+      base = 'wss://rtc.playstax.xyz/ws';
+    } else {
+      base = `${proto}//${window.location.host}/ws`;
+    }
   }
   if (!base) return '';
   const sep = base.includes('?') ? '&' : '?';

@@ -1,4 +1,9 @@
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  getCachedValue,
+  invalidateCachePrefix,
+  withSwrCache,
+} from './clientCache';
 import { sendPriorityPushToRecipient } from './nativeNotifySender';
 import { getStoredOnboardingState, getStoredSessionToken } from './profileService';
 import {
@@ -32,43 +37,54 @@ function formatNotificationTime(iso) {
   return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-export async function fetchMyNotifications() {
+export function getCachedNotifications() {
+  const cached = getCachedValue('notifications:list');
+  return Array.isArray(cached) ? cached : null;
+}
+
+export async function fetchMyNotifications({ force = false } = {}) {
   const token = getStoredSessionToken();
   if (!token || !isSupabaseConfigured || !supabase) {
     return [];
   }
 
-  try {
-    const { data, error } = await supabase.rpc('get_my_notifications', {
-      p_session_token: token,
-    });
+  return withSwrCache(
+    'notifications:list',
+    async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_my_notifications', {
+          p_session_token: token,
+        });
 
-    if (error || !Array.isArray(data)) {
-      return [];
-    }
+        if (error || !Array.isArray(data)) {
+          return [];
+        }
 
-    return data.map((row) => ({
-      id: row.id,
-      type: row.type,
-      actorId: row.actorId || '',
-      actor: row.actor || 'Handover Member',
-      actorUsername: row.actorUsername || '',
-      avatar: sanitizeRealtimeAvatar(row.avatar || '', row.actorId || ''),
-      postId: row.postId || null,
-      postTitle: row.postTitle || '',
-      postThumb:
-        row.postThumb && row.postThumb.length > 16000 && row.postId && import.meta.env.PROD
-          ? `/api/avatar?id=${row.postId}&kind=post`
-          : row.postThumb || '',
-      comment: row.comment || '',
-      unread: Boolean(row.unread),
-      followingBack: Boolean(row.followingBack),
-      time: formatNotificationTime(row.createdAt),
-      createdAt: row.createdAt || null,
-    }));
-  } catch {
-    return [];
-  }
+        return data.map((row) => ({
+          id: row.id,
+          type: row.type,
+          actorId: row.actorId || '',
+          actor: row.actor || 'Handover Member',
+          actorUsername: row.actorUsername || '',
+          avatar: sanitizeRealtimeAvatar(row.avatar || '', row.actorId || ''),
+          postId: row.postId || null,
+          postTitle: row.postTitle || '',
+          postThumb:
+            row.postThumb && row.postThumb.length > 16000 && row.postId && import.meta.env.PROD
+              ? `/api/avatar?id=${row.postId}&kind=post`
+              : row.postThumb || '',
+          comment: row.comment || '',
+          unread: Boolean(row.unread),
+          followingBack: Boolean(row.followingBack),
+          time: formatNotificationTime(row.createdAt),
+          createdAt: row.createdAt || null,
+        }));
+      } catch {
+        return [];
+      }
+    },
+    { ttlMs: 12000, force }
+  );
 }
 
 export async function markNotificationReadInDb(notificationId) {
@@ -82,6 +98,7 @@ export async function markNotificationReadInDb(notificationId) {
       p_session_token: token,
       p_notification_id: notificationId,
     });
+    if (!error && data?.ok) invalidateCachePrefix('notifications:');
     return !error && Boolean(data?.ok);
   } catch {
     return false;
@@ -99,6 +116,7 @@ export async function markAllNotificationsReadInDb() {
       p_session_token: token,
       p_notification_id: null,
     });
+    if (!error && data?.ok) invalidateCachePrefix('notifications:');
     return !error && Boolean(data?.ok);
   } catch {
     return false;
