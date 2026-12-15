@@ -9472,14 +9472,7 @@ button,
   background: #ffffff;
   transform-origin: left center;
   transform: scaleX(0);
-}
-
-.overs-slide.is-active .overs-progress-fill {
-  animation: oversProgress 14s linear infinite;
-}
-
-.overs-progress-fill.is-paused {
-  animation-play-state: paused;
+  transition: transform 0.12s linear;
 }
 
 .overs-actions {

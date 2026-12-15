@@ -32,6 +32,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   const [initialLikedIds, setInitialLikedIds] = useState({});
   const [savedIds, setSavedIds] = useState({});
   const [pausedIds, setPausedIds] = useState({});
+  const [progressMap, setProgressMap] = useState({});
   const [muted, setMuted] = useState(false);
 
   const allOvers = useMemo(
@@ -184,7 +185,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
         videoEl.pause();
       }
     });
-  }, [activeSlideId, pausedIds, muted]);
+  }, [activeSlideId, pausedIds, muted, visibleOvers.length]);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -358,7 +359,12 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
             const isPaused = Boolean(pausedIds[item.id]);
             const isActiveSlide =
               item.id === activeSlideId || (activeSlideId === null && idx === 0);
-            const shouldMountVideo = Math.abs(idx - activeIndex) <= 1;
+            const shouldMountVideo = idx < 3 || Math.abs(idx - activeIndex) <= 2;
+            const preloadMode =
+              idx <= Math.max(2, activeIndex + 1) ? 'auto' : 'metadata';
+            const slideProgress = isActiveSlide
+              ? progressMap[item.id] || 0
+              : 0;
             const likeCount = getLikeCount(item);
             const commentCount = Math.max(
               item.commentsCount || 0,
@@ -394,9 +400,31 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                         src={item.videoUrl}
                         className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
                         loop
+                        autoPlay={isActiveSlide && !isPaused}
                         playsInline
-                        preload={idx === activeIndex ? 'auto' : 'metadata'}
+                        preload={preloadMode}
                         muted={muted}
+                        onCanPlay={(e) => {
+                          const el = e.currentTarget;
+                          if (isActiveSlide && !isPaused && el.paused) {
+                            el.play().catch(() => {});
+                          }
+                        }}
+                        onTimeUpdate={(e) => {
+                          const el = e.currentTarget;
+                          if (!isActiveSlide || el.paused || el.ended || !el.duration) {
+                            return;
+                          }
+                          const ratio = Math.max(
+                            0,
+                            Math.min(1, el.currentTime / el.duration)
+                          );
+                          setProgressMap((prev) =>
+                            Math.abs((prev[item.id] || 0) - ratio) < 0.008
+                              ? prev
+                              : { ...prev, [item.id]: ratio }
+                          );
+                        }}
                       />
                     ) : (
                       <div className="overs-media-placeholder" aria-hidden="true" />
@@ -425,7 +453,10 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                   )}
 
                   <div className="overs-progress-bar" aria-hidden="true">
-                    <div className={`overs-progress-fill ${isPaused ? 'is-paused' : ''}`} />
+                    <div
+                      className={`overs-progress-fill ${isPaused ? 'is-paused' : ''}`}
+                      style={{ transform: `scaleX(${slideProgress})` }}
+                    />
                   </div>
                 </div>
 
