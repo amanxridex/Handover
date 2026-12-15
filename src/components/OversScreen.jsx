@@ -21,6 +21,15 @@ function formatCompactCount(num) {
   return String(num);
 }
 
+const DARK_VIDEO_POSTER =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'%3E%3Crect width='1' height='1' fill='%2305070e'/%3E%3C/svg%3E";
+
+function withFirstFrameHint(url) {
+  const raw = String(url || '').trim();
+  if (!raw || raw.startsWith('data:') || raw.includes('#t=')) return raw;
+  return `${raw}#t=0.001`;
+}
+
 export default function OversScreen({ currentUser, extraOvers = [], tabs, activeTab, onSelectTab }) {
   const initialCached = useMemo(() => getCachedOversFeed() || [], []);
   const [filter, setFilter] = useState('for-you');
@@ -359,9 +368,8 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
             const isPaused = Boolean(pausedIds[item.id]);
             const isActiveSlide =
               item.id === activeSlideId || (activeSlideId === null && idx === 0);
-            const shouldMountVideo = idx < 3 || Math.abs(idx - activeIndex) <= 2;
             const preloadMode =
-              idx <= Math.max(2, activeIndex + 1) ? 'auto' : 'metadata';
+              idx <= Math.max(2, activeIndex + 2) ? 'auto' : 'metadata';
             const slideProgress = isActiveSlide
               ? progressMap[item.id] || 0
               : 0;
@@ -391,44 +399,41 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                   }}
                 >
                   {item.videoUrl ? (
-                    shouldMountVideo ? (
-                      <video
-                        ref={(el) => {
-                          if (el) videoRefs.current[item.id] = el;
-                          else delete videoRefs.current[item.id];
-                        }}
-                        src={item.videoUrl}
-                        className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
-                        loop
-                        autoPlay={isActiveSlide && !isPaused}
-                        playsInline
-                        preload={preloadMode}
-                        muted={muted}
-                        onCanPlay={(e) => {
-                          const el = e.currentTarget;
-                          if (isActiveSlide && !isPaused && el.paused) {
-                            el.play().catch(() => {});
-                          }
-                        }}
-                        onTimeUpdate={(e) => {
-                          const el = e.currentTarget;
-                          if (!isActiveSlide || el.paused || el.ended || !el.duration) {
-                            return;
-                          }
-                          const ratio = Math.max(
-                            0,
-                            Math.min(1, el.currentTime / el.duration)
-                          );
-                          setProgressMap((prev) =>
-                            Math.abs((prev[item.id] || 0) - ratio) < 0.008
-                              ? prev
-                              : { ...prev, [item.id]: ratio }
-                          );
-                        }}
-                      />
-                    ) : (
-                      <div className="overs-media-placeholder" aria-hidden="true" />
-                    )
+                    <video
+                      ref={(el) => {
+                        if (el) videoRefs.current[item.id] = el;
+                        else delete videoRefs.current[item.id];
+                      }}
+                      src={withFirstFrameHint(item.videoUrl)}
+                      poster={DARK_VIDEO_POSTER}
+                      className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
+                      loop
+                      autoPlay={isActiveSlide && !isPaused}
+                      playsInline
+                      preload={preloadMode}
+                      muted={muted}
+                      onCanPlay={(e) => {
+                        const el = e.currentTarget;
+                        if (isActiveSlide && !isPaused && el.paused) {
+                          el.play().catch(() => {});
+                        }
+                      }}
+                      onTimeUpdate={(e) => {
+                        const el = e.currentTarget;
+                        if (!isActiveSlide || el.paused || el.ended || !el.duration) {
+                          return;
+                        }
+                        const ratio = Math.max(
+                          0,
+                          Math.min(1, el.currentTime / el.duration)
+                        );
+                        setProgressMap((prev) =>
+                          Math.abs((prev[item.id] || 0) - ratio) < 0.008
+                            ? prev
+                            : { ...prev, [item.id]: ratio }
+                        );
+                      }}
+                    />
                   ) : (
                     <img
                       src={item.media}

@@ -9383,11 +9383,6 @@ button,
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.overs-media-placeholder {
-  width: 100%;
-  height: 100%;
   background: #05070e;
 }
 

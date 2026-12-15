@@ -648,7 +648,19 @@ export default function App() {
   useEffect(() => {
     if (flowStep !== 'main' || showSplash || !profileId) return undefined;
     const t1 = setTimeout(() => {
-      fetchOversFeed({ limit: 15 }).catch(() => {});
+      fetchOversFeed({ limit: 15 })
+        .then((rows) => {
+          if (!Array.isArray(rows)) return;
+          rows
+            .filter((r) => r?.videoUrl && !r.videoUrl.startsWith('data:'))
+            .slice(0, 3)
+            .forEach((r) => {
+              fetch(r.videoUrl, { headers: { Range: 'bytes=0-262143' } }).catch(
+                () => {}
+              );
+            });
+        })
+        .catch(() => {});
       listPublicAudioRooms().catch(() => {});
       fetchMyDirectThreads()
         .then((threads) => preloadDirectThreadsMessages(threads, 6))
