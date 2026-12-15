@@ -1751,6 +1751,7 @@ export default function App() {
         ) : (
           <RoomsScreen
             currentUser={{
+              id: profileId,
               fullName: setupData.fullName,
               username: setupData.username,
               avatar: setupData.avatar,

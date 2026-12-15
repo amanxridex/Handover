@@ -1,0 +1,90 @@
+# Lightweight Production Stack for AWS Lightsail (2 GB RAM / 2 vCPUs / Ubuntu 24.04)
+# Connects to existing Supabase PostgreSQL & Auth (no separate Postgres container)
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    network_mode: host
+    command: ['redis-server', '/usr/local/etc/redis/redis.conf', '--bind', '127.0.0.1', '--requirepass', '${REDIS_PASSWORD}']
+    volumes:
+      - ./infrastructure/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis_data:/data
+    mem_limit: 192m
+    logging: *default-logging
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-h', '127.0.0.1', '-a', '${REDIS_PASSWORD}', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  coturn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
+      TURN_REALM: ${TURN_DOMAIN}
+      TURN_EXTERNAL_IP: ${LIGHTSAIL_PUBLIC_IP}
+    volumes:
+      - ./infrastructure/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - /etc/letsencrypt/live/${RTC_DOMAIN}:/etc/coturn/certs:ro
+      - /etc/letsencrypt/archive:/etc/letsencrypt/archive:ro
+    mem_limit: 256m
+    logging: *default-logging
+
+  rtc-server:
+    build:
+      context: .
+      dockerfile: services/rtc-server/Dockerfile
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: "--max-old-space-size=640"
+      PORT: 4000
+      DATABASE_URL: ${SUPABASE_DATABASE_URL}
+      REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
+      STUN_DOMAIN: ${STUN_DOMAIN}
+      TURN_DOMAIN: ${TURN_DOMAIN}
+      TURN_CREDENTIAL_TTL_SECONDS: ${TURN_CREDENTIAL_TTL_SECONDS:-3600}
+      MEDIASOUP_ANNOUNCED_IP: ${LIGHTSAIL_PUBLIC_IP}
+      MEDIASOUP_WORKERS: 1
+      RTC_MIN_PORT: 40000
+      RTC_MAX_PORT: 40100
+      MAX_WS_CONNECTIONS: ${MAX_WS_CONNECTIONS:-250}
+      ALLOWED_WS_ORIGINS: ${ALLOWED_WS_ORIGINS}
+    mem_limit: 768m
+    logging: *default-logging
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:4000/health']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - rtc-server
+    volumes:
+      - ./infrastructure/nginx/nginx-lightsail.conf:/etc/nginx/nginx.conf:ro
+      - /etc/letsencrypt/live/${RTC_DOMAIN}:/etc/letsencrypt/live/rtc:ro
+      - /etc/letsencrypt/archive:/etc/letsencrypt/archive:ro
+      - /var/www/certbot:/var/www/certbot:ro
+    mem_limit: 128m
+    logging: *default-logging
+
+volumes:
+  redis_data:

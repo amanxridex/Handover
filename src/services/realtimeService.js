@@ -1,8 +1,14 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { getStoredSessionToken } from './profileService';
 
-// Multiplexed listener registry so multiple screens (e.g. App + ChatScreen)
-// can listen to the same channel topic without removing each other's socket.
-const channelRegistry = new Map();
+const topicListeners = new Map(); // topic -> Map<event, Set<cb>>
+const seenEventIds = new Set();
+const pendingQueue = [];
+
+let socket = null;
+let socketReady = false;
+let reconnectAttempt = 0;
+let reconnectTimer = null;
+let heartbeatTimer = null;
 
 export function sanitizeRealtimeAvatar(avatar, profileId = '') {
   const val = String(avatar || '');
@@ -18,158 +24,173 @@ export function sanitizeRealtimeAvatar(avatar, profileId = '') {
   return '';
 }
 
-function ensureSubscribedChannel(channelName) {
-  let entry = channelRegistry.get(channelName);
-  if (entry) return entry;
+function resolveSignalingUrl(token) {
+  const explicit =
+    import.meta.env.VITE_RTC_WS_URL || import.meta.env.VITE_SIGNALING_WS_URL;
+  let base = explicit;
+  if (!base && typeof window !== 'undefined') {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = window.location.port === '5173' ? `${window.location.hostname}:4000` : window.location.host;
+    base = `${proto}//${host}/ws`;
+  }
+  if (!base) return '';
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}token=${encodeURIComponent(token)}`;
+}
 
-  const eventsMap = new Map();
-  const channel = supabase.channel(channelName, {
-    config: { broadcast: { ack: false, self: false } },
+function sendFrame(frame) {
+  const wire = JSON.stringify({
+    id: frame.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    ...frame,
   });
+  if (socket && socket.readyState === WebSocket.OPEN && socketReady) {
+    socket.send(wire);
+  } else {
+    pendingQueue.push(wire);
+    if (pendingQueue.length > 200) pendingQueue.shift();
+  }
+}
 
-  channel.on('broadcast', { event: '*' }, (packet) => {
-    const ev = packet?.event;
-    if (!ev) return;
-    const set = eventsMap.get(ev);
-    if (!set || set.size === 0) return;
-    const payload = packet?.payload || {};
-    for (const cb of Array.from(set)) {
-      try {
-        cb(payload);
-      } catch {
-        // Isolate callback failures
+function scheduleReconnect() {
+  if (reconnectTimer || topicListeners.size === 0) return;
+  const delayMs = Math.min(30000, 1000 * 2 ** reconnectAttempt);
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    ensureSocket();
+  }, delayMs);
+}
+
+function ensureSocket() {
+  if (typeof WebSocket === 'undefined') return;
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  const token = getStoredSessionToken();
+  if (!token) return;
+  const url = resolveSignalingUrl(token);
+  if (!url) return;
+
+  try {
+    socket = new WebSocket(url);
+  } catch {
+    scheduleReconnect();
+    return;
+  }
+
+  socket.onopen = () => {
+    reconnectAttempt = 0;
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(() => {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+      }
+    }, 20000);
+  };
+
+  socket.onmessage = (ev) => {
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'ready') {
+      socketReady = true;
+      for (const topic of topicListeners.keys()) {
+        socket.send(JSON.stringify({ type: 'subscribe', topic }));
+      }
+      while (pendingQueue.length > 0 && socket.readyState === WebSocket.OPEN) {
+        socket.send(pendingQueue.shift());
+      }
+      return;
+    }
+
+    if (msg.type === 'event' && msg.topic && msg.event) {
+      if (msg.id) {
+        if (seenEventIds.has(msg.id)) return;
+        seenEventIds.add(msg.id);
+        if (seenEventIds.size > 4000) {
+          seenEventIds.clear();
+        }
+      }
+      const evMap = topicListeners.get(msg.topic);
+      const set = evMap?.get(msg.event);
+      if (!set || set.size === 0) return;
+      for (const cb of Array.from(set)) {
+        try {
+          cb(msg.payload || {});
+        } catch {
+          // Isolate callback failures
+        }
       }
     }
-  });
+  };
 
-  channel.subscribe();
-  entry = { channel, eventsMap };
-  channelRegistry.set(channelName, entry);
-  return entry;
+  socket.onclose = () => {
+    socketReady = false;
+    socket = null;
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    scheduleReconnect();
+  };
+
+  socket.onerror = () => {
+    // onclose will trigger exponential backoff reconnect
+  };
 }
 
 export function subscribeRealtimeChannel(channelName, event, onMessage) {
-  if (!channelName || !event || typeof onMessage !== 'function' || !isSupabaseConfigured || !supabase) {
+  if (!channelName || !event || typeof onMessage !== 'function') {
     return () => {};
   }
 
-  try {
-    const entry = ensureSubscribedChannel(channelName);
-    let set = entry.eventsMap.get(event);
-    if (!set) {
-      set = new Set();
-      entry.eventsMap.set(event, set);
+  let evMap = topicListeners.get(channelName);
+  const isNewTopic = !evMap;
+  if (!evMap) {
+    evMap = new Map();
+    topicListeners.set(channelName, evMap);
+  }
+  let set = evMap.get(event);
+  if (!set) {
+    set = new Set();
+    evMap.set(event, set);
+  }
+  set.add(onMessage);
+
+  ensureSocket();
+  if (isNewTopic && socketReady) {
+    sendFrame({ type: 'subscribe', topic: channelName });
+  }
+
+  return () => {
+    const currentMap = topicListeners.get(channelName);
+    if (!currentMap) return;
+    const listeners = currentMap.get(event);
+    if (listeners) {
+      listeners.delete(onMessage);
+      if (listeners.size === 0) currentMap.delete(event);
     }
-    set.add(onMessage);
-
-    return () => {
-      const current = channelRegistry.get(channelName);
-      if (!current) return;
-      const listeners = current.eventsMap.get(event);
-      if (listeners) {
-        listeners.delete(onMessage);
-        if (listeners.size === 0) {
-          current.eventsMap.delete(event);
-        }
+    if (currentMap.size === 0) {
+      topicListeners.delete(channelName);
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: 'unsubscribe', topic: channelName }));
       }
-      if (current.eventsMap.size === 0) {
-        channelRegistry.delete(channelName);
-        try {
-          supabase.removeChannel(current.channel);
-        } catch {
-          // Ignore cleanup errors
-        }
-      }
-    };
-  } catch {
-    return () => {};
-  }
+    }
+  };
 }
 
-// Persistent transmitter channel pool for instant zero-latency broadcasts
-const txChannelPool = new Map();
-
-export async function broadcastRealtimeEvent(channelName, event, payload = {}) {
-  if (!channelName || !event || !isSupabaseConfigured || !supabase) return;
-
-  // 1. If this client already has an active listener channel for this topic, reuse it directly
-  const listenerEntry = channelRegistry.get(channelName);
-  if (listenerEntry?.channel) {
-    try {
-      listenerEntry.channel.send({
-        type: 'broadcast',
-        event,
-        payload,
-      });
-      return;
-    } catch {
-      // Fall through to transmitter pool
-    }
-  }
-
-  // 2. Persistent transmitter channel pool
-  let txEntry = txChannelPool.get(channelName);
-  if (!txEntry) {
-    const queue = [];
-    const tx = supabase.channel(`tx-${channelName}`, {
-      config: { broadcast: { ack: false, self: false } },
-    });
-
-    txEntry = {
-      channel: tx,
-      isSubscribed: false,
-      queue,
-      idleTimer: null,
-    };
-    txChannelPool.set(channelName, txEntry);
-
-    tx.subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
-        txEntry.isSubscribed = true;
-        // Flush all queued messages immediately in arrival order
-        while (queue.length > 0) {
-          const item = queue.shift();
-          try {
-            tx.send({
-              type: 'broadcast',
-              event: item.event,
-              payload: item.payload,
-            });
-          } catch {
-            // Isolate individual send errors
-          }
-        }
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        txEntry.isSubscribed = false;
-      }
-    });
-  }
-
-  // Refresh idle keep-alive timer (keep alive for 5 minutes of reuse)
-  if (txEntry.idleTimer) clearTimeout(txEntry.idleTimer);
-  txEntry.idleTimer = setTimeout(() => {
-    txChannelPool.delete(channelName);
-    try {
-      supabase.removeChannel(txEntry.channel);
-    } catch {
-      // Ignore
-    }
-  }, 5 * 60 * 1000);
-
-  // If already subscribed, send immediately with 0ms delay!
-  if (txEntry.isSubscribed) {
-    try {
-      txEntry.channel.send({
-        type: 'broadcast',
-        event,
-        payload,
-      });
-      return;
-    } catch {
-      // Fallback: enqueue
-    }
-  }
-
-  // If currently joining/subscribing, enqueue to flush upon SUBSCRIBED
-  txEntry.queue.push({ event, payload });
+export async function broadcastRealtimeEvent(channelName, event, payload) {
+  if (!channelName || !event) return false;
+  ensureSocket();
+  sendFrame({
+    type: 'broadcast',
+    topic: channelName,
+    event,
+    payload: payload || {},
+  });
+  return true;
 }

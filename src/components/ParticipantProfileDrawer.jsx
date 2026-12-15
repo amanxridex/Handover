@@ -1,0 +1,217 @@
+import React, { useEffect, useState } from 'react';
+import { getRoomParticipantProfile } from '../services/privateCallsService';
+import { triggerLightHaptic } from '../utils/nativeBridge';
+import avatarDefault from '../assets/avatar-default.jpg';
+
+export default function ParticipantProfileDrawer({
+  roomId,
+  participant,
+  myUserId,
+  myRole,
+  outgoingRequest,
+  onRequestCall,
+  onCancelCall,
+  onModerate,
+  onClose,
+}) {
+  const [profile, setProfile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState(false);
+
+  const isSelf = participant?.user_id === myUserId;
+  const isMod = myRole === 'host' || myRole === 'admin';
+  const canModerateTarget =
+    isMod &&
+    !isSelf &&
+    participant?.role !== 'host' &&
+    !(myRole === 'admin' && participant?.role === 'admin');
+
+  const isPendingToThisUser =
+    outgoingRequest?.status === 'pending' &&
+    outgoingRequest?.receiver_id === participant?.user_id;
+
+  useEffect(() => {
+    let active = true;
+    if (!roomId || !participant?.user_id) return undefined;
+    setLoading(true);
+    getRoomParticipantProfile(roomId, participant.user_id)
+      .then((data) => {
+        if (active && data) setProfile(data);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [roomId, participant?.user_id]);
+
+  if (!participant) return null;
+
+  const displayName = profile?.full_name || participant.full_name || 'Member';
+  const username = profile?.username || participant.username || 'member';
+  const avatar = profile?.avatar_url || participant.avatar_url || avatarDefault;
+  const bio = profile?.bio || '';
+  const online = profile ? Boolean(profile.online) : true;
+  const roleLabel = (profile?.room_role || participant.role || 'listener').toUpperCase();
+  const isBusy = Boolean(profile?.is_busy) && !isPendingToThisUser;
+
+  return (
+    <div
+      className="ppd-backdrop"
+      onClick={() => onClose?.()}
+      role="presentation"
+    >
+      <div
+        className="ppd-sheet"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={`${displayName} profile`}
+      >
+        <div className="sheet-handle" />
+
+        <div className="ppd-top-row">
+          <div className="ppd-avatar-wrap">
+            <img src={avatar} alt={displayName} className="ppd-avatar" />
+            {online && <span className="ppd-online-dot" aria-label="Online" />}
+          </div>
+          <div className="ppd-identity">
+            <div className="ppd-name-row">
+              <h2 className="ppd-name">{displayName}</h2>
+              <span className="ppd-role-pill">{roleLabel}</span>
+            </div>
+            <div className="ppd-handle">
+              @{username} · {online ? 'Online' : 'Offline'}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="ppd-close-btn"
+            onClick={() => onClose?.()}
+            aria-label="Close profile"
+          >
+            ✕
+          </button>
+        </div>
+
+        {loading && !bio ? (
+          <p className="ppd-bio is-muted">Loading profile...</p>
+        ) : bio ? (
+          <p className="ppd-bio">{bio}</p>
+        ) : null}
+
+        {!isSelf && (
+          <div className="ppd-call-section">
+            {isPendingToThisUser ? (
+              <div className="ppd-waiting-box">
+                <span className="ppd-waiting-text">Calling @{username}... Waiting for response</span>
+                <button
+                  type="button"
+                  className="ppd-cancel-call-btn"
+                  disabled={busyAction}
+                  onClick={async () => {
+                    triggerLightHaptic();
+                    setBusyAction(true);
+                    try {
+                      await onCancelCall?.(outgoingRequest);
+                    } finally {
+                      setBusyAction(false);
+                    }
+                  }}
+                >
+                  Cancel Request
+                </button>
+              </div>
+            ) : isBusy ? (
+              <div className="ppd-busy-pill">User is currently busy</div>
+            ) : (
+              <button
+                type="button"
+                className="ppd-call-btn"
+                disabled={busyAction || Boolean(outgoingRequest)}
+                onClick={async () => {
+                  triggerLightHaptic();
+                  setBusyAction(true);
+                  try {
+                    await onRequestCall?.(participant);
+                  } finally {
+                    setBusyAction(false);
+                  }
+                }}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M5.5 4.5H9.2L10.9 8.8L8.6 10.3C9.6 12.4 11.6 14.4 13.7 15.4L15.2 13.1L19.5 14.8V18.5C19.5 19.6 18.6 20.5 17.5 20.5C10.3 20.1 3.9 13.7 3.5 6.5C3.5 5.4 4.4 4.5 5.5 4.5Z"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.9"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                <span>
+                  {outgoingRequest ? 'Another call request pending' : 'Request 1:1 Call'}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {canModerateTarget && (
+          <div className="ppd-mod-section">
+            <div className="ppd-mod-label">Host / Admin Controls</div>
+            <div className="ppd-mod-grid">
+              {participant.role !== 'listener' && (
+                <>
+                  <button
+                    type="button"
+                    className="ppd-mod-btn"
+                    onClick={() => onModerate?.(participant, 'mute_speaker')}
+                  >
+                    Mute Speaker
+                  </button>
+                  <button
+                    type="button"
+                    className="ppd-mod-btn"
+                    onClick={() => onModerate?.(participant, 'move_to_audience')}
+                  >
+                    Move to Audience
+                  </button>
+                </>
+              )}
+              {myRole === 'host' && (
+                <>
+                  <button
+                    type="button"
+                    className="ppd-mod-btn"
+                    onClick={() =>
+                      onModerate?.(
+                        participant,
+                        participant.role === 'admin' ? 'revoke_admin' : 'grant_admin'
+                      )
+                    }
+                  >
+                    {participant.role === 'admin' ? 'Revoke Admin' : 'Make Admin'}
+                  </button>
+                  <button
+                    type="button"
+                    className="ppd-mod-btn"
+                    onClick={() => onModerate?.(participant, 'transfer_host')}
+                  >
+                    Transfer Host
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="ppd-mod-btn is-danger"
+                onClick={() => onModerate?.(participant, 'remove_participant')}
+              >
+                Remove from Room
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

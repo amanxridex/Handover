@@ -1,6 +1,33 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BottomNav from './BottomNav';
-import { triggerLightHaptic } from '../utils/nativeBridge';
+import ParticipantProfileDrawer from './ParticipantProfileDrawer';
+import PrivateCallScreen from './PrivateCallScreen';
+import {
+  cancelPrivateCallRequest,
+  getMyPrivateCallState,
+  requestPrivateCall,
+  respondPrivateCallRequest,
+  subscribePrivateCallUserEvents,
+} from '../services/privateCallsService';
+import {
+  createAudioRoom,
+  endAudioRoom,
+  getAudioRoomState,
+  joinAudioRoom,
+  leaveAudioRoom,
+  listPublicAudioRooms,
+  moderateRoomParticipant,
+  requestPrivateRoomJoin,
+  requestToSpeak,
+  resolvePrivateRoomJoin,
+  resolveSpeakerRequest,
+  searchAudioRooms,
+  subscribeAudioRoomEvents,
+  subscribeUserRoomNotifications,
+  updateAudioRoomMicState,
+} from '../services/audioRoomsService';
+import { AudioRoomWebRtcClient } from '../utils/roomWebRtc';
+import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
 import avatarJacob from '../assets/avatar-jacob.jpg';
 import chatAlice from '../assets/chat-alice.jpg';
@@ -96,18 +123,228 @@ export default function RoomsScreen({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [rooms, setRooms] = useState(INITIAL_ROOMS);
+  const [livePublicRooms, setLivePublicRooms] = useState([]);
+  const [searchResults, setSearchResults] = useState(null);
+  const [searchingRemote, setSearchingRemote] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
+  // Legacy TEST 1-5 room selection
   const [activeRoomId, setActiveRoomId] = useState(null);
   const [draft, setDraft] = useState('');
+
+  // Create Room modal
   const [createOpen, setCreateOpen] = useState(false);
   const [roomName, setRoomName] = useState('');
-  const [roomTopic, setRoomTopic] = useState('');
+  const [roomVisibility, setRoomVisibility] = useState('public');
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [createError, setCreateError] = useState('');
+
+  // Private room waiting/denied state
+  const [privateGate, setPrivateGate] = useState(null); // { room, status: 'idle'|'pending'|'denied' }
+
+  // Live backend Audio Room state
+  const [liveRoomId, setLiveRoomId] = useState(null);
+  const [liveState, setLiveState] = useState(null);
+  const [roomToast, setRoomToast] = useState('');
+  const [micActive, setMicActive] = useState(false);
+  const [micBusy, setMicBusy] = useState(false);
+  const [modTarget, setModTarget] = useState(null);
+  const [profileDrawerTarget, setProfileDrawerTarget] = useState(null);
+  const [callState, setCallState] = useState({
+    incoming_request: null,
+    outgoing_request: null,
+    active_session: null,
+  });
+  const [callMinimized, setCallMinimized] = useState(false);
+  const [returnRoomId, setReturnRoomId] = useState(null);
+  const [nowTick, setNowTick] = useState(Date.now());
+
+  // Legacy TEST room UI toggles
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [handRaised, setHandRaised] = useState(false);
   const [liked, setLiked] = useState(false);
   const [roomChatOpen, setRoomChatOpen] = useState(false);
 
-  const filteredRooms = useMemo(() => {
+  const rtcRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    if (!msg) return;
+    setRoomToast(msg);
+    setTimeout(() => {
+      setRoomToast((prev) => (prev === msg ? '' : prev));
+    }, 2800);
+  }, []);
+
+  const refreshPublicRooms = useCallback(async () => {
+    const list = await listPublicAudioRooms();
+    setLivePublicRooms(list);
+  }, []);
+
+  useEffect(() => {
+    refreshPublicRooms();
+    const timer = setInterval(refreshPublicRooms, 10000);
+    return () => clearInterval(timer);
+  }, [refreshPublicRooms]);
+
+  // Remote search (debounced) for exact 8-digit Room ID or public room name
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults(null);
+      setSearchError('');
+      setSearchingRemote(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSearchingRemote(true);
+    setSearchError('');
+    const timer = setTimeout(async () => {
+      try {
+        const res = await searchAudioRooms(q);
+        if (!cancelled) setSearchResults(res);
+      } catch (err) {
+        if (!cancelled) {
+          setSearchError(
+            err?.message === 'RATE_LIMITED'
+              ? 'Too many searches. Please wait a moment.'
+              : ''
+          );
+          setSearchResults([]);
+        }
+      } finally {
+        if (!cancelled) setSearchingRemote(false);
+      }
+    }, 260);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  // User-specific real-time notifications
+  useEffect(() => {
+    if (!currentUser?.id) return undefined;
+    return subscribeUserRoomNotifications(currentUser.id, (notif) => {
+      if (notif?.message) showToast(notif.message);
+      if (notif?.type === 'join_accepted' && notif.roomId) {
+        setPrivateGate(null);
+        joinAudioRoom(notif.roomId)
+          .then(() => setLiveRoomId(notif.roomId))
+          .catch(() => {});
+      } else if (notif?.type === 'join_denied') {
+        setPrivateGate((prev) => (prev ? { ...prev, status: 'denied' } : prev));
+      } else if (notif?.type === 'room_ended' || notif?.type === 'remove_participant') {
+        rtcRef.current?.destroy();
+        rtcRef.current = null;
+        setMicActive(false);
+        setLiveRoomId(null);
+        setLiveState(null);
+        refreshPublicRooms();
+      }
+    });
+  }, [currentUser?.id, showToast, refreshPublicRooms]);
+
+  const syncLiveRoom = useCallback(async (roomId) => {
+    if (!roomId) return;
+    try {
+      const data = await getAudioRoomState(roomId);
+      setLiveState(data);
+      if (data?.room?.status === 'ended') {
+        showToast('This room has ended.');
+        rtcRef.current?.destroy();
+        rtcRef.current = null;
+        setMicActive(false);
+        setLiveRoomId(null);
+        setLiveState(null);
+        refreshPublicRooms();
+        return;
+      }
+      rtcRef.current?.syncServerParticipants(data?.participants || [], data?.my_role || 'listener');
+      if (data?.my_role === 'listener' && micActive) {
+        rtcRef.current?.disableMic();
+        setMicActive(false);
+      }
+    } catch {
+      // Removed or disconnected
+      rtcRef.current?.destroy();
+      rtcRef.current = null;
+      setMicActive(false);
+      setLiveRoomId(null);
+      setLiveState(null);
+      refreshPublicRooms();
+    }
+  }, [micActive, refreshPublicRooms, showToast]);
+
+  // Subscribe to live room state + WebRTC audio when inside a real room
+  useEffect(() => {
+    if (!liveRoomId || !currentUser?.id) return undefined;
+
+    const rtc = new AudioRoomWebRtcClient({
+      roomId: liveRoomId,
+      myUserId: currentUser.id,
+      onSpeakingChange: (speaking) => {
+        updateAudioRoomMicState(liveRoomId, !micActive, speaking).catch(() => {});
+      },
+    });
+    rtcRef.current = rtc;
+
+    syncLiveRoom(liveRoomId);
+    const unsub = subscribeAudioRoomEvents(liveRoomId, () => {
+      syncLiveRoom(liveRoomId);
+    });
+    const poll = setInterval(() => {
+      syncLiveRoom(liveRoomId);
+    }, 3000);
+
+    return () => {
+      clearInterval(poll);
+      unsub();
+      rtc.destroy();
+      if (rtcRef.current === rtc) rtcRef.current = null;
+    };
+  }, [liveRoomId, currentUser?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync private 1:1 call state (incoming, outgoing, active session)
+  const syncPrivateCallState = useCallback(async () => {
+    if (!currentUser?.id) return;
+    const next = await getMyPrivateCallState();
+    setCallState(next);
+    if (next?.active_session) {
+      // Ensure room audio is terminated immediately when entering a private call
+      if (rtcRef.current) {
+        rtcRef.current.destroy();
+        rtcRef.current = null;
+      }
+      setMicActive(false);
+      setLiveRoomId(null);
+      setLiveState(null);
+      setProfileDrawerTarget(null);
+    }
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser?.id) return undefined;
+    syncPrivateCallState();
+    const unsub = subscribePrivateCallUserEvents(currentUser.id, (ev) => {
+      if (ev?.message) showToast(ev.message);
+      syncPrivateCallState();
+    });
+    const timer = setInterval(syncPrivateCallState, 4000);
+    return () => {
+      unsub();
+      clearInterval(timer);
+    };
+  }, [currentUser?.id, syncPrivateCallState, showToast]);
+
+  // 1-second tick for live speaker request & incoming call countdown display
+  useEffect(() => {
+    if (!liveRoomId && !callState.incoming_request && !callState.outgoing_request) return undefined;
+    const t = setInterval(() => setNowTick(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [liveRoomId, callState.incoming_request, callState.outgoing_request]);
+
+  const filteredTestRooms = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return rooms;
     return rooms.filter(
@@ -117,12 +354,18 @@ export default function RoomsScreen({
     );
   }, [rooms, searchQuery]);
 
+  const displayedPublicRooms = useMemo(() => {
+    const q = searchQuery.trim();
+    if (q && Array.isArray(searchResults)) return searchResults;
+    return livePublicRooms;
+  }, [searchQuery, searchResults, livePublicRooms]);
+
   const activeRoom = useMemo(
     () => rooms.find((r) => r.id === activeRoomId) || null,
     [rooms, activeRoomId]
   );
 
-  const openRoom = (room) => {
+  const openLegacyRoom = (room) => {
     triggerLightHaptic();
     setActiveRoomId(room.id);
     if (room.unread > 0) {
@@ -132,6 +375,103 @@ export default function RoomsScreen({
         )
       );
     }
+  };
+
+  const handleOpenLiveRoom = async (room) => {
+    triggerLightHaptic();
+    if (room.status === 'ended') {
+      showToast('This room is closed.');
+      return;
+    }
+    if (room.visibility === 'private' && room.host_id !== currentUser?.id) {
+      setPrivateGate({ room, status: 'idle' });
+      return;
+    }
+    try {
+      await joinAudioRoom(room.id);
+      setLiveRoomId(room.id);
+    } catch (err) {
+      if (err?.message?.includes('PRIVATE_APPROVAL_REQUIRED')) {
+        setPrivateGate({ room, status: 'idle' });
+      } else {
+        showToast(err?.message || 'Unable to join room.');
+      }
+    }
+  };
+
+  const handleCreateRoom = async (e) => {
+    e.preventDefault();
+    const name = roomName.trim();
+    if (!name || creatingRoom) return;
+    setCreatingRoom(true);
+    setCreateError('');
+    try {
+      const created = await createAudioRoom({
+        name,
+        visibility: roomVisibility,
+      });
+      triggerSuccessHaptic();
+      setRoomName('');
+      setRoomVisibility('public');
+      setCreateOpen(false);
+      await refreshPublicRooms();
+      setLiveRoomId(created.id);
+    } catch (err) {
+      setCreateError(err?.message || 'Sign in to create a live audio room.');
+    } finally {
+      setCreatingRoom(false);
+    }
+  };
+
+  const handleToggleLiveMic = async () => {
+    if (!liveRoomId || !liveState || micBusy) return;
+    if (liveState.my_role === 'listener') {
+      showToast('Listeners cannot unmute. Raise your hand to speak.');
+      return;
+    }
+    setMicBusy(true);
+    try {
+      if (!micActive) {
+        await rtcRef.current?.enableMic();
+        await updateAudioRoomMicState(liveRoomId, false, false);
+        setMicActive(true);
+      } else {
+        rtcRef.current?.disableMic();
+        await updateAudioRoomMicState(liveRoomId, true, false);
+        setMicActive(false);
+      }
+      await syncLiveRoom(liveRoomId);
+    } catch (err) {
+      showToast(err?.message === 'Permission denied' ? 'Microphone permission denied.' : 'Could not access microphone.');
+    } finally {
+      setMicBusy(false);
+    }
+  };
+
+  const handleLeaveLiveRoom = async () => {
+    if (!liveRoomId) return;
+    triggerLightHaptic();
+    rtcRef.current?.destroy();
+    rtcRef.current = null;
+    setMicActive(false);
+    const idToLeave = liveRoomId;
+    setLiveRoomId(null);
+    setLiveState(null);
+    await leaveAudioRoom(idToLeave).catch(() => {});
+    refreshPublicRooms();
+  };
+
+  const handleEndLiveRoom = async () => {
+    if (!liveRoomId) return;
+    triggerLightHaptic();
+    rtcRef.current?.destroy();
+    rtcRef.current = null;
+    setMicActive(false);
+    const idToEnd = liveRoomId;
+    setLiveRoomId(null);
+    setLiveState(null);
+    await endAudioRoom(idToEnd).catch(() => {});
+    refreshPublicRooms();
   };
 
   const sendMessage = (e) => {
@@ -161,35 +501,490 @@ export default function RoomsScreen({
     setDraft('');
   };
 
-  const handleCreateRoom = (e) => {
-    e.preventDefault();
-    const name = roomName.trim();
-    if (!name) return;
-    triggerLightHaptic();
-    const topic = roomTopic.trim() || 'Room created — say hello!';
-    const nowLabel = new Date().toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-    });
-    const newRoom = {
-      id: `room-${Date.now()}`,
-      name,
-      avatar: currentUser?.avatar || avatarDefault,
-      online: true,
-      preview: topic,
-      time: nowLabel,
-      unread: 0,
-      messages: [
-        { id: `m-${Date.now()}`, sender: 'You', text: topic, time: nowLabel, me: true },
-      ],
-    };
-    setRooms((prev) => [newRoom, ...prev]);
-    setRoomName('');
-    setRoomTopic('');
-    setCreateOpen(false);
-    setActiveRoomId(newRoom.id);
-  };
+  const handleCallEnded = useCallback(
+    (originRoomId) => {
+      setCallMinimized(false);
+      setCallState((prev) => ({ ...prev, active_session: null }));
+      showToast('Call ended.');
+      if (originRoomId) {
+        setReturnRoomId(originRoomId);
+      }
+      refreshPublicRooms();
+    },
+    [refreshPublicRooms, showToast]
+  );
 
+  // =========================================================================
+  // 0. FULL-SCREEN PRIVATE 1:1 CALL VIEW (when not minimized)
+  // =========================================================================
+  if (callState.active_session && !callMinimized) {
+    return (
+      <PrivateCallScreen
+        session={callState.active_session}
+        myUserId={currentUser?.id}
+        minimized={false}
+        onToggleMinimize={(min) => setCallMinimized(min)}
+        onCallEnded={handleCallEnded}
+      />
+    );
+  }
+
+  // =========================================================================
+  // 1. LIVE REAL-TIME AUDIO ROOM VIEW
+  // =========================================================================
+  if (liveRoomId && liveState?.room) {
+    const room = liveState.room;
+    const myRole = liveState.my_role || 'listener';
+    const isMod = myRole === 'host' || myRole === 'admin';
+    const isStage = myRole === 'host' || myRole === 'admin' || myRole === 'speaker';
+    const participants = liveState.participants || [];
+    const stageUsers = participants.filter((p) => p.role !== 'listener');
+    const audienceUsers = participants.filter((p) => p.role === 'listener');
+    const joinRequests = liveState.join_requests || [];
+    const speakerRequests = (liveState.speaker_requests || []).filter(
+      (sr) => new Date(sr.expires_at).getTime() > nowTick
+    );
+    const mySpeakerReq = liveState.my_speaker_request;
+    const myPendingSpeak =
+      mySpeakerReq?.status === 'pending' &&
+      new Date(mySpeakerReq.expires_at).getTime() > nowTick;
+
+    return (
+      <div className="cr-screen">
+        <header className="cr-topbar">
+          <button
+            type="button"
+            className="cr-title-btn"
+            onClick={handleLeaveLiveRoom}
+            aria-label="Leave room"
+          >
+            <span className="cr-title-script">Chat</span>
+            <span className="cr-title-sans">Room</span>
+          </button>
+
+          <div className="cr-room-meta-pill">
+            <span className="cr-room-live-dot" />
+            <span className="cr-room-name-label">{room.name}</span>
+            <button
+              type="button"
+              className="cr-room-id-copy"
+              onClick={() => {
+                triggerLightHaptic();
+                navigator.clipboard?.writeText(room.room_code).catch(() => {});
+                showToast(`Copied Room ID ${room.room_code}`);
+              }}
+              aria-label="Copy Room ID"
+            >
+              ID {room.room_code}
+            </button>
+          </div>
+        </header>
+
+        {roomToast && (
+          <div className="cr-toast" role="status" aria-live="polite">
+            {roomToast}
+          </div>
+        )}
+
+        {/* Incoming 1:1 Private Call Banner */}
+        {callState.incoming_request &&
+          new Date(callState.incoming_request.expires_at).getTime() > nowTick && (
+            <div className="cr-incoming-call-card" role="alertdialog" aria-label="Incoming Private Call">
+              <img
+                src={callState.incoming_request.sender_avatar || avatarDefault}
+                alt={callState.incoming_request.sender_name}
+                className="cr-incoming-call-avatar"
+              />
+              <div className="cr-incoming-call-info">
+                <strong>{callState.incoming_request.sender_name}</strong>
+                <span>
+                  Wants to start a private voice call with you. (
+                  {Math.max(
+                    0,
+                    Math.ceil(
+                      (new Date(callState.incoming_request.expires_at).getTime() - nowTick) / 1000
+                    )
+                  )}
+                  s)
+                </span>
+              </div>
+              <div className="cr-incoming-call-actions">
+                <button
+                  type="button"
+                  className="cr-mod-btn accept"
+                  onClick={async () => {
+                    triggerLightHaptic();
+                    try {
+                      await respondPrivateCallRequest(
+                        callState.incoming_request.id,
+                        'accepted',
+                        callState.incoming_request.sender_id,
+                        callState.incoming_request.origin_room_id
+                      );
+                      await syncPrivateCallState();
+                    } catch (err) {
+                      showToast(
+                        err?.message?.includes('HOST_TRANSFER_REQUIRED')
+                          ? 'Transfer Host ownership or End Room before starting a private call.'
+                          : err?.message || 'Could not accept call.'
+                      );
+                    }
+                  }}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="cr-mod-btn decline"
+                  onClick={async () => {
+                    triggerLightHaptic();
+                    await respondPrivateCallRequest(
+                      callState.incoming_request.id,
+                      'declined',
+                      callState.incoming_request.sender_id,
+                      callState.incoming_request.origin_room_id
+                    ).catch(() => {});
+                    syncPrivateCallState();
+                  }}
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          )}
+
+        {/* Moderation Request Cards for Host / Admins */}
+        {isMod && (joinRequests.length > 0 || speakerRequests.length > 0) && (
+          <div className="cr-mod-banner-stack">
+            {joinRequests.map((jr) => (
+              <div key={jr.id} className="cr-mod-banner">
+                <span className="cr-mod-banner-text">
+                  @{jr.username} wants to join your room.
+                </span>
+                <div className="cr-mod-banner-actions">
+                  <button
+                    type="button"
+                    className="cr-mod-btn accept"
+                    onClick={() =>
+                      resolvePrivateRoomJoin(jr.id, 'accepted', room.id, jr.user_id).then(() =>
+                        syncLiveRoom(room.id)
+                      )
+                    }
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="cr-mod-btn decline"
+                    onClick={() =>
+                      resolvePrivateRoomJoin(jr.id, 'denied', room.id, jr.user_id).then(() =>
+                        syncLiveRoom(room.id)
+                      )
+                    }
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            {speakerRequests.map((sr) => {
+              const secsLeft = Math.max(
+                0,
+                Math.ceil((new Date(sr.expires_at).getTime() - nowTick) / 1000)
+              );
+              return (
+                <div key={sr.id} className="cr-mod-banner">
+                  <span className="cr-mod-banner-text">
+                    @{sr.username} wants to speak ({secsLeft}s)
+                  </span>
+                  <div className="cr-mod-banner-actions">
+                    <button
+                      type="button"
+                      className="cr-mod-btn accept"
+                      onClick={() =>
+                        resolveSpeakerRequest(sr.id, 'accepted', room.id, sr.user_id).then(() =>
+                          syncLiveRoom(room.id)
+                        )
+                      }
+                    >
+                      Accept
+                    </button>
+                    <button
+                      type="button"
+                      className="cr-mod-btn decline"
+                      onClick={() =>
+                        resolveSpeakerRequest(sr.id, 'denied', room.id, sr.user_id).then(() =>
+                          syncLiveRoom(room.id)
+                        )
+                      }
+                    >
+                      Decline
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="cr-scroll">
+          {/* Top Section — Stage */}
+          <div className="cr-section-title">Stage · {stageUsers.length}</div>
+          <div className="cr-hosts-grid">
+            {stageUsers.map((person) => (
+              <button
+                key={person.user_id}
+                type="button"
+                className="cr-host-card cr-host-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setProfileDrawerTarget(person);
+                }}
+              >
+                <img
+                  src={person.avatar_url || avatarDefault}
+                  alt={person.full_name}
+                  className="cr-host-img"
+                />
+                <span className="cr-role-chip">{person.role.toUpperCase()}</span>
+                {person.is_muted && (
+                  <span className="cr-host-mute-badge" aria-label="Muted">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M9 5V11C9 12.66 10.34 14 12 14C13.66 14 15 12.66 15 11V5C15 3.34 13.66 2 12 2C10.34 2 9 3.34 9 5Z" stroke="#FFFFFF" strokeWidth="1.9" />
+                      <path d="M5 11C5 14.87 8.13 18 12 18C15.87 18 19 14.87 19 11M12 18V22M4 4L20 20" stroke="#FFFFFF" strokeWidth="1.9" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                )}
+                <div className="cr-host-gradient" aria-hidden="true" />
+                <div className="cr-host-footer">
+                  <span className="cr-host-name">@{person.username}</span>
+                  {!person.is_muted && person.is_speaking && (
+                    <span className="cr-wave-bars" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+
+          {/* Bottom Section — Audience */}
+          <div className="cr-section-title">Audience · {audienceUsers.length}</div>
+          <div className="cr-members-grid">
+            {audienceUsers.map((person) => (
+              <button
+                key={person.user_id}
+                type="button"
+                className="cr-member-item cr-member-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setProfileDrawerTarget(person);
+                }}
+              >
+                <div className="cr-member-avatar-wrap">
+                  <img
+                    src={person.avatar_url || avatarDefault}
+                    alt={person.full_name}
+                    className="cr-member-avatar"
+                  />
+                </div>
+                <span className="cr-member-name">@{person.username}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Controls */}
+        <div className="cr-controls-row">
+          {isStage ? (
+            <button
+              type="button"
+              className={`cr-ctrl-btn ${!micActive ? 'is-off' : ''}`}
+              onClick={handleToggleLiveMic}
+              disabled={micBusy}
+              aria-label={micActive ? 'Mute microphone' : 'Unmute microphone'}
+            >
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" strokeWidth="1.7" />
+                <path d="M5.5 11C5.5 14.59 8.41 17.5 12 17.5C15.59 17.5 18.5 14.59 18.5 11M12 17.5V21" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`cr-raise-pill ${myPendingSpeak ? 'is-pending' : ''}`}
+              disabled={myPendingSpeak}
+              onClick={async () => {
+                triggerLightHaptic();
+                const modIds = stageUsers
+                  .filter((p) => p.role === 'host' || p.role === 'admin')
+                  .map((p) => p.user_id);
+                try {
+                  await requestToSpeak(room.id, modIds, currentUser?.username);
+                  syncLiveRoom(room.id);
+                } catch (err) {
+                  showToast(err?.message || 'Could not request to speak.');
+                }
+              }}
+            >
+              {myPendingSpeak
+                ? `Hand Raised (${Math.max(0, Math.ceil((new Date(mySpeakerReq.expires_at).getTime() - nowTick) / 1000))}s)`
+                : 'Raise Hand'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="cr-leave-pill"
+            onClick={handleLeaveLiveRoom}
+          >
+            Leave
+          </button>
+
+          {myRole === 'host' && (
+            <button
+              type="button"
+              className="cr-end-pill"
+              onClick={handleEndLiveRoom}
+            >
+              End Room
+            </button>
+          )}
+        </div>
+
+        {/* Participant Profile Drawer (Stage & Audience) */}
+        {profileDrawerTarget && (
+          <ParticipantProfileDrawer
+            roomId={room.id}
+            participant={profileDrawerTarget}
+            myUserId={currentUser?.id}
+            myRole={myRole}
+            outgoingRequest={callState.outgoing_request}
+            onRequestCall={async (target) => {
+              try {
+                await requestPrivateCall(target.user_id, room.id);
+                await syncPrivateCallState();
+              } catch (err) {
+                const msg = err?.message || '';
+                if (msg.includes('HOST_TRANSFER_REQUIRED')) {
+                  showToast('Transfer Host ownership or End Room before starting a private call.');
+                } else if (msg.includes('USER_BUSY')) {
+                  showToast('User is currently busy.');
+                } else {
+                  showToast(msg || 'Could not send call request.');
+                }
+              }
+            }}
+            onCancelCall={async (req) => {
+              await cancelPrivateCallRequest(req.id, req.receiver_id).catch(() => {});
+              await syncPrivateCallState();
+            }}
+            onModerate={(target, act) => {
+              moderateRoomParticipant(room.id, target.user_id, act).then(() => {
+                setProfileDrawerTarget(null);
+                syncLiveRoom(room.id);
+              });
+            }}
+            onClose={() => setProfileDrawerTarget(null)}
+          />
+        )}
+
+        {/* Host / Admin Participant Moderation Sheet */}
+        {modTarget && (
+          <div className="cr-chat-backdrop" onClick={() => setModTarget(null)} role="presentation">
+            <div className="cr-chat-sheet" onClick={(e) => e.stopPropagation()}>
+              <div className="sheet-handle" />
+              <div className="cr-chat-header">
+                <span>Moderate @{modTarget.username}</span>
+                <button type="button" className="cr-chat-close" onClick={() => setModTarget(null)}>
+                  Close
+                </button>
+              </div>
+              <div className="cr-mod-actions-grid">
+                {modTarget.role !== 'listener' && (
+                  <>
+                    <button
+                      type="button"
+                      className="cr-mod-sheet-btn"
+                      onClick={() => {
+                        moderateRoomParticipant(room.id, modTarget.user_id, 'mute_speaker').then(() => {
+                          setModTarget(null);
+                          syncLiveRoom(room.id);
+                        });
+                      }}
+                    >
+                      Mute Speaker
+                    </button>
+                    <button
+                      type="button"
+                      className="cr-mod-sheet-btn"
+                      onClick={() => {
+                        moderateRoomParticipant(room.id, modTarget.user_id, 'move_to_audience').then(() => {
+                          setModTarget(null);
+                          syncLiveRoom(room.id);
+                        });
+                      }}
+                    >
+                      Move to Audience
+                    </button>
+                  </>
+                )}
+                {myRole === 'host' && (
+                  <>
+                    <button
+                      type="button"
+                      className="cr-mod-sheet-btn"
+                      onClick={() => {
+                        const act = modTarget.role === 'admin' ? 'revoke_admin' : 'grant_admin';
+                        moderateRoomParticipant(room.id, modTarget.user_id, act).then(() => {
+                          setModTarget(null);
+                          syncLiveRoom(room.id);
+                        });
+                      }}
+                    >
+                      {modTarget.role === 'admin' ? 'Revoke Admin' : 'Make Admin'}
+                    </button>
+                    <button
+                      type="button"
+                      className="cr-mod-sheet-btn"
+                      onClick={() => {
+                        moderateRoomParticipant(room.id, modTarget.user_id, 'transfer_host').then(() => {
+                          setModTarget(null);
+                          syncLiveRoom(room.id);
+                        });
+                      }}
+                    >
+                      Transfer Host
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="cr-mod-sheet-btn is-danger"
+                  onClick={() => {
+                    moderateRoomParticipant(room.id, modTarget.user_id, 'remove_participant').then(() => {
+                      setModTarget(null);
+                      syncLiveRoom(room.id);
+                    });
+                  }}
+                >
+                  Remove from Room
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // 2. PRESERVED EXISTING TEST 1-5 ROOMS VIEW
+  // =========================================================================
   if (activeRoom) {
     const handCount = 2 + (handRaised ? 1 : 0);
     const likeCount = 13 + (liked ? 1 : 0);
@@ -197,7 +992,6 @@ export default function RoomsScreen({
 
     return (
       <div className="cr-screen">
-        {/* Top Bar */}
         <header className="cr-topbar">
           <button
             type="button"
@@ -248,7 +1042,6 @@ export default function RoomsScreen({
         <div className="cr-scroll">
           <div className="cr-section-title">Top Hosts</div>
 
-          {/* 2 Top Host Cards */}
           <div className="cr-hosts-grid">
             <div className="cr-host-card">
               <img src={chatAlice} alt="Colleen" className="cr-host-img" />
@@ -279,7 +1072,6 @@ export default function RoomsScreen({
             </div>
           </div>
 
-          {/* 3x2 Participants Grid */}
           <div className="cr-members-grid">
             {ROOM_PARTICIPANTS.map((person) => (
               <div key={person.id} className="cr-member-item">
@@ -308,71 +1100,35 @@ export default function RoomsScreen({
           </div>
         </div>
 
-        {/* Bottom 5-Icon Controls Row */}
         <div className="cr-controls-row">
-          <button
-            type="button"
-            className="cr-ctrl-btn"
-            onClick={() => triggerLightHaptic()}
-            aria-label="Switch audio"
-          >
+          <button type="button" className="cr-ctrl-btn" onClick={() => triggerLightHaptic()} aria-label="Switch audio">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M17 2L21 6L17 10M3 11V9C3 7.34 4.34 6 6 6H21M7 22L3 18L7 14M21 13V15C21 16.66 19.66 18 18 18H3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
 
-          <button
-            type="button"
-            className={`cr-ctrl-btn ${camOff ? 'is-off' : ''}`}
-            onClick={() => {
-              triggerLightHaptic();
-              setCamOff((v) => !v);
-            }}
-            aria-label="Toggle camera"
-          >
+          <button type="button" className={`cr-ctrl-btn ${camOff ? 'is-off' : ''}`} onClick={() => { triggerLightHaptic(); setCamOff((v) => !v); }} aria-label="Toggle camera">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <rect x="3" y="6.5" width="13" height="11" rx="2.5" stroke="currentColor" strokeWidth="1.7" />
               <path d="M16 10.5L21 7.5V16.5L16 13.5" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
             </svg>
           </button>
 
-          <button
-            type="button"
-            className={`cr-ctrl-btn ${micMuted ? 'is-off' : ''}`}
-            onClick={() => {
-              triggerLightHaptic();
-              setMicMuted((v) => !v);
-            }}
-            aria-label="Toggle microphone"
-          >
+          <button type="button" className={`cr-ctrl-btn ${micMuted ? 'is-off' : ''}`} onClick={() => { triggerLightHaptic(); setMicMuted((v) => !v); }} aria-label="Toggle microphone">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" strokeWidth="1.7" />
               <path d="M5.5 11C5.5 14.59 8.41 17.5 12 17.5C15.59 17.5 18.5 14.59 18.5 11M12 17.5V21" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
             </svg>
           </button>
 
-          <button
-            type="button"
-            className="cr-ctrl-btn"
-            onClick={() => triggerLightHaptic()}
-            aria-label="Invite to room"
-          >
+          <button type="button" className="cr-ctrl-btn" onClick={() => triggerLightHaptic()} aria-label="Invite to room">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <circle cx="9.5" cy="8.5" r="3.5" stroke="currentColor" strokeWidth="1.7" />
               <path d="M3.5 19C4.4 15.8 6.8 14.2 9.5 14.2C12.2 14.2 14.6 15.8 15.5 19M18.5 9V15M15.5 12H21.5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
             </svg>
           </button>
 
-          <button
-            type="button"
-            className="cr-ctrl-btn"
-            onClick={() => {
-              triggerLightHaptic();
-              setRoomChatOpen(false);
-              setActiveRoomId(null);
-            }}
-            aria-label="Leave room"
-          >
+          <button type="button" className="cr-ctrl-btn" onClick={() => { triggerLightHaptic(); setRoomChatOpen(false); setActiveRoomId(null); }} aria-label="Leave room">
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" strokeWidth="1.7" />
               <path d="M12 8V16M12 16L9 13M12 16L15 13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
@@ -380,57 +1136,27 @@ export default function RoomsScreen({
           </button>
         </div>
 
-        {/* Bottom 4 Pill Stats Row */}
         <div className="cr-pills-row">
-          <button
-            type="button"
-            className="cr-stat-pill is-accent"
-            onClick={() => triggerLightHaptic()}
-          >
-            <img
-              src={currentUser?.avatar || avatarDefault}
-              alt="Listeners"
-              className="cr-pill-avatar"
-            />
+          <button type="button" className="cr-stat-pill is-accent" onClick={() => triggerLightHaptic()}>
+            <img src={currentUser?.avatar || avatarDefault} alt="Listeners" className="cr-pill-avatar" />
             <span>83</span>
           </button>
 
-          <button
-            type="button"
-            className="cr-stat-pill"
-            onClick={() => {
-              triggerLightHaptic();
-              setRoomChatOpen((v) => !v);
-            }}
-          >
+          <button type="button" className="cr-stat-pill" onClick={() => { triggerLightHaptic(); setRoomChatOpen((v) => !v); }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M12 4C7.3 4 3.5 7.2 3.5 11.2C3.5 13.1 4.3 14.8 5.6 16.1L4.8 19.2L8.4 17.8C9.5 18.2 10.7 18.4 12 18.4C16.7 18.4 20.5 15.2 20.5 11.2C20.5 7.2 16.7 4 12 4Z" stroke="#FFFFFF" strokeWidth="1.8" strokeLinejoin="round" />
             </svg>
             <span>{chatCount}</span>
           </button>
 
-          <button
-            type="button"
-            className={`cr-stat-pill ${handRaised ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerLightHaptic();
-              setHandRaised((v) => !v);
-            }}
-          >
+          <button type="button" className={`cr-stat-pill ${handRaised ? 'is-active' : ''}`} onClick={() => { triggerLightHaptic(); setHandRaised((v) => !v); }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M12 4V13M8.5 6.5V13M15.5 7V13M5.5 11V14.5C5.5 18.09 8.41 21 12 21C15.59 21 18.5 18.09 18.5 14.5V9.5" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" />
             </svg>
             <span>{handCount}</span>
           </button>
 
-          <button
-            type="button"
-            className={`cr-stat-pill ${liked ? 'is-active' : ''}`}
-            onClick={() => {
-              triggerLightHaptic();
-              setLiked((v) => !v);
-            }}
-          >
+          <button type="button" className={`cr-stat-pill ${liked ? 'is-active' : ''}`} onClick={() => { triggerLightHaptic(); setLiked((v) => !v); }}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M7 11V20H4V11H7ZM7 11L11.2 4.5C11.8 3.6 13.2 4 13.2 5.1V9.5H18.5C19.7 9.5 20.6 10.6 20.4 11.8L19.1 18.3C18.9 19.3 18 20 17 20H7" stroke="#FFFFFF" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
@@ -438,50 +1164,25 @@ export default function RoomsScreen({
           </button>
         </div>
 
-        {/* Optional Live Room Chat Drawer */}
         {roomChatOpen && (
-          <div
-            className="cr-chat-backdrop"
-            onClick={() => setRoomChatOpen(false)}
-            role="presentation"
-          >
-            <div
-              className="cr-chat-sheet"
-              onClick={(e) => e.stopPropagation()}
-            >
+          <div className="cr-chat-backdrop" onClick={() => setRoomChatOpen(false)} role="presentation">
+            <div className="cr-chat-sheet" onClick={(e) => e.stopPropagation()}>
               <div className="sheet-handle" />
               <div className="cr-chat-header">
                 <span>{activeRoom.name} · Chat</span>
-                <button
-                  type="button"
-                  className="cr-chat-close"
-                  onClick={() => setRoomChatOpen(false)}
-                >
-                  Close
-                </button>
+                <button type="button" className="cr-chat-close" onClick={() => setRoomChatOpen(false)}>Close</button>
               </div>
               <div className="cr-chat-messages">
                 {activeRoom.messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`cr-chat-bubble ${msg.me ? 'is-me' : ''}`}
-                  >
+                  <div key={msg.id} className={`cr-chat-bubble ${msg.me ? 'is-me' : ''}`}>
                     <strong>{msg.sender}: </strong>
                     <span>{msg.text}</span>
                   </div>
                 ))}
               </div>
               <form className="cr-chat-form" onSubmit={sendMessage}>
-                <input
-                  type="text"
-                  className="cr-chat-input"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={`Message ${activeRoom.name}...`}
-                />
-                <button type="submit" className="cr-chat-send">
-                  Send
-                </button>
+                <input type="text" className="cr-chat-input" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`Message ${activeRoom.name}...`} />
+                <button type="submit" className="cr-chat-send">Send</button>
               </form>
             </div>
           </div>
@@ -490,10 +1191,45 @@ export default function RoomsScreen({
     );
   }
 
+  // =========================================================================
+  // 3. MAIN ROOMS PAGE (Preserves TEST 1-5 + Live Public Rooms + Exact ID Search)
+  // =========================================================================
+  const hasRemoteResults = displayedPublicRooms.length > 0;
+  const showNotFound =
+    Boolean(searchQuery.trim()) &&
+    !searchingRemote &&
+    !hasRemoteResults &&
+    filteredTestRooms.length === 0;
+
   return (
     <div className="rooms-screen">
       <div className="rooms-scroll">
-        {/* Top Header */}
+        {returnRoomId && (
+          <div className="rooms-return-banner">
+            <span>Call ended</span>
+            <div className="rooms-return-actions">
+              <button
+                type="button"
+                className="rooms-return-btn"
+                onClick={async () => {
+                  const idToRejoin = returnRoomId;
+                  setReturnRoomId(null);
+                  await handleOpenLiveRoom({ id: idToRejoin, visibility: 'public', status: 'live' });
+                }}
+              >
+                Return to Previous Room
+              </button>
+              <button
+                type="button"
+                className="rooms-return-dismiss"
+                onClick={() => setReturnRoomId(null)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
         <header className="rooms-header">
           <div className="rooms-header-left">
             <img
@@ -511,23 +1247,18 @@ export default function RoomsScreen({
             className="rooms-bell-btn"
             onClick={() => {
               triggerLightHaptic();
+              setCreateError('');
               setCreateOpen(true);
             }}
             aria-label="Create room"
           >
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M12 5V19M5 12H19"
-                stroke="#111827"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-              />
+              <path d="M12 5V19M5 12H19" stroke="#111827" strokeWidth="2.2" strokeLinecap="round" />
             </svg>
           </button>
         </header>
 
-        {/* Search Pill */}
-        <label className="rooms-search-pill" aria-label="Search rooms">
+        <label className="rooms-search-pill" aria-label="Search by Room ID or room name">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="10.5" cy="10.5" r="6.5" stroke="#6B7280" strokeWidth="1.9" />
             <path d="M15.5 15.5L20 20" stroke="#6B7280" strokeWidth="1.9" strokeLinecap="round" />
@@ -537,11 +1268,13 @@ export default function RoomsScreen({
             className="rooms-search-input"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search rooms"
+            placeholder="Search by Room ID or room name"
           />
         </label>
 
-        {/* Trending Rooms Row */}
+        {searchError && <p className="rooms-search-error">{searchError}</p>}
+
+        {/* Trending Rooms Row (Preserved) */}
         <section className="rooms-stories-section" aria-label="Trending Rooms">
           <h2 className="rooms-section-label">Trending Rooms</h2>
           <div className="rooms-stories-row">
@@ -554,15 +1287,11 @@ export default function RoomsScreen({
                   const match = rooms.find(
                     (r) => r.name.toLowerCase() === story.name.toLowerCase()
                   );
-                  if (match) openRoom(match);
+                  if (match) openLegacyRoom(match);
                 }}
               >
                 <span className="rooms-story-ring">
-                  <img
-                    src={story.avatar}
-                    alt={story.name}
-                    className="rooms-story-avatar"
-                  />
+                  <img src={story.avatar} alt={story.name} className="rooms-story-avatar" />
                 </span>
                 <span className="rooms-story-name">{story.name}</span>
               </button>
@@ -570,99 +1299,193 @@ export default function RoomsScreen({
           </div>
         </section>
 
-        {/* Rooms List */}
-        <section className="rooms-list" aria-label="Rooms list">
-          {filteredRooms.map((room) => (
-            <button
-              key={room.id}
-              type="button"
-              className="rooms-row"
-              onClick={() => openRoom(room)}
-            >
-              <div className="rooms-row-avatar-wrap">
-                <img
-                  src={room.avatar}
-                  alt={room.name}
-                  className="rooms-row-avatar"
-                />
-                {room.online && <span className="rooms-online-dot" aria-hidden="true" />}
-              </div>
+        {/* Live Audio Rooms from Backend */}
+        {displayedPublicRooms.length > 0 && (
+          <section className="rooms-list" aria-label="Live Audio Rooms">
+            <h2 className="rooms-section-label">Live Rooms</h2>
+            {displayedPublicRooms.map((room) => (
+              <button
+                key={room.id}
+                type="button"
+                className="rooms-row"
+                onClick={() => handleOpenLiveRoom(room)}
+              >
+                <div className="rooms-row-avatar-wrap">
+                  <img
+                    src={room.host_avatar || avatarDefault}
+                    alt={room.host_name || room.name}
+                    className="rooms-row-avatar"
+                  />
+                  <span className="rooms-online-dot" aria-hidden="true" />
+                </div>
 
-              <div className="rooms-row-body">
-                <div className="rooms-row-name">{room.name}</div>
-                <div className="rooms-row-preview">{room.preview}</div>
-              </div>
+                <div className="rooms-row-body">
+                  <div className="rooms-row-name">
+                    {room.name}
+                    {room.visibility === 'private' ? ' (Private)' : ''}
+                  </div>
+                  <div className="rooms-row-preview">
+                    Host: @{room.host_username || 'host'} · ID {room.room_code} · {room.participant_count || 1} in room
+                  </div>
+                </div>
 
-              <div className="rooms-row-right">
-                <span className="rooms-row-time">{room.time}</span>
-                {room.unread > 0 && (
-                  <span className="rooms-unread-badge">{room.unread}</span>
-                )}
-              </div>
-            </button>
-          ))}
-        </section>
+                <div className="rooms-row-right">
+                  <span className="rooms-live-badge">LIVE</span>
+                </div>
+              </button>
+            ))}
+          </section>
+        )}
+
+        {showNotFound && (
+          <div className="rooms-not-found">Room not found.</div>
+        )}
+
+        {/* Preserved TEST 1-5 Rooms */}
+        {filteredTestRooms.length > 0 && (
+          <section className="rooms-list" aria-label="Rooms list">
+            {filteredTestRooms.map((room) => (
+              <button
+                key={room.id}
+                type="button"
+                className="rooms-row"
+                onClick={() => openLegacyRoom(room)}
+              >
+                <div className="rooms-row-avatar-wrap">
+                  <img src={room.avatar} alt={room.name} className="rooms-row-avatar" />
+                  {room.online && <span className="rooms-online-dot" aria-hidden="true" />}
+                </div>
+
+                <div className="rooms-row-body">
+                  <div className="rooms-row-name">{room.name}</div>
+                  <div className="rooms-row-preview">{room.preview}</div>
+                </div>
+
+                <div className="rooms-row-right">
+                  <span className="rooms-row-time">{room.time}</span>
+                  {room.unread > 0 && (
+                    <span className="rooms-unread-badge">{room.unread}</span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </section>
+        )}
       </div>
 
+      {/* Private Room Approval Gate */}
+      {privateGate && (
+        <div className="rooms-create-backdrop" onClick={() => setPrivateGate(null)} role="presentation">
+          <div className="rooms-create-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="rooms-create-header">
+              <h2>{privateGate.room.name}</h2>
+              <button type="button" className="rooms-create-cancel" onClick={() => setPrivateGate(null)}>
+                Close
+              </button>
+            </div>
+            <p className="rooms-private-sub">
+              Private Room · ID {privateGate.room.room_code} · Host @{privateGate.room.host_username}
+            </p>
+            {privateGate.status === 'pending' ? (
+              <div className="rooms-private-status">Waiting for host approval.</div>
+            ) : privateGate.status === 'denied' ? (
+              <div className="rooms-private-status is-denied">
+                Your request to join the room has been denied.
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="rooms-create-submit"
+                onClick={async () => {
+                  triggerLightHaptic();
+                  try {
+                    await requestPrivateRoomJoin(
+                      privateGate.room.id,
+                      [privateGate.room.host_id],
+                      currentUser?.username
+                    );
+                    setPrivateGate((prev) => (prev ? { ...prev, status: 'pending' } : prev));
+                  } catch (err) {
+                    showToast(err?.message || 'Could not send join request.');
+                  }
+                }}
+              >
+                Request to Join
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Create Room Modal (Room Name + Public/Private Visibility) */}
       {createOpen && (
-        <div
-          className="rooms-create-backdrop"
-          onClick={() => setCreateOpen(false)}
-          role="presentation"
-        >
-          <form
-            className="rooms-create-sheet"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateRoom}
-          >
+        <div className="rooms-create-backdrop" onClick={() => setCreateOpen(false)} role="presentation">
+          <form className="rooms-create-sheet" onClick={(e) => e.stopPropagation()} onSubmit={handleCreateRoom}>
             <div className="sheet-handle" />
             <div className="rooms-create-header">
               <h2>Create Room</h2>
-              <button
-                type="button"
-                className="rooms-create-cancel"
-                onClick={() => setCreateOpen(false)}
-              >
+              <button type="button" className="rooms-create-cancel" onClick={() => setCreateOpen(false)}>
                 Cancel
               </button>
             </div>
             <label className="rooms-create-label">
-              <span>Room name</span>
+              <span>Room Name</span>
               <input
                 type="text"
                 className="rooms-create-input"
                 value={roomName}
                 onChange={(e) => setRoomName(e.target.value)}
-                placeholder="e.g. Design Critique"
+                placeholder="Enter room name"
                 autoFocus
               />
             </label>
-            <label className="rooms-create-label">
-              <span>Topic</span>
-              <input
-                type="text"
-                className="rooms-create-input"
-                value={roomTopic}
-                onChange={(e) => setRoomTopic(e.target.value)}
-                placeholder="What is this room about?"
-              />
-            </label>
+            <div className="rooms-create-label">
+              <span>Room Visibility</span>
+              <div className="rooms-vis-segmented" role="radiogroup" aria-label="Room Visibility">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={roomVisibility === 'public'}
+                  className={`rooms-vis-btn ${roomVisibility === 'public' ? 'active' : ''}`}
+                  onClick={() => setRoomVisibility('public')}
+                >
+                  Public
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={roomVisibility === 'private'}
+                  className={`rooms-vis-btn ${roomVisibility === 'private' ? 'active' : ''}`}
+                  onClick={() => setRoomVisibility('private')}
+                >
+                  Private
+                </button>
+              </div>
+            </div>
+            {createError && <p className="rooms-search-error">{createError}</p>}
             <button
               type="submit"
               className="rooms-create-submit"
-              disabled={!roomName.trim()}
+              disabled={!roomName.trim() || creatingRoom}
             >
-              Create Room
+              {creatingRoom ? 'Creating...' : 'Create Room'}
             </button>
           </form>
         </div>
       )}
 
-      <BottomNav
-        tabs={tabs}
-        activeTab={activeTab}
-        onSelectTab={onSelectTab}
-      />
+      {callState.active_session && callMinimized && (
+        <PrivateCallScreen
+          session={callState.active_session}
+          myUserId={currentUser?.id}
+          minimized
+          onToggleMinimize={(min) => setCallMinimized(min)}
+          onCallEnded={handleCallEnded}
+        />
+      )}
+
+      <BottomNav tabs={tabs} activeTab={activeTab} onSelectTab={onSelectTab} />
     </div>
   );
 }

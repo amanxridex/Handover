@@ -1,0 +1,23 @@
+services:
+  rtc-server:
+    environment:
+      NODE_ENV: production
+      MEDIASOUP_ANNOUNCED_IP: ${MEDIASOUP_ANNOUNCED_IP:?Set public IP}
+      TURN_SHARED_SECRET: ${TURN_SHARED_SECRET:?Set 32+ byte random secret}
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - rtc-server
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./infrastructure/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./infrastructure/certs:/etc/nginx/certs:ro
+      - ./dist:/usr/share/nginx/html:ro
