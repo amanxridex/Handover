@@ -11,6 +11,7 @@ import {
   preloadDirectThreadsMessages,
   sendDirectMessage,
 } from '../services/chatService';
+import { invalidateCachePrefix } from '../services/clientCache';
 import { subscribeRealtimeChannel } from '../services/realtimeService';
 import { playNotificationSound } from '../services/soundService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
@@ -264,8 +265,11 @@ export default function ChatScreen({
           )
         );
       }
+      // Show cached thread at 0ms, then always force-revalidate in background
+      loadActiveMessages({ force: true });
+    } else {
+      loadActiveMessages({ force: false });
     }
-    loadActiveMessages({ force: false });
   }, [activeThreadId, loadActiveMessages]);
 
   useEffect(() => {
@@ -311,7 +315,7 @@ export default function ChatScreen({
           ];
         }
 
-        return prev.map((c) => {
+        const mapped = prev.map((c) => {
           if (c.id !== payload.senderId) return c;
           if (c.messages.some((m) => m.id === payload.id)) {
             isNewMessage = false;
@@ -336,13 +340,19 @@ export default function ChatScreen({
             messages: [...c.messages, incomingMsg],
           };
         });
+        const updatedTarget = mapped.find((c) => c.id === payload.senderId);
+        return updatedTarget
+          ? [updatedTarget, ...mapped.filter((c) => c.id !== payload.senderId)]
+          : mapped;
       });
 
       if (isNewMessage) {
         playNotificationSound({ type: 'message' });
       }
+      invalidateCachePrefix(`chat:thread:${payload.senderId}`);
+      invalidateCachePrefix('chat:threads');
       if (!senderKnown) {
-        refreshThreads({ force: false });
+        refreshThreads({ force: true });
       }
     };
 
@@ -363,7 +373,7 @@ export default function ChatScreen({
       }
       refreshThreads({ force: false });
       if (activeThreadId && isUuid(activeThreadId)) {
-        loadActiveMessages({ force: false });
+        loadActiveMessages({ force: true });
       }
     }, 15000);
     return () => {

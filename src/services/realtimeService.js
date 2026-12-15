@@ -149,6 +149,41 @@ function ensureSocket() {
   };
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    reconnectAttempt = 0;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    ensureSocket();
+  });
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    reconnectAttempt = 0;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      ensureSocket();
+      return;
+    }
+    if (socket.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(JSON.stringify({ type: 'ping', ts: Date.now() }));
+      } catch {
+        socketReady = false;
+        socket = null;
+        ensureSocket();
+      }
+    }
+  });
+}
+
 export function subscribeRealtimeChannel(channelName, event, onMessage) {
   if (!channelName || !event || typeof onMessage !== 'function') {
     return () => {};

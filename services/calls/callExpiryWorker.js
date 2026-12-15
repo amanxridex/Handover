@@ -25,24 +25,30 @@ export function startCallExpiryWorker({
       );
       const expired = Array.isArray(rows[0]?.expired) ? rows[0].expired : [];
       for (const item of expired) {
-        onMissed?.();
-        publishEvent?.(`call_user:${item.caller_id}`, 'call.missed', {
+        const evName =
+          item.state === 'FAILED'
+            ? 'call.failed'
+            : item.state === 'ENDED'
+              ? 'call.ended'
+              : 'call.missed';
+        if (evName === 'call.missed') onMissed?.();
+        publishEvent?.(`call_user:${item.caller_id}`, evName, {
           call_id: item.call_id,
           state_version: item.state_version,
         });
-        publishEvent?.(`call_user:${item.receiver_id}`, 'call.missed', {
+        publishEvent?.(`call_user:${item.receiver_id}`, evName, {
           call_id: item.call_id,
           state_version: item.state_version,
         });
         publishEvent?.(`call_user:${item.receiver_id}`, 'call.notification.dismiss', {
           call_id: item.call_id,
-          reason: 'missed',
+          reason: evName.replace('call.', ''),
           state_version: item.state_version,
         });
         await pushService?.dispatchDismissCallPush?.({
           receiverId: item.receiver_id,
           callId: item.call_id,
-          reason: 'missed',
+          reason: evName.replace('call.', ''),
           stateVersion: item.state_version,
         }).catch(() => {});
       }

@@ -86,19 +86,21 @@ export async function redisDeleteKeys(...keys) {
 export async function respondWithRedisCache(
   req,
   res,
-  { key, ttlSeconds = 60, loader }
+  { key, ttlSeconds = 60, loader, cacheControl = '' }
 ) {
   const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
   const hasRedis = Boolean(getRedisClient());
+  const defaultHeader =
+    cacheControl ||
+    (forceRefresh
+      ? 'no-cache, no-store, must-revalidate'
+      : 'public, max-age=10, s-maxage=20, stale-while-revalidate=60');
 
   if (!forceRefresh && hasRedis) {
     const cached = await redisGetJson(key);
     if (cached !== null) {
       res.setHeader('X-Cache', 'HIT');
-      res.setHeader(
-        'Cache-Control',
-        'public, max-age=10, s-maxage=20, stale-while-revalidate=60'
-      );
+      res.setHeader('Cache-Control', cacheControl || defaultHeader);
       return res.status(200).json({ ok: true, cache: 'HIT', data: cached });
     }
   }
@@ -109,13 +111,9 @@ export async function respondWithRedisCache(
   }
 
   res.setHeader('X-Cache', hasRedis ? 'MISS' : 'BYPASS');
-  res.setHeader(
-    'Cache-Control',
-    forceRefresh
-      ? 'no-cache, no-store, must-revalidate'
-      : 'public, max-age=10, s-maxage=20, stale-while-revalidate=60'
-  );
+  res.setHeader('Cache-Control', defaultHeader);
   return res
     .status(200)
     .json({ ok: true, cache: hasRedis ? 'MISS' : 'BYPASS', data });
+}
 }

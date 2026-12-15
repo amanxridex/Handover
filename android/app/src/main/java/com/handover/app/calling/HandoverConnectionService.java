@@ -42,7 +42,7 @@ public class HandoverConnectionService extends ConnectionService {
                     .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED)
                     .build();
             tm.registerPhoneAccount(account);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static void addIncomingCall(Context context, String callId, String callerName) {
@@ -56,7 +56,7 @@ public class HandoverConnectionService extends ConnectionService {
             extras.putString("callerName", callerName);
             extras.putParcelable(TelecomManager.EXTRA_INCOMING_CALL_ADDRESS, Uri.fromParts("sip", callId, null));
             tm.addNewIncomingCall(getPhoneAccountHandle(context), extras);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static void placeOutgoingCall(Context context, String callId, String peerName) {
@@ -72,53 +72,61 @@ public class HandoverConnectionService extends ConnectionService {
             extras.putBundle(TelecomManager.EXTRA_OUTGOING_CALL_EXTRAS, callExtras);
             extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, getPhoneAccountHandle(context));
             tm.placeCall(Uri.fromParts("sip", callId, null), extras);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static void markActive(String callId) {
-        HandoverConnection conn = callId != null ? ACTIVE_CONNECTIONS.get(callId) : null;
-        if (conn != null) conn.setActive();
+        try {
+            HandoverConnection conn = callId != null ? ACTIVE_CONNECTIONS.get(callId) : null;
+            if (conn != null) conn.setActive();
+        } catch (Throwable ignored) {}
     }
 
     public static void disconnectCall(String callId, int causeCode) {
-        HandoverConnection conn = callId != null ? ACTIVE_CONNECTIONS.remove(callId) : null;
-        if (conn != null) {
-            conn.setDisconnected(new DisconnectCause(causeCode));
-            conn.destroy();
-        }
+        try {
+            HandoverConnection conn = callId != null ? ACTIVE_CONNECTIONS.remove(callId) : null;
+            if (conn != null) {
+                conn.setDisconnected(new DisconnectCause(causeCode));
+                conn.destroy();
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override
     public Connection onCreateIncomingConnection(PhoneAccountHandle connectionManagerPhoneAccount, ConnectionRequest request) {
-        Bundle extras = request.getExtras();
+        Bundle extras = request != null ? request.getExtras() : null;
         String callId = extras != null ? extras.getString("callId", "") : "";
         String callerName = extras != null ? extras.getString("callerName", "Handover Member") : "Handover Member";
 
         HandoverConnection conn = new HandoverConnection(getApplicationContext(), callId);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            conn.setConnectionProperties(Connection.PROPERTY_SELF_MANAGED);
-        }
-        conn.setConnectionCapabilities(Connection.CAPABILITY_MUTE | Connection.CAPABILITY_SUPPORT_HOLD | Connection.CAPABILITY_HOLD);
-        conn.setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED);
-        conn.setRinging();
-        if (!callId.isEmpty()) ACTIVE_CONNECTIONS.put(callId, conn);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                conn.setConnectionProperties(Connection.PROPERTY_SELF_MANAGED);
+            }
+            conn.setConnectionCapabilities(Connection.CAPABILITY_MUTE | Connection.CAPABILITY_SUPPORT_HOLD | Connection.CAPABILITY_HOLD);
+            conn.setCallerDisplayName(callerName, TelecomManager.PRESENTATION_ALLOWED);
+            conn.setRinging();
+            if (!callId.isEmpty()) ACTIVE_CONNECTIONS.put(callId, conn);
+        } catch (Throwable ignored) {}
         return conn;
     }
 
     @Override
     public Connection onCreateOutgoingConnection(PhoneAccountHandle connectionManagerPhoneAccount, ConnectionRequest request) {
-        Bundle extras = request.getExtras();
+        Bundle extras = request != null ? request.getExtras() : null;
         String callId = extras != null ? extras.getString("callId", "") : "";
         String peerName = extras != null ? extras.getString("peerName", "Handover Member") : "Handover Member";
 
         HandoverConnection conn = new HandoverConnection(getApplicationContext(), callId);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            conn.setConnectionProperties(Connection.PROPERTY_SELF_MANAGED);
-        }
-        conn.setConnectionCapabilities(Connection.CAPABILITY_MUTE | Connection.CAPABILITY_SUPPORT_HOLD | Connection.CAPABILITY_HOLD);
-        conn.setCallerDisplayName(peerName, TelecomManager.PRESENTATION_ALLOWED);
-        conn.setDialing();
-        if (!callId.isEmpty()) ACTIVE_CONNECTIONS.put(callId, conn);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                conn.setConnectionProperties(Connection.PROPERTY_SELF_MANAGED);
+            }
+            conn.setConnectionCapabilities(Connection.CAPABILITY_MUTE | Connection.CAPABILITY_SUPPORT_HOLD | Connection.CAPABILITY_HOLD);
+            conn.setCallerDisplayName(peerName, TelecomManager.PRESENTATION_ALLOWED);
+            conn.setDialing();
+            if (!callId.isEmpty()) ACTIVE_CONNECTIONS.put(callId, conn);
+        } catch (Throwable ignored) {}
         return conn;
     }
 
@@ -133,26 +141,38 @@ public class HandoverConnectionService extends ConnectionService {
 
         @Override
         public void onAnswer() {
-            setActive();
-            NativeCallStateStore.savePendingAction(appContext, "accept", callId);
+            try {
+                setActive();
+            } catch (Throwable ignored) {}
+            NativeCallStateStore.postCallActionAsync(appContext, callId, "accept");
             HandoverCallService.startActive(appContext, callId, "Handover Voice Call");
-            HandoverCallPlugin.notifyCallAccepted(callId);
+            boolean delivered = HandoverCallPlugin.notifyCallAccepted(callId);
+            if (!delivered) {
+                NativeCallStateStore.savePendingAction(appContext, "accept", callId);
+            }
         }
 
         @Override
         public void onReject() {
-            setDisconnected(new DisconnectCause(DisconnectCause.REJECTED));
-            destroy();
+            try {
+                setDisconnected(new DisconnectCause(DisconnectCause.REJECTED));
+                destroy();
+            } catch (Throwable ignored) {}
             ACTIVE_CONNECTIONS.remove(callId);
             NativeCallStateStore.postCallActionAsync(appContext, callId, "decline");
             HandoverCallService.stopService(appContext);
-            HandoverCallPlugin.notifyCallDeclined(callId);
+            boolean delivered = HandoverCallPlugin.notifyCallDeclined(callId);
+            if (!delivered) {
+                NativeCallStateStore.savePendingAction(appContext, "decline", callId);
+            }
         }
 
         @Override
         public void onDisconnect() {
-            setDisconnected(new DisconnectCause(DisconnectCause.LOCAL));
-            destroy();
+            try {
+                setDisconnected(new DisconnectCause(DisconnectCause.LOCAL));
+                destroy();
+            } catch (Throwable ignored) {}
             ACTIVE_CONNECTIONS.remove(callId);
             NativeCallStateStore.postCallActionAsync(appContext, callId, "end");
             HandoverCallService.stopService(appContext);
@@ -166,13 +186,17 @@ public class HandoverConnectionService extends ConnectionService {
 
         @Override
         public void onHold() {
-            setOnHold();
+            try {
+                setOnHold();
+            } catch (Throwable ignored) {}
             HandoverCallPlugin.notifyCallInterrupted("cellular_or_system_hold");
         }
 
         @Override
         public void onUnhold() {
-            setActive();
+            try {
+                setActive();
+            } catch (Throwable ignored) {}
         }
 
         @Override

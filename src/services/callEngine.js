@@ -58,7 +58,7 @@ export function getRtcApiBase() {
 
 async function callBackendApi(
   path,
-  { method = 'GET', body = undefined, token, timeoutMs = 4000 } = {}
+  { method = 'GET', body = undefined, token, timeoutMs = 7500 } = {}
 ) {
   const base = getRtcApiBase();
   const url = base ? `${base}${path}` : null;
@@ -148,7 +148,12 @@ export async function initiateVoiceCall({
     token,
     body: { receiverId, originType, originRoomId, idempotencyKey: idem },
   });
-  if (apiRes) return apiRes;
+  if (apiRes) {
+    if (apiRes.ok && apiRes.call) {
+      callNativeBridge.startOutgoingCall(apiRes.call).catch(() => {});
+    }
+    return apiRes;
+  }
 
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'BACKEND_UNAVAILABLE' };
@@ -164,6 +169,7 @@ export async function initiateVoiceCall({
   if (error) return { ok: false, error: error.message || 'INITIATE_FAILED' };
 
   if (data?.ok && data?.call) {
+    callNativeBridge.startOutgoingCall(data.call).catch(() => {});
     broadcastRealtimeEvent(`call_user:${receiverId}`, 'call.incoming', {
       call: { ...data.call, media_token: null },
       state_version: data.call.state_version,
@@ -175,6 +181,7 @@ export async function initiateVoiceCall({
       body: 'Incoming Handover Voice Call',
       url: '/',
       tag: `call-${data.call.id || receiverId}`,
+      callData: data.call,
     });
   }
   return data;
@@ -207,7 +214,39 @@ export async function acknowledgeCallRinging(callId) {
   return data;
 }
 
-export async function acceptVoiceCall(callId) {
+async function recoverAcceptedCallState(callId, peerName, originalRes) {
+  const errCode = originalRes?.error || '';
+  if (
+    originalRes?.already_accepted ||
+    errCode === 'ALREADY_ACCEPTED_ON_DEVICE' ||
+    errCode === 'CALL_ALREADY_RESOLVED'
+  ) {
+    const fresh = await fetchVoiceCallById(callId);
+    if (fresh) {
+      if (
+        fresh.state === 'ACCEPTED' ||
+        fresh.state === 'CONNECTING' ||
+        fresh.state === 'ACTIVE' ||
+        fresh.state === 'RECONNECTING'
+      ) {
+        callNativeBridge.acceptCall(callId, peerName || fresh.caller_name).catch(() => {});
+        return { ok: true, idempotent: true, call: fresh };
+      }
+      return {
+        ok: false,
+        error: fresh.state === 'MISSED' ? 'CALL_EXPIRED' : 'CALL_ALREADY_RESOLVED',
+        state: fresh.state,
+        call: fresh,
+      };
+    }
+  }
+  return originalRes;
+}
+
+export async function acceptVoiceCall(callId, peerName = '') {
+  if (!callId || callId === 'pending-call') {
+    return { ok: false, error: 'INVALID_CALL_ID' };
+  }
   const token = requireToken();
   const deviceId = getInstallationId();
 
@@ -217,8 +256,11 @@ export async function acceptVoiceCall(callId) {
     body: { deviceId },
   });
   if (apiRes) {
-    if (apiRes.ok) callNativeBridge.acceptCall(callId).catch(() => {});
-    return apiRes;
+    if (apiRes.ok) {
+      callNativeBridge.acceptCall(callId, peerName || apiRes.call?.caller_name).catch(() => {});
+      return apiRes;
+    }
+    return recoverAcceptedCallState(callId, peerName, apiRes);
   }
 
   if (!isSupabaseConfigured || !supabase) {
@@ -235,9 +277,10 @@ export async function acceptVoiceCall(callId) {
       call: { ...data.call, media_token: null },
       state_version: data.call.state_version,
     });
-    callNativeBridge.acceptCall(callId).catch(() => {});
+    callNativeBridge.acceptCall(callId, peerName || data.call?.caller_name).catch(() => {});
+    return data;
   }
-  return data;
+  return recoverAcceptedCallState(callId, peerName, data || { ok: false, error: 'ACCEPT_FAILED' });
 }
 
 export async function declineVoiceCall(callId, reason = 'declined') {
@@ -267,6 +310,7 @@ export async function declineVoiceCall(callId, reason = 'declined') {
 }
 
 export async function cancelVoiceCall(callId) {
+  if (!callId || callId === 'pending-call') return { ok: true };
   const token = requireToken();
   const apiRes = await callBackendApi(`/api/calls/${callId}/cancel`, {
     method: 'POST',
@@ -274,7 +318,12 @@ export async function cancelVoiceCall(callId) {
     body: {},
   });
   callNativeBridge.cancelCall(callId).catch(() => {});
-  if (apiRes) return apiRes;
+  if (apiRes) {
+    if (!apiRes.ok && apiRes.error === 'ALREADY_ACCEPTED') {
+      return transitionVoiceCall(callId, 'end', 'caller_cancelled');
+    }
+    return apiRes;
+  }
 
   if (!isSupabaseConfigured || !supabase) return { ok: false, error: 'BACKEND_UNAVAILABLE' };
   const { data, error } = await supabase.rpc('cancel_voice_call', {
@@ -282,6 +331,9 @@ export async function cancelVoiceCall(callId) {
     p_call_id: callId,
   });
   if (error) return { ok: false, error: error.message || 'CANCEL_FAILED' };
+  if (!data?.ok && data?.error === 'ALREADY_ACCEPTED') {
+    return transitionVoiceCall(callId, 'end', 'caller_cancelled');
+  }
   if (data?.ok && data?.call) {
     await broadcastRealtimeEvent(`call_user:${data.call.receiver_id}`, 'call.cancelled', {
       call: { ...data.call, media_token: null },
@@ -563,13 +615,31 @@ export function startCallEngineLifecycle({
   const applyCallState = (call, source = 'sync') => {
     if (stopped || !call) return;
     const callId = call.call_id || call.id;
+    if (!callId) return;
+
+    const state = call.state;
+    // Ignore stale expired ringing sessions or already-finished calls during initial sync/poll
+    if (
+      (state === 'INITIATED' || state === 'RINGING') &&
+      call.expires_at &&
+      Date.parse(call.expires_at) < Date.now() - 2500
+    ) {
+      return;
+    }
+    if (
+      CALL_TERMINAL_STATES.has(state) &&
+      !lastSeenVersionByCall.has(callId) &&
+      (source === 'poll' || source === 'ws_sync')
+    ) {
+      return;
+    }
+
     const ver = Number(call.state_version || 1);
     const prevVer = lastSeenVersionByCall.get(callId) || 0;
     if (ver < prevVer) return;
     lastSeenVersionByCall.set(callId, ver);
 
     const isCaller = call.caller_id === userId;
-    const state = call.state;
     hasLiveCall = !CALL_TERMINAL_STATES.has(state);
 
     if (state === 'INITIATED' || state === 'RINGING') {
@@ -707,7 +777,7 @@ export function startCallEngineLifecycle({
 
       if (evName === 'call.notification.dismiss') {
         stopAllCallSounds();
-        if (payload?.call_id && callNativeBridge.isSupported()) {
+        if (payload?.reason !== 'accepted' && payload?.call_id && callNativeBridge.isSupported()) {
           callNativeBridge.endCall(payload.call_id).catch(() => {});
         }
         syncFromServer();
@@ -746,7 +816,7 @@ export function startCallEngineLifecycle({
     callNativeBridge.onCallAccepted((ev) => {
       if (ev?.callId) {
         acceptVoiceCall(ev.callId).then((res) => {
-          if (res?.ok && res?.call) applyCallState(res.call, 'native_accept');
+          if (res?.call) applyCallState(res.call, 'native_accept');
         });
       }
     }).then((h) => nativeHandles.push(h));
@@ -785,6 +855,18 @@ export function startCallEngineLifecycle({
     }, delayMs);
   };
 
+  const onForegroundOrOnline = () => {
+    if (stopped) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    syncFromServer({ force: true });
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', onForegroundOrOnline);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onForegroundOrOnline);
+  }
+
   syncFromServer({ force: true }).finally(() => {
     schedulePoll();
   });
@@ -792,6 +874,12 @@ export function startCallEngineLifecycle({
   return () => {
     stopped = true;
     if (pollTimer) clearTimeout(pollTimer);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', onForegroundOrOnline);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onForegroundOrOnline);
+    }
     unsubs.forEach((u) => u());
     nativeHandles.forEach((h) => h?.remove?.());
     stopAllCallSounds();

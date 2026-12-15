@@ -128,14 +128,14 @@ export function attachHandoverSignalingServer({
     ws.send(JSON.stringify({ type: 'ready', connId: ws.connId, userId }));
 
     ws.on('message', (data) => {
-      // Rate limit: max 60 frames per 10 seconds per socket
+      // Rate limit: max 240 frames per 10 seconds per socket (accommodates trickle ICE + chat)
       const now = Date.now();
       if (now - ws.rlWindowStart > 10000) {
         ws.rlWindowStart = now;
         ws.rlCount = 0;
       }
       ws.rlCount += 1;
-      if (ws.rlCount > 60) {
+      if (ws.rlCount > 240) {
         metrics.rateLimitedDrops += 1;
         ws.send(JSON.stringify({ type: 'error', error: 'RATE_LIMITED' }));
         return;

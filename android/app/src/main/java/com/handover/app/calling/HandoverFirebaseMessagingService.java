@@ -15,8 +15,8 @@ import java.time.Instant;
 import java.util.Map;
 
 /**
- * Firebase Cloud Messaging service used EXCLUSIVELY for high-priority OS call
- * wakeups and incoming call notification dismissal.
+ * Firebase Cloud Messaging service for closed-app / background high-priority
+ * incoming voice calls, call dismissals, and instant message / activity notifications.
  */
 public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
 
@@ -30,23 +30,76 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         Map<String, String> data = remoteMessage.getData();
-        if (data == null || data.isEmpty()) return;
+        if (data == null || data.isEmpty()) {
+            RemoteMessage.Notification notif = remoteMessage.getNotification();
+            if (notif != null) {
+                CallNotificationManager.showMessageOrActivityNotification(
+                        this,
+                        notif.getTitle(),
+                        notif.getBody(),
+                        "/notifications",
+                        "fcm-notif"
+                );
+            }
+            return;
+        }
 
         String eventType = data.get("eventType");
         String callId = data.get("callId");
+
+        // 1. Instant Message / Activity push when app is backgrounded or closed
+        if ("dm.incoming".equals(eventType) || "notification.activity".equals(eventType)) {
+            String title = data.get("title");
+            String body = data.get("body");
+            String targetUrl = data.get("url");
+            String tag = data.get("tag");
+            CallNotificationManager.showMessageOrActivityNotification(this, title, body, targetUrl, tag);
+            return;
+        }
+
         if (TextUtils.isEmpty(eventType) || TextUtils.isEmpty(callId)) return;
 
-        if ("call.notification.dismiss".equals(eventType)
-                || "call.cancelled".equals(eventType)
-                || "call.missed".equals(eventType)) {
+        if ("call.notification.dismiss".equals(eventType)) {
+            String reason = data.get("reason");
+            String acceptedDeviceId = data.get("acceptedDeviceId");
+            String localDeviceId = NativeCallStateStore.getInstallationId(this);
+            boolean sameDeviceAccepted = "accepted".equals(reason)
+                    && (TextUtils.isEmpty(acceptedDeviceId)
+                    || TextUtils.isEmpty(localDeviceId)
+                    || acceptedDeviceId.equals(localDeviceId));
+
+            CallNotificationManager.dismissIncomingNotification(this);
+            try {
+                Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
+                closeIncoming.setPackage(getPackageName());
+                closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
+                sendBroadcast(closeIncoming);
+            } catch (Throwable ignored) {}
+
+            if (!sameDeviceAccepted) {
+                NativeCallStateStore.clearActiveCall(this, callId);
+                HandoverConnectionService.disconnectCall(callId, DisconnectCause.CANCELED);
+                HandoverCallService.stopService(this);
+            }
+            return;
+        }
+
+        if ("call.cancelled".equals(eventType)
+                || "call.missed".equals(eventType)
+                || "call.declined".equals(eventType)
+                || "call.ended".equals(eventType)
+                || "call.failed".equals(eventType)
+                || "call.busy".equals(eventType)) {
             NativeCallStateStore.clearActiveCall(this, callId);
             HandoverConnectionService.disconnectCall(callId, DisconnectCause.CANCELED);
             HandoverCallService.stopService(this);
 
-            Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
-            closeIncoming.setPackage(getPackageName());
-            closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
-            sendBroadcast(closeIncoming);
+            try {
+                Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
+                closeIncoming.setPackage(getPackageName());
+                closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
+                sendBroadcast(closeIncoming);
+            } catch (Throwable ignored) {}
             return;
         }
 
@@ -64,12 +117,13 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
             String callerId = data.get("callerId");
             String callerName = data.get("callerName");
             String callerAvatar = data.get("callerAvatar");
+            String safeName = TextUtils.isEmpty(callerName) ? "Handover Member" : callerName;
 
             try {
                 JSONObject obj = new JSONObject();
                 obj.put("callId", callId);
                 obj.put("callerId", callerId == null ? "" : callerId);
-                obj.put("callerName", callerName == null ? "Handover Member" : callerName);
+                obj.put("callerName", safeName);
                 obj.put("callerAvatar", callerAvatar == null ? "" : callerAvatar);
                 obj.put("expiresAt", data.get("expiresAt"));
                 obj.put("direction", "incoming");
@@ -77,12 +131,12 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
                 NativeCallStateStore.saveActiveCall(this, obj);
             } catch (Exception ignored) {}
 
-            // Acknowledge ringing to backend immediately so caller only sees "Ringing..." after alert presentation
+            // Acknowledge ringing to backend immediately so caller sees "Ringing..." once alert presents
             NativeCallStateStore.postCallActionAsync(this, callId, "ringing");
 
-            HandoverConnectionService.addIncomingCall(this, callId, callerName);
-            HandoverCallService.startIncoming(this, callId, callerName);
-            HandoverCallPlugin.notifyIncomingCall(callId, callerId, callerName);
+            HandoverConnectionService.addIncomingCall(this, callId, safeName);
+            HandoverCallService.startIncoming(this, callId, safeName);
+            HandoverCallPlugin.notifyIncomingCall(callId, callerId, safeName);
         }
     }
 
@@ -92,7 +146,7 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 return Instant.parse(iso).toEpochMilli();
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         return 0L;
     }
 }

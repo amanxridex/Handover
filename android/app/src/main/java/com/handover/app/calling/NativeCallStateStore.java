@@ -21,7 +21,7 @@ import java.util.concurrent.Executors;
 
 /**
  * Encrypted persistent state store for native VoIP call sessions, pending lock-screen
- * actions, event deduplication, and secure short-lived auth context for background actions.
+ * actions, event deduplication, deep-link URLs, and auth context for background actions.
  */
 public final class NativeCallStateStore {
     private static final String PREF_NAME = "handover_call_secure_store";
@@ -32,6 +32,7 @@ public final class NativeCallStateStore {
     private static final String KEY_FCM_TOKEN = "fcm_token";
     private static final String KEY_ACTIVE_CALL = "active_call_json";
     private static final String KEY_PENDING_ACTION = "pending_action_json";
+    private static final String KEY_PENDING_DEEP_LINK = "pending_deep_link";
 
     private static final Set<String> SEEN_CALL_IDS = Collections.synchronizedSet(new HashSet<>());
     private static final ExecutorService IO_EXEC = Executors.newSingleThreadExecutor();
@@ -55,8 +56,7 @@ public final class NativeCallStateStore {
                         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 );
-            } catch (Exception e) {
-                // Fallback only if Keystore is unavailable in restricted environment
+            } catch (Throwable e) {
                 cachedPrefs = app.getSharedPreferences(PREF_NAME + "_fallback", Context.MODE_PRIVATE);
             }
             return cachedPrefs;
@@ -150,6 +150,19 @@ public final class NativeCallStateStore {
         }
     }
 
+    public static void savePendingDeepLink(Context ctx, String targetUrl) {
+        if (TextUtils.isEmpty(targetUrl)) return;
+        prefs(ctx).edit().putString(KEY_PENDING_DEEP_LINK, targetUrl).apply();
+    }
+
+    public static String consumePendingDeepLink(Context ctx) {
+        String url = prefs(ctx).getString(KEY_PENDING_DEEP_LINK, "");
+        if (!TextUtils.isEmpty(url)) {
+            prefs(ctx).edit().remove(KEY_PENDING_DEEP_LINK).apply();
+        }
+        return url;
+    }
+
     /**
      * Fires an authenticated POST to the Handover RTC backend directly from native background
      * components (e.g., ringing acknowledgement, decline, or accept when WebView is dead).
@@ -157,14 +170,18 @@ public final class NativeCallStateStore {
     public static void postCallActionAsync(Context ctx, String callId, String actionPath) {
         if (TextUtils.isEmpty(callId) || TextUtils.isEmpty(actionPath)) return;
         String baseUrl = getApiBaseUrl(ctx);
+        if (TextUtils.isEmpty(baseUrl)) {
+            baseUrl = "https://rtc.playstax.xyz";
+        }
         String token = getSessionToken(ctx);
         String deviceId = getInstallationId(ctx);
-        if (TextUtils.isEmpty(baseUrl) || TextUtils.isEmpty(token)) return;
+        if (TextUtils.isEmpty(token)) return;
 
+        final String targetBase = baseUrl;
         IO_EXEC.execute(() -> {
             HttpURLConnection conn = null;
             try {
-                String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+                String cleanBase = targetBase.endsWith("/") ? targetBase.substring(0, targetBase.length() - 1) : targetBase;
                 URL url = new URL(cleanBase + "/api/calls/" + callId + "/" + actionPath);
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("POST");
@@ -182,7 +199,7 @@ public final class NativeCallStateStore {
                     os.write(bytes);
                 }
                 conn.getResponseCode();
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             } finally {
                 if (conn != null) conn.disconnect();
             }

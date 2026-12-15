@@ -319,6 +319,21 @@ export async function sendOsNotification({
   }
 }
 
+function getNativePushRelayBase() {
+  const raw =
+    import.meta.env.VITE_RTC_API_URL ||
+    import.meta.env.VITE_RTC_API_BASE ||
+    '';
+  if (raw) return String(raw).replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname || '';
+    if (host.endsWith('playstax.xyz')) {
+      return 'https://rtc.playstax.xyz';
+    }
+  }
+  return '';
+}
+
 export function sendPriorityPushToRecipient({
   recipientId,
   kind = 'activity',
@@ -336,6 +351,10 @@ export function sendPriorityPushToRecipient({
   // Keep payload small (<4KB limit for Apple APNs & FCM): only send HTTP(S) URLs
   const safeIcon =
     typeof icon === 'string' && icon.startsWith('http') ? icon : '/icon-192.png';
+  const safeTitle = String(title || 'Handover').slice(0, 80);
+  const safeBody = String(body || '').slice(0, 180);
+  const safeUrl = String(url || '/notifications');
+  const safeTag = String(tag || `handover-${Date.now()}`);
 
   try {
     Promise.resolve(
@@ -344,16 +363,41 @@ export function sendPriorityPushToRecipient({
           sessionToken,
           recipientId,
           kind,
-          title: String(title || 'Handover').slice(0, 80),
-          body: String(body || '').slice(0, 180),
-          url: String(url || '/notifications'),
-          tag: String(tag || `handover-${Date.now()}`),
+          title: safeTitle,
+          body: safeBody,
+          url: safeUrl,
+          tag: safeTag,
           icon: safeIcon,
         },
       })
     ).catch(() => {});
   } catch {
     // Non-blocking background push
+  }
+
+  // Native Android FCM relay via AWS Lightsail push service for closed-app DM/activity alerts
+  const rtcBase = getNativePushRelayBase();
+  if (rtcBase && kind !== 'call') {
+    try {
+      fetch(`${rtcBase}/api/devices/notify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+          'x-session-token': sessionToken,
+        },
+        body: JSON.stringify({
+          recipientId,
+          kind,
+          title: safeTitle,
+          body: safeBody,
+          url: safeUrl,
+          tag: safeTag,
+        }),
+      }).catch(() => {});
+    } catch {
+      // Non-blocking fallback
+    }
   }
 }
 

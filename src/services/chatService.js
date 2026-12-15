@@ -121,7 +121,7 @@ async function fetchChatApi(path, token, { force = false, timeoutMs = 3500 } = {
         Accept: 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      cache: force ? 'no-store' : 'default',
+      cache: 'no-store',
       signal: controller?.signal,
     });
     if (!res.ok) return null;

@@ -32,7 +32,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     private final BroadcastReceiver closeReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String targetId = intent.getStringExtra(EXTRA_CALL_ID);
+            String targetId = intent != null ? intent.getStringExtra(EXTRA_CALL_ID) : null;
             if (targetId == null || targetId.isEmpty() || targetId.equals(callId)) {
                 finishAndRemoveTaskCompat();
             }
@@ -56,10 +56,10 @@ public class IncomingCallActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_incoming_call);
 
-        callId = getIntent().getStringExtra(EXTRA_CALL_ID);
+        callId = getIntent() != null ? getIntent().getStringExtra(EXTRA_CALL_ID) : "";
         if (callId == null) callId = "";
-        String passedName = getIntent().getStringExtra(EXTRA_CALLER_NAME);
-        if (passedName != null && !passedName.isEmpty()) callerName = passedName;
+        String passedName = getIntent() != null ? getIntent().getStringExtra(EXTRA_CALLER_NAME) : "";
+        if (passedName != null && !passedName.trim().isEmpty()) callerName = passedName.trim();
 
         TextView nameView = findViewById(R.id.call_caller_name);
         TextView badgeView = findViewById(R.id.call_avatar_badge);
@@ -67,7 +67,8 @@ public class IncomingCallActivity extends AppCompatActivity {
         Button acceptBtn = findViewById(R.id.btn_accept_call);
 
         nameView.setText(callerName);
-        badgeView.setText(callerName.substring(0, 1).toUpperCase());
+        String initial = callerName.isEmpty() ? "H" : callerName.substring(0, 1).toUpperCase();
+        badgeView.setText(initial);
 
         declineBtn.setOnClickListener(v -> handleDecline());
         acceptBtn.setOnClickListener(v -> handleAccept());
@@ -81,39 +82,52 @@ public class IncomingCallActivity extends AppCompatActivity {
     }
 
     private void handleAccept() {
-        NativeCallStateStore.savePendingAction(this, "accept", callId);
         NativeCallStateStore.postCallActionAsync(this, callId, "accept");
         HandoverCallService.startActive(this, callId, callerName);
-        HandoverCallPlugin.notifyCallAccepted(callId);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
-            if (km != null && km.isKeyguardLocked()) {
-                km.requestDismissKeyguard(this, null);
-            }
+        HandoverConnectionService.markActive(callId);
+        boolean delivered = HandoverCallPlugin.notifyCallAccepted(callId);
+        if (!delivered) {
+            NativeCallStateStore.savePendingAction(this, "accept", callId);
         }
 
-        Intent launch = new Intent(this, MainActivity.class);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        launch.putExtra(EXTRA_CALL_ID, callId);
-        startActivity(launch);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null && km.isKeyguardLocked()) {
+                    km.requestDismissKeyguard(this, null);
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            Intent launch = new Intent(this, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            launch.putExtra(EXTRA_CALL_ID, callId);
+            startActivity(launch);
+        } catch (Throwable ignored) {}
         finishAndRemoveTaskCompat();
     }
 
     private void handleDecline() {
-        NativeCallStateStore.savePendingAction(this, "decline", callId);
         NativeCallStateStore.postCallActionAsync(this, callId, "decline");
         NativeCallStateStore.clearActiveCall(this, callId);
         HandoverConnectionService.disconnectCall(callId, android.telecom.DisconnectCause.REJECTED);
         HandoverCallService.stopService(this);
-        HandoverCallPlugin.notifyCallDeclined(callId);
+        boolean delivered = HandoverCallPlugin.notifyCallDeclined(callId);
+        if (!delivered) {
+            NativeCallStateStore.savePendingAction(this, "decline", callId);
+        }
         finishAndRemoveTaskCompat();
     }
 
     private void finishAndRemoveTaskCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            finishAndRemoveTask();
-        } else {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                finishAndRemoveTask();
+            } else {
+                finish();
+            }
+        } catch (Throwable ignored) {
             finish();
         }
     }
@@ -122,7 +136,7 @@ public class IncomingCallActivity extends AppCompatActivity {
     protected void onDestroy() {
         try {
             unregisterReceiver(closeReceiver);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         super.onDestroy();
     }
 }

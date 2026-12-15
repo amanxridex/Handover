@@ -20,7 +20,7 @@ import com.handover.app.calling.NativeAudioManager;
  * Foreground service keeping live Handover Audio Room sessions running cleanly when
  * the app is minimized or the device screen is locked, managing audio focus,
  * speaker/Bluetooth routing, optional speaker microphone foreground type, and
- * a bounded CPU wake lock released immediately upon room exit.
+ * a bounded CPU wake lock released immediately upon room exit. Crash-proof on Android 14/15/16.
  */
 public class HandoverAudioService extends Service {
     public static final String CMD_START_OR_UPDATE_ROOM = "start_or_update_room";
@@ -78,18 +78,24 @@ public class HandoverAudioService extends Service {
 
     public static void setRoute(Context ctx, String route) {
         if (sharedAudioManager != null) {
-            sharedAudioManager.setAudioRoute(route);
+            try {
+                sharedAudioManager.setAudioRoute(route);
+            } catch (Throwable ignored) {}
             return;
         }
-        Intent intent = new Intent(ctx, HandoverAudioService.class);
-        intent.setAction(CMD_SET_ROUTE);
-        intent.putExtra(EXTRA_ROUTE, route);
-        ctx.startService(intent);
+        try {
+            Intent intent = new Intent(ctx, HandoverAudioService.class);
+            intent.setAction(CMD_SET_ROUTE);
+            intent.putExtra(EXTRA_ROUTE, route);
+            ctx.startService(intent);
+        } catch (Throwable ignored) {}
     }
 
     public static void setMicMuted(boolean muted) {
         if (sharedAudioManager != null) {
-            sharedAudioManager.setMicrophoneMuted(muted);
+            try {
+                sharedAudioManager.setMicrophoneMuted(muted);
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -97,16 +103,24 @@ public class HandoverAudioService extends Service {
         running = false;
         AudioSessionNotificationManager.dismissRoomNotification(ctx);
         if (sharedAudioManager != null) {
-            sharedAudioManager.deactivateVoiceAudioSession();
+            try {
+                sharedAudioManager.deactivateVoiceAudioSession();
+            } catch (Throwable ignored) {}
         }
-        ctx.stopService(new Intent(ctx, HandoverAudioService.class));
+        try {
+            ctx.stopService(new Intent(ctx, HandoverAudioService.class));
+        } catch (Throwable ignored) {}
     }
 
     private static void startCompat(Context ctx, Intent intent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(ctx, intent);
-        } else {
-            ctx.startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(ctx, intent);
+            } else {
+                ctx.startService(intent);
+            }
+        } catch (Throwable ignored) {
+            running = false;
         }
     }
 
@@ -130,12 +144,16 @@ public class HandoverAudioService extends Service {
         }
 
         if (CMD_SET_ROUTE.equals(action) && intent != null) {
-            sharedAudioManager.setAudioRoute(intent.getStringExtra(EXTRA_ROUTE));
+            try {
+                sharedAudioManager.setAudioRoute(intent.getStringExtra(EXTRA_ROUTE));
+            } catch (Throwable ignored) {}
             return START_STICKY;
         }
 
         if (CMD_SET_MIC.equals(action) && intent != null) {
-            sharedAudioManager.setMicrophoneMuted(intent.getBooleanExtra(EXTRA_MIC_MUTED, true));
+            try {
+                sharedAudioManager.setMicrophoneMuted(intent.getBooleanExtra(EXTRA_MIC_MUTED, true));
+            } catch (Throwable ignored) {}
             return START_STICKY;
         }
 
@@ -165,15 +183,16 @@ public class HandoverAudioService extends Service {
             );
 
             startForegroundWithTypes(notif, canSpeak && !micMuted);
-            running = true;
 
-            if (!canSpeak) {
-                sharedAudioManager.setMicrophoneMuted(true);
-            } else {
-                sharedAudioManager.setMicrophoneMuted(micMuted);
-            }
-            sharedAudioManager.activateRoomAudioSession(canSpeak, route != null ? route : "speaker");
-            acquireCpuWakeLock();
+            try {
+                if (!canSpeak) {
+                    sharedAudioManager.setMicrophoneMuted(true);
+                } else {
+                    sharedAudioManager.setMicrophoneMuted(micMuted);
+                }
+                sharedAudioManager.activateRoomAudioSession(canSpeak, route != null ? route : "speaker");
+                acquireCpuWakeLock();
+            } catch (Throwable ignored) {}
             return START_STICKY;
         }
 
@@ -181,22 +200,41 @@ public class HandoverAudioService extends Service {
     }
 
     private void startForegroundWithTypes(Notification notif, boolean includeMicType) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            boolean hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                    == PackageManager.PERMISSION_GRANTED;
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
-            if (includeMicType && hasMicPerm) {
-                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                boolean hasMicPerm = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED;
+                int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+                if (includeMicType && hasMicPerm) {
+                    types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                }
+                try {
+                    startForeground(AudioSessionNotificationManager.ROOM_NOTIFICATION_ID, notif, types);
+                    running = true;
+                    return;
+                } catch (Throwable e) {
+                    startForeground(
+                            AudioSessionNotificationManager.ROOM_NOTIFICATION_ID,
+                            notif,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    );
+                    running = true;
+                    return;
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                        AudioSessionNotificationManager.ROOM_NOTIFICATION_ID,
+                        notif,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                );
+                running = true;
+            } else {
+                startForeground(AudioSessionNotificationManager.ROOM_NOTIFICATION_ID, notif);
+                running = true;
             }
-            startForeground(AudioSessionNotificationManager.ROOM_NOTIFICATION_ID, notif, types);
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                    AudioSessionNotificationManager.ROOM_NOTIFICATION_ID,
-                    notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            );
-        } else {
-            startForeground(AudioSessionNotificationManager.ROOM_NOTIFICATION_ID, notif);
+        } catch (Throwable ignored) {
+            running = false;
+            stopSelf();
         }
     }
 
@@ -209,10 +247,9 @@ public class HandoverAudioService extends Service {
                 cpuWakeLock.setReferenceCounted(false);
             }
             if (!cpuWakeLock.isHeld()) {
-                // Bounded 2-hour cap to prevent runaway battery drain if process crashes
                 cpuWakeLock.acquire(2 * 60 * 60 * 1000L);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void releaseCpuWakeLock() {
@@ -220,21 +257,25 @@ public class HandoverAudioService extends Service {
             if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
                 cpuWakeLock.release();
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void stopForegroundCompat() {
         running = false;
         releaseCpuWakeLock();
         if (sharedAudioManager != null) {
-            sharedAudioManager.deactivateVoiceAudioSession();
+            try {
+                sharedAudioManager.deactivateVoiceAudioSession();
+            } catch (Throwable ignored) {}
         }
         AudioSessionNotificationManager.dismissRoomNotification(this);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override

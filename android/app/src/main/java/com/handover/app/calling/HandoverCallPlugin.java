@@ -1,6 +1,7 @@
 package com.handover.app.calling;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.telecom.DisconnectCause;
@@ -26,7 +27,7 @@ import java.util.List;
 
 /**
  * Capacitor Native Bridge unifying Android Telecom, CallStyle notifications,
- * AudioManager routing, and FCM push token lifecycle with the Handover JS Call Engine.
+ * AudioManager routing, FCM push token lifecycle, and deep-links with the Handover JS Call Engine.
  */
 @CapacitorPlugin(
         name = "HandoverCall",
@@ -45,6 +46,24 @@ public class HandoverCallPlugin extends Plugin {
         instance = this;
         HandoverConnectionService.registerPhoneAccount(getContext());
         CallNotificationManager.ensureChannels(getContext());
+        if (getActivity() != null && getActivity().getIntent() != null) {
+            String initialUrl = getActivity().getIntent().getStringExtra("handoverTargetUrl");
+            if (!TextUtils.isEmpty(initialUrl)) {
+                NativeCallStateStore.savePendingDeepLink(getContext(), initialUrl);
+            }
+        }
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (intent == null) return;
+        String targetUrl = intent.getStringExtra("handoverTargetUrl");
+        if (!TextUtils.isEmpty(targetUrl)) {
+            JSObject data = new JSObject();
+            data.put("url", targetUrl);
+            notifyListeners("onDeepLink", data);
+        }
     }
 
     @Override
@@ -63,29 +82,32 @@ public class HandoverCallPlugin extends Plugin {
         plugin.notifyListeners("onIncomingCall", data);
     }
 
-    public static void notifyCallAccepted(String callId) {
+    public static boolean notifyCallAccepted(String callId) {
         HandoverCallPlugin plugin = instance;
-        if (plugin == null) return;
+        if (plugin == null) return false;
         JSObject data = new JSObject();
         data.put("callId", callId);
         plugin.notifyListeners("onCallAccepted", data);
+        return true;
     }
 
-    public static void notifyCallDeclined(String callId) {
+    public static boolean notifyCallDeclined(String callId) {
         HandoverCallPlugin plugin = instance;
-        if (plugin == null) return;
+        if (plugin == null) return false;
         JSObject data = new JSObject();
         data.put("callId", callId);
         plugin.notifyListeners("onCallDeclined", data);
+        return true;
     }
 
-    public static void notifyCallEnded(String callId, String reason) {
+    public static boolean notifyCallEnded(String callId, String reason) {
         HandoverCallPlugin plugin = instance;
-        if (plugin == null) return;
+        if (plugin == null) return false;
         JSObject data = new JSObject();
         data.put("callId", callId);
         data.put("reason", reason);
         plugin.notifyListeners("onCallEnded", data);
+        return true;
     }
 
     public static void notifyAudioRouteChanged(String route) {
@@ -127,7 +149,6 @@ public class HandoverCallPlugin extends Plugin {
             ret.put("fcmToken", cachedFcm);
         }
 
-        // Safely query FCM token only if FirebaseApp was initialized via google-services.json
         try {
             if (!FirebaseApp.getApps(getContext()).isEmpty()) {
                 FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
@@ -141,7 +162,7 @@ public class HandoverCallPlugin extends Plugin {
                 });
                 return;
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
 
         call.resolve(ret);
     }
@@ -195,6 +216,14 @@ public class HandoverCallPlugin extends Plugin {
         String callId = call.getString("callId", "");
         String callerName = call.getString("callerName", "Handover Member");
         if (!TextUtils.isEmpty(callId) && NativeCallStateStore.markCallSeenIfNew(callId)) {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("callId", callId);
+                obj.put("callerName", callerName);
+                obj.put("direction", "incoming");
+                obj.put("state", "RINGING");
+                NativeCallStateStore.saveActiveCall(getContext(), obj);
+            } catch (Exception ignored) {}
             HandoverConnectionService.addIncomingCall(getContext(), callId, callerName);
             HandoverCallService.startIncoming(getContext(), callId, callerName);
         }
@@ -206,8 +235,12 @@ public class HandoverCallPlugin extends Plugin {
     @PluginMethod
     public void acceptCall(PluginCall call) {
         String callId = call.getString("callId", "");
+        String passedName = call.getString("peerName", "");
         JSONObject active = NativeCallStateStore.getActiveCall(getContext());
-        String peerName = active != null ? active.optString("callerName", active.optString("peerName", "Handover Voice Call")) : "Handover Voice Call";
+        String storedName = active != null
+                ? active.optString("callerName", active.optString("peerName", "Handover Voice Call"))
+                : "Handover Voice Call";
+        String peerName = !TextUtils.isEmpty(passedName) ? passedName : storedName;
         HandoverCallService.startActive(getContext(), callId, peerName);
         JSObject ret = new JSObject();
         ret.put("ok", true);
@@ -294,6 +327,15 @@ public class HandoverCallPlugin extends Plugin {
         } else {
             ret.put("action", JSObject.NULL);
         }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getPendingDeepLink(PluginCall call) {
+        String url = NativeCallStateStore.consumePendingDeepLink(getContext());
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("url", TextUtils.isEmpty(url) ? JSObject.NULL : url);
         call.resolve(ret);
     }
 

@@ -25,41 +25,53 @@ public class CallActionReceiver extends BroadcastReceiver {
         String callId = intent.getStringExtra(EXTRA_CALL_ID);
         String callerName = intent.getStringExtra(EXTRA_CALLER_NAME);
         if (callId == null) callId = "";
+        if (callerName == null || callerName.isEmpty()) callerName = "Handover Member";
 
         if (ACTION_ACCEPT.equals(action)) {
-            NativeCallStateStore.savePendingAction(context, "accept", callId);
             NativeCallStateStore.postCallActionAsync(context, callId, "accept");
             HandoverCallService.startActive(context, callId, callerName);
-            HandoverCallPlugin.notifyCallAccepted(callId);
+            HandoverConnectionService.markActive(callId);
+            boolean delivered = HandoverCallPlugin.notifyCallAccepted(callId);
+            if (!delivered) {
+                NativeCallStateStore.savePendingAction(context, "accept", callId);
+            }
 
-            Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
-            closeIncoming.setPackage(context.getPackageName());
-            closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
-            context.sendBroadcast(closeIncoming);
+            try {
+                Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
+                closeIncoming.setPackage(context.getPackageName());
+                closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
+                context.sendBroadcast(closeIncoming);
 
-            Intent launch = new Intent(context, MainActivity.class);
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            launch.putExtra(EXTRA_CALL_ID, callId);
-            context.startActivity(launch);
+                Intent launch = new Intent(context, MainActivity.class);
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                launch.putExtra(EXTRA_CALL_ID, callId);
+                context.startActivity(launch);
+            } catch (Throwable ignored) {}
         } else if (ACTION_DECLINE.equals(action)) {
-            NativeCallStateStore.savePendingAction(context, "decline", callId);
             NativeCallStateStore.postCallActionAsync(context, callId, "decline");
             NativeCallStateStore.clearActiveCall(context, callId);
             HandoverConnectionService.disconnectCall(callId, DisconnectCause.REJECTED);
             HandoverCallService.stopService(context);
-            HandoverCallPlugin.notifyCallDeclined(callId);
+            boolean delivered = HandoverCallPlugin.notifyCallDeclined(callId);
+            if (!delivered) {
+                NativeCallStateStore.savePendingAction(context, "decline", callId);
+            }
 
-            Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
-            closeIncoming.setPackage(context.getPackageName());
-            closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
-            context.sendBroadcast(closeIncoming);
+            try {
+                Intent closeIncoming = new Intent(IncomingCallActivity.ACTION_CLOSE_INCOMING);
+                closeIncoming.setPackage(context.getPackageName());
+                closeIncoming.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
+                context.sendBroadcast(closeIncoming);
+            } catch (Throwable ignored) {}
         } else if (ACTION_END.equals(action)) {
-            NativeCallStateStore.savePendingAction(context, "end", callId);
             NativeCallStateStore.postCallActionAsync(context, callId, "end");
             NativeCallStateStore.clearActiveCall(context, callId);
             HandoverConnectionService.disconnectCall(callId, DisconnectCause.LOCAL);
             HandoverCallService.stopService(context);
-            HandoverCallPlugin.notifyCallEnded(callId, "notification_end");
+            boolean delivered = HandoverCallPlugin.notifyCallEnded(callId, "notification_end");
+            if (!delivered) {
+                NativeCallStateStore.savePendingAction(context, "end", callId);
+            }
         }
     }
 }

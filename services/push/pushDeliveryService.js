@@ -428,7 +428,13 @@ export class HandoverPushDeliveryService {
     return { dispatched };
   }
 
-  async dispatchDismissCallPush({ receiverId, callId, reason = 'cancelled', stateVersion = 2 }) {
+  async dispatchDismissCallPush({
+    receiverId,
+    callId,
+    reason = 'cancelled',
+    acceptedDeviceId = '',
+    stateVersion = 2,
+  }) {
     if (!receiverId || !callId) return { dispatched: 0 };
     const devices = await this._fetchTargetDevices(receiverId);
     const eventId = crypto.randomUUID();
@@ -437,6 +443,9 @@ export class HandoverPushDeliveryService {
     // Note: Do NOT send VoIP pushes for dismissal/cancellation on iOS per Apple PushKit policy;
     // iOS cancellation/dismissal goes through the established WebSocket/CallKit session.
     for (const device of devices) {
+      if (acceptedDeviceId && device.installation_id === acceptedDeviceId && reason === 'accepted') {
+        continue;
+      }
       if (device.platform === 'android' && device.push_token_type === 'fcm') {
         this.enqueue({
           kind: 'fcm',
@@ -447,11 +456,57 @@ export class HandoverPushDeliveryService {
             eventId,
             callId,
             reason,
+            acceptedDeviceId,
             stateVersion,
           },
         });
         dispatched += 1;
       }
+    }
+
+    return { dispatched };
+  }
+
+  async dispatchGenericNotificationPush({
+    recipientId,
+    kind = 'activity',
+    title = 'Handover',
+    body = '',
+    url = '/notifications',
+    tag = '',
+  }) {
+    if (!recipientId || !this.pgPool) return { dispatched: 0 };
+    const { rows: devices } = await this.pgPool.query(
+      `select d.id, d.installation_id, d.platform, d.push_token, d.push_token_type
+       from public.user_devices d
+       where d.user_id = $1
+         and d.revoked_at is null
+         and d.notifications_enabled = true
+         and d.platform = 'android'
+         and d.push_token_type = 'fcm'
+       order by d.last_seen_at desc
+       limit 8`,
+      [recipientId]
+    );
+    const eventId = crypto.randomUUID();
+    const eventType = kind === 'dm' ? 'dm.incoming' : 'notification.activity';
+    let dispatched = 0;
+
+    for (const device of devices) {
+      this.enqueue({
+        kind: 'fcm',
+        device,
+        ttlSeconds: 120,
+        dataPayload: {
+          eventType,
+          eventId,
+          title: String(title || 'Handover').slice(0, 80),
+          body: String(body || '').slice(0, 180),
+          url: String(url || '/notifications'),
+          tag: String(tag || `handover-${eventType}-${eventId}`),
+        },
+      });
+      dispatched += 1;
     }
 
     return { dispatched };

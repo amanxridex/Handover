@@ -148,6 +148,7 @@ public final class NativeAudioStateStore {
                 conn.setDoOutput(true);
 
                 JSONObject body = new JSONObject();
+                body.put("p_session_token", token);
                 body.put("p_room_id", roomId);
                 body.put("p_muted", muted);
                 body.put("p_speaking", false);
@@ -191,6 +192,7 @@ public final class NativeAudioStateStore {
                 conn.setDoOutput(true);
 
                 JSONObject body = new JSONObject();
+                body.put("p_session_token", token);
                 body.put("p_room_id", roomId);
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
@@ -227,6 +229,7 @@ public final class NativeAudioStateStore {
                 conn.setDoOutput(true);
 
                 JSONObject body = new JSONObject();
+                body.put("isMuted", muted);
                 body.put("muted", muted);
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {

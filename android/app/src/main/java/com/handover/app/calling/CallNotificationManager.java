@@ -21,11 +21,12 @@ import com.handover.app.R;
 
 /**
  * Manages high-priority CallStyle incoming call notifications, full-screen intent
- * permission fallback, and ongoing foreground call notifications.
+ * permission fallback, ongoing call fallback notifications, and message/activity channels.
  */
 public final class CallNotificationManager {
     public static final String CHANNEL_INCOMING_CALLS = "handover_incoming_calls_v1";
     public static final String CHANNEL_ONGOING_CALLS = "handover_ongoing_calls_v1";
+    public static final String CHANNEL_MESSAGES = "handover_messages_v1";
     public static final int INCOMING_NOTIFICATION_ID = 44001;
     public static final int ONGOING_NOTIFICATION_ID = 44002;
 
@@ -33,57 +34,88 @@ public final class CallNotificationManager {
 
     public static void ensureChannels(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
 
-        if (nm.getNotificationChannel(CHANNEL_INCOMING_CALLS) == null) {
-            Uri ringUri = Uri.parse("android.resource://" + context.getPackageName() + "/" + R.raw.handover_ringtone);
-            NotificationChannel incoming = new NotificationChannel(
-                    CHANNEL_INCOMING_CALLS,
-                    "Incoming Voice Calls",
-                    NotificationManager.IMPORTANCE_HIGH
-            );
-            incoming.setDescription("High-priority incoming Handover voice calls");
-            incoming.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-            incoming.enableVibration(true);
-            incoming.setSound(
-                    ringUri,
-                    new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-            );
-            nm.createNotificationChannel(incoming);
-        }
+            if (nm.getNotificationChannel(CHANNEL_INCOMING_CALLS) == null) {
+                Uri ringUri = Uri.parse("android.resource://" + context.getPackageName() + "/" + R.raw.handover_ringtone);
+                NotificationChannel incoming = new NotificationChannel(
+                        CHANNEL_INCOMING_CALLS,
+                        "Incoming Voice Calls",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                incoming.setDescription("High-priority incoming Handover voice calls");
+                incoming.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                incoming.enableVibration(true);
+                incoming.setSound(
+                        ringUri,
+                        new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                );
+                nm.createNotificationChannel(incoming);
+            }
 
-        if (nm.getNotificationChannel(CHANNEL_ONGOING_CALLS) == null) {
-            NotificationChannel ongoing = new NotificationChannel(
-                    CHANNEL_ONGOING_CALLS,
-                    "Ongoing Voice Calls",
-                    NotificationManager.IMPORTANCE_LOW
-            );
-            ongoing.setDescription("Active Handover voice call status");
-            ongoing.setSound(null, null);
-            ongoing.enableVibration(false);
-            nm.createNotificationChannel(ongoing);
-        }
+            if (nm.getNotificationChannel(CHANNEL_ONGOING_CALLS) == null) {
+                NotificationChannel ongoing = new NotificationChannel(
+                        CHANNEL_ONGOING_CALLS,
+                        "Ongoing Voice Calls",
+                        NotificationManager.IMPORTANCE_LOW
+                );
+                ongoing.setDescription("Active Handover voice call status");
+                ongoing.setSound(null, null);
+                ongoing.enableVibration(false);
+                nm.createNotificationChannel(ongoing);
+            }
+
+            if (nm.getNotificationChannel(CHANNEL_MESSAGES) == null) {
+                NotificationChannel messages = new NotificationChannel(
+                        CHANNEL_MESSAGES,
+                        "Messages & Activity",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                messages.setDescription("Real-time messages, replies, and activity on Handover");
+                messages.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                messages.enableVibration(true);
+                nm.createNotificationChannel(messages);
+            }
+        } catch (Throwable ignored) {}
     }
 
     public static boolean canUseFullScreenIntent(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true;
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        return nm != null && nm.canUseFullScreenIntent();
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            return nm != null && nm.canUseFullScreenIntent();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
-    public static void showIncomingCallNotification(Context context, String callId, String callerName) {
-        ensureChannels(context);
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm == null) return;
+    public static boolean hasNotificationPermission(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
+        try {
+            return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                    == PackageManager.PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
-        String safeName = (callerName == null || callerName.isEmpty()) ? "Handover Member" : callerName;
+    public static Notification buildIncomingCallNotification(
+            Context context,
+            String callId,
+            String callerName,
+            boolean preferCallStyle
+    ) {
+        ensureChannels(context);
+        String safeName = (callerName == null || callerName.trim().isEmpty()) ? "Handover Member" : callerName.trim();
+        String safeCallId = callId == null ? "" : callId;
 
         Intent fullScreenIntent = new Intent(context, IncomingCallActivity.class);
-        fullScreenIntent.putExtra(IncomingCallActivity.EXTRA_CALL_ID, callId);
+        fullScreenIntent.putExtra(IncomingCallActivity.EXTRA_CALL_ID, safeCallId);
         fullScreenIntent.putExtra(IncomingCallActivity.EXTRA_CALLER_NAME, safeName);
         fullScreenIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
 
@@ -96,7 +128,7 @@ public final class CallNotificationManager {
 
         Intent acceptIntent = new Intent(context, CallActionReceiver.class);
         acceptIntent.setAction(CallActionReceiver.ACTION_ACCEPT);
-        acceptIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId);
+        acceptIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, safeCallId);
         acceptIntent.putExtra(CallActionReceiver.EXTRA_CALLER_NAME, safeName);
         PendingIntent acceptPending = PendingIntent.getBroadcast(
                 context,
@@ -107,7 +139,7 @@ public final class CallNotificationManager {
 
         Intent declineIntent = new Intent(context, CallActionReceiver.class);
         declineIntent.setAction(CallActionReceiver.ACTION_DECLINE);
-        declineIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId);
+        declineIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, safeCallId);
         PendingIntent declinePending = PendingIntent.getBroadcast(
                 context,
                 1003,
@@ -116,11 +148,10 @@ public final class CallNotificationManager {
         );
 
         boolean hasFullScreen = canUseFullScreenIntent(context);
-        Person caller = new Person.Builder().setName(safeName).setImportant(true).build();
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS)
                 .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle(safeName)
-                .setContentText("Handover Voice Call")
+                .setContentText("Incoming Handover Voice Call")
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -130,43 +161,88 @@ public final class CallNotificationManager {
 
         if (hasFullScreen) {
             builder.setFullScreenIntent(fullScreenPending, true);
-            builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, acceptPending));
-        } else {
-            builder.addAction(0, "Decline", declinePending);
-            builder.addAction(0, "Answer", acceptPending);
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            return;
+        if (preferCallStyle && hasFullScreen) {
+            try {
+                Person caller = new Person.Builder().setName(safeName).setImportant(true).build();
+                builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, acceptPending));
+                return builder.build();
+            } catch (Throwable ignored) {}
         }
+
+        builder.addAction(0, "Decline", declinePending)
+               .addAction(0, "Answer", acceptPending);
+        return builder.build();
+    }
+
+    public static void showIncomingCallNotification(Context context, String callId, String callerName) {
+        ensureChannels(context);
+        if (!hasNotificationPermission(context)) return;
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
 
         try {
-            nm.notify(INCOMING_NOTIFICATION_ID, builder.build());
-        } catch (RuntimeException e) {
-            // Fallback without CallStyle on strict Android 14/15/16 OEM devices
-            NotificationCompat.Builder fallback = new NotificationCompat.Builder(context, CHANNEL_INCOMING_CALLS)
-                    .setSmallIcon(android.R.drawable.sym_call_incoming)
-                    .setContentTitle(safeName)
-                    .setContentText("Incoming Handover Voice Call")
-                    .setCategory(NotificationCompat.CATEGORY_CALL)
-                    .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setOngoing(true)
-                    .setAutoCancel(false)
-                    .setContentIntent(fullScreenPending)
-                    .addAction(0, "Decline", declinePending)
-                    .addAction(0, "Answer", acceptPending);
+            Notification preferred = buildIncomingCallNotification(context, callId, callerName, true);
+            nm.notify(INCOMING_NOTIFICATION_ID, preferred);
+        } catch (Throwable e) {
             try {
-                nm.notify(INCOMING_NOTIFICATION_ID, fallback.build());
-            } catch (RuntimeException ignored) {}
+                Notification fallback = buildIncomingCallNotification(context, callId, callerName, false);
+                nm.notify(INCOMING_NOTIFICATION_ID, fallback);
+            } catch (Throwable ignored) {}
         }
+    }
+
+    public static void showMessageOrActivityNotification(
+            Context context,
+            String title,
+            String body,
+            String targetUrl,
+            String tag
+    ) {
+        ensureChannels(context);
+        if (!hasNotificationPermission(context)) return;
+
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        String safeTitle = (title == null || title.trim().isEmpty()) ? "Handover" : title.trim();
+        String safeBody = body == null ? "" : body.trim();
+        String safeUrl = (targetUrl == null || targetUrl.trim().isEmpty()) ? "/chat" : targetUrl.trim();
+        String safeTag = (tag == null || tag.trim().isEmpty()) ? "msg-" + System.currentTimeMillis() : tag.trim();
+
+        Intent openIntent = new Intent(context, MainActivity.class);
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        openIntent.putExtra("handoverTargetUrl", safeUrl);
+
+        int reqCode = Math.abs(safeTag.hashCode()) % 50000 + 10000;
+        PendingIntent pending = PendingIntent.getActivity(
+                context,
+                reqCode,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        try {
+            Notification notif = new NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setContentIntent(pending)
+                    .build();
+            nm.notify(safeTag, 45001, notif);
+        } catch (Throwable ignored) {}
     }
 
     public static Notification buildFallbackOngoingCallNotification(Context context, String callId, String peerName, boolean isOutgoing) {
         ensureChannels(context);
-        String safeName = (peerName == null || peerName.isEmpty()) ? "Handover Member" : peerName;
+        String safeName = (peerName == null || peerName.trim().isEmpty()) ? "Handover Member" : peerName.trim();
 
         Intent openIntent = new Intent(context, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -179,7 +255,7 @@ public final class CallNotificationManager {
 
         Intent hangUpIntent = new Intent(context, CallActionReceiver.class);
         hangUpIntent.setAction(CallActionReceiver.ACTION_END);
-        hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId);
+        hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId == null ? "" : callId);
         PendingIntent hangUpPending = PendingIntent.getBroadcast(
                 context,
                 2002,
@@ -194,6 +270,7 @@ public final class CallNotificationManager {
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
                 .setContentIntent(openPending)
                 .addAction(0, "Hang Up", hangUpPending)
                 .build();
@@ -201,7 +278,7 @@ public final class CallNotificationManager {
 
     public static Notification buildOngoingCallNotification(Context context, String callId, String peerName, boolean isOutgoing) {
         ensureChannels(context);
-        String safeName = (peerName == null || peerName.isEmpty()) ? "Handover Member" : peerName;
+        String safeName = (peerName == null || peerName.trim().isEmpty()) ? "Handover Member" : peerName.trim();
 
         Intent openIntent = new Intent(context, MainActivity.class);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -214,7 +291,7 @@ public final class CallNotificationManager {
 
         Intent hangUpIntent = new Intent(context, CallActionReceiver.class);
         hangUpIntent.setAction(CallActionReceiver.ACTION_END);
-        hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId);
+        hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId == null ? "" : callId);
         PendingIntent hangUpPending = PendingIntent.getBroadcast(
                 context,
                 2002,
@@ -222,31 +299,40 @@ public final class CallNotificationManager {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Person peer = new Person.Builder().setName(safeName).setImportant(true).build();
-        return new NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
-                .setSmallIcon(android.R.drawable.sym_call_outgoing)
-                .setContentTitle(safeName)
-                .setContentText(isOutgoing ? "Calling on Handover..." : "Handover Voice Call")
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setOngoing(true)
-                .setContentIntent(openPending)
-                .setStyle(NotificationCompat.CallStyle.forOngoingCall(peer, hangUpPending))
-                .build();
+        try {
+            Person peer = new Person.Builder().setName(safeName).setImportant(true).build();
+            return new NotificationCompat.Builder(context, CHANNEL_ONGOING_CALLS)
+                    .setSmallIcon(android.R.drawable.sym_call_outgoing)
+                    .setContentTitle(safeName)
+                    .setContentText(isOutgoing ? "Calling on Handover..." : "Handover Voice Call")
+                    .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setContentIntent(openPending)
+                    .setStyle(NotificationCompat.CallStyle.forOngoingCall(peer, hangUpPending))
+                    .build();
+        } catch (Throwable ignored) {
+            return buildFallbackOngoingCallNotification(context, callId, safeName, isOutgoing);
+        }
     }
 
     public static void dismissIncomingNotification(Context context) {
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.cancel(INCOMING_NOTIFICATION_ID);
-        }
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(INCOMING_NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {}
     }
 
     public static void dismissAllCallNotifications(Context context) {
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.cancel(INCOMING_NOTIFICATION_ID);
-            nm.cancel(ONGOING_NOTIFICATION_ID);
-        }
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(INCOMING_NOTIFICATION_ID);
+                nm.cancel(ONGOING_NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {}
     }
 }

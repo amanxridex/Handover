@@ -7,7 +7,7 @@ import {
   declineVoiceCall,
   formatCallStatusLabel,
 } from '../services/callEngine';
-import { stopAllCallSounds } from '../services/soundService';
+import { stopAllCallSounds, unlockAudio } from '../services/soundService';
 import {
   persistentAudioSessionManager,
   SESSION_STATES,
@@ -146,23 +146,41 @@ export default function VoiceCallOverlay({
   const handleAccept = async () => {
     if (busyAction) return;
     setBusyAction(true);
+    setErrorMsg('');
     triggerLightHaptic();
+    unlockAudio();
+    const callId = call.id || call.call_id;
     try {
+      // Request audio/call permissions without blocking call acceptance on a permission prompt
       if (isNative) {
-        await callNativeBridge.requestCallPermissions();
+        callNativeBridge
+          .getPermissionsStatus()
+          .then((st) => {
+            if (!st?.recordAudio) {
+              return callNativeBridge.requestCallPermissions();
+            }
+            return null;
+          })
+          .catch(() => {});
       }
-      const res = await acceptVoiceCall(call.id || call.call_id);
+      const res = await acceptVoiceCall(callId, peerName);
       if (res?.ok && res?.call) {
         onCallUpdated?.(res.call);
+      } else if (res?.call && CALL_TERMINAL_STATES.has(res.call.state)) {
+        onCallUpdated?.(res.call);
       } else {
-        setErrorMsg(
-          res?.error === 'HOST_TRANSFER_REQUIRED'
-            ? 'Transfer audio room host role before accepting a private call.'
-            : res?.error === 'CALL_EXPIRED'
-              ? 'Call expired.'
-              : 'Unable to accept call.'
-        );
+        const msgMap = {
+          HOST_TRANSFER_REQUIRED: 'Leave or transfer your hosted audio room before accepting this call.',
+          CALL_EXPIRED: 'Call expired before pickup.',
+          CALL_ALREADY_RESOLVED: 'Call has already ended.',
+          USER_BUSY: 'Finish your other active call first.',
+          INVALID_CALL_ID: 'Call session is still initializing. Try again.',
+          UNAUTHORIZED: 'Session expired. Please sign in again.',
+        };
+        setErrorMsg(msgMap[res?.error] || (res?.error ? `Unable to accept call (${res.error}).` : 'Unable to accept call.'));
       }
+    } catch {
+      setErrorMsg('Connection error while accepting call.');
     } finally {
       setBusyAction(false);
     }
@@ -191,7 +209,7 @@ export default function VoiceCallOverlay({
       if (isCaller && isRingingPhase) {
         cancelVoiceCall(callId).catch(() => {});
       } else {
-        persistentAudioSessionManager.endPrivateCallSession('completed').catch(() => {});
+        persistentAudioSessionManager.endPrivateCallSession('completed', callId).catch(() => {});
       }
     }
   };

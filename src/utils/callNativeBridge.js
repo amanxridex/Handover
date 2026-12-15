@@ -60,8 +60,11 @@ export const callNativeBridge = {
     });
   },
 
-  acceptCall(callId) {
-    return safeInvoke('acceptCall', { callId: String(callId || '') });
+  acceptCall(callId, peerName = '') {
+    return safeInvoke('acceptCall', {
+      callId: String(callId || ''),
+      ...(peerName ? { peerName: String(peerName) } : {}),
+    });
   },
 
   declineCall(callId) {
@@ -90,6 +93,14 @@ export const callNativeBridge = {
 
   getPendingCallAction() {
     return safeInvoke('getPendingCallAction', {}, { ok: true, action: null });
+  },
+
+  getPendingDeepLink() {
+    return safeInvoke('getPendingDeepLink', {}, { ok: true, url: null });
+  },
+
+  onDeepLink(cb) {
+    return this.addListener('onDeepLink', cb);
   },
 
   getPermissionsStatus() {

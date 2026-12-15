@@ -794,11 +794,13 @@ class PersistentAudioSessionManagerImpl {
     }
   }
 
-  async endPrivateCallSession(reason = 'completed') {
-    const callId = this.state.callId;
-    if (!callId) return;
-    this._setState({ connectionState: SESSION_STATES.ENDING });
-    this._finalizeCallLocalCleanup();
+  async endPrivateCallSession(reason = 'completed', fallbackCallId = null) {
+    const callId = this.state.callId || fallbackCallId;
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
+      this._setState({ connectionState: SESSION_STATES.ENDING });
+      this._finalizeCallLocalCleanup();
+    }
+    if (!callId || callId === 'pending-call') return;
     await transitionVoiceCall(callId, 'end', reason).catch(() => {});
     callNativeBridge.endCall(callId).catch(() => {});
   }

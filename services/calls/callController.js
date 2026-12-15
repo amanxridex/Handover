@@ -136,6 +136,24 @@ export class HandoverCallController {
       return true;
     }
 
+    if (pathname === '/api/devices/notify' && req.method === 'POST') {
+      const recipientId = String(body.recipientId || '').trim();
+      if (!UUID_RE.test(recipientId) || recipientId === userId) {
+        sendJson(res, 400, { ok: false, error: 'INVALID_RECIPIENT' });
+        return true;
+      }
+      const result = await this.pushService.dispatchGenericNotificationPush({
+        recipientId,
+        kind: body.kind ? String(body.kind) : 'activity',
+        title: body.title ? String(body.title) : 'Handover',
+        body: body.body ? String(body.body) : '',
+        url: body.url ? String(body.url) : '/notifications',
+        tag: body.tag ? String(body.tag) : '',
+      });
+      sendJson(res, 200, { ok: true, ...result });
+      return true;
+    }
+
     // Call routes
     if (pathname === '/api/calls/active' && req.method === 'GET') {
       const { rows } = await this.pgPool.query(
@@ -265,7 +283,17 @@ export class HandoverCallController {
         'select public.accept_voice_call($1, $2, $3) as res',
         [token, callId, body.deviceId ? String(body.deviceId) : null]
       );
-      const out = rows[0]?.res || { ok: false, error: 'ACCEPT_FAILED' };
+      let out = rows[0]?.res || { ok: false, error: 'ACCEPT_FAILED' };
+      if (!out.ok && (out.already_accepted || out.error === 'ALREADY_ACCEPTED_ON_DEVICE')) {
+        const { rows: callRows } = await this.pgPool.query(
+          'select public.get_voice_call_by_id($1, $2) as res',
+          [token, callId]
+        );
+        const existing = callRows[0]?.res;
+        if (existing?.ok && existing.call && existing.call.receiver_id === userId) {
+          out = { ok: true, idempotent: true, call: existing.call };
+        }
+      }
       if (out.ok && out.call) {
         this.metrics.acceptedTotal += 1;
         this._publish(`call_user:${out.call.caller_id}`, 'call.accepted', {
@@ -282,6 +310,7 @@ export class HandoverCallController {
           receiverId: out.call.receiver_id,
           callId: out.call.id,
           reason: 'accepted',
+          acceptedDeviceId: body.deviceId || '',
           stateVersion: out.call.state_version,
         }).catch(() => {});
       }
@@ -346,9 +375,10 @@ export class HandoverCallController {
     }
 
     if (action === 'media-state') {
+      const wantMuted = body.isMuted !== undefined ? Boolean(body.isMuted) : Boolean(body.muted);
       const { rows } = await this.pgPool.query(
         'select public.update_voice_call_media_state($1, $2, $3, $4) as res',
-        [token, callId, Boolean(body.isMuted), Boolean(body.isSpeaking)]
+        [token, callId, wantMuted, Boolean(body.isSpeaking)]
       );
       sendJson(res, 200, rows[0]?.res || { ok: true });
       return true;

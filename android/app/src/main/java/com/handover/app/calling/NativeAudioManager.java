@@ -132,23 +132,25 @@ public final class NativeAudioManager {
         stopRingtoneAndVibration();
         if (audioManager == null) return;
 
-        audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(
-                            new AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build()
-                    )
-                    .setAcceptsDelayedFocusGain(false)
-                    .setOnAudioFocusChangeListener(focusListener)
-                    .build();
-            audioManager.requestAudioFocus(audioFocusRequest);
-        } else {
-            requestLegacyFocus();
-        }
-        setAudioRoute(currentRoute);
+        try {
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                        .setAudioAttributes(
+                                new AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build()
+                        )
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build();
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                requestLegacyFocus();
+            }
+            setAudioRoute(currentRoute);
+        } catch (Throwable ignored) {}
     }
 
     public synchronized void activateRoomAudioSession(boolean canSpeak, String route) {
@@ -156,25 +158,27 @@ public final class NativeAudioManager {
         stopRingtoneAndVibration();
         if (audioManager == null) return;
 
-        audioManager.setMode(canSpeak ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            int usage = canSpeak ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_MEDIA;
-            int content = canSpeak ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC;
-            audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(
-                            new AudioAttributes.Builder()
-                                    .setUsage(usage)
-                                    .setContentType(content)
-                                    .build()
-                    )
-                    .setAcceptsDelayedFocusGain(false)
-                    .setOnAudioFocusChangeListener(focusListener)
-                    .build();
-            audioManager.requestAudioFocus(audioFocusRequest);
-        } else {
-            requestLegacyFocus();
-        }
-        setAudioRoute(route != null ? route : "speaker");
+        try {
+            audioManager.setMode(canSpeak ? AudioManager.MODE_IN_COMMUNICATION : AudioManager.MODE_NORMAL);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                int usage = canSpeak ? AudioAttributes.USAGE_VOICE_COMMUNICATION : AudioAttributes.USAGE_MEDIA;
+                int content = canSpeak ? AudioAttributes.CONTENT_TYPE_SPEECH : AudioAttributes.CONTENT_TYPE_MUSIC;
+                audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(
+                                new AudioAttributes.Builder()
+                                        .setUsage(usage)
+                                        .setContentType(content)
+                                        .build()
+                        )
+                        .setAcceptsDelayedFocusGain(false)
+                        .setOnAudioFocusChangeListener(focusListener)
+                        .build();
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                requestLegacyFocus();
+            }
+            setAudioRoute(route != null ? route : "speaker");
+        } catch (Throwable ignored) {}
     }
 
     @SuppressWarnings("deprecation")
@@ -191,46 +195,48 @@ public final class NativeAudioManager {
         currentRoute = normalized;
         if (audioManager == null) return currentRoute;
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            List<AudioDeviceInfo> devices = audioManager.getAvailableCommunicationDevices();
-            AudioDeviceInfo target = null;
-            for (AudioDeviceInfo dev : devices) {
-                int t = dev.getType();
-                if ("bluetooth".equals(normalized) &&
-                        (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
-                    target = dev;
-                    break;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                List<AudioDeviceInfo> devices = audioManager.getAvailableCommunicationDevices();
+                AudioDeviceInfo target = null;
+                for (AudioDeviceInfo dev : devices) {
+                    int t = dev.getType();
+                    if ("bluetooth".equals(normalized) &&
+                            (t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLE_HEADSET)) {
+                        target = dev;
+                        break;
+                    }
+                    if ("speaker".equals(normalized) && t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                        target = dev;
+                        break;
+                    }
+                    if ("earpiece".equals(normalized) &&
+                            (t == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_USB_HEADSET)) {
+                        target = dev;
+                        break;
+                    }
                 }
-                if ("speaker".equals(normalized) && t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
-                    target = dev;
-                    break;
+                if (target != null) {
+                    audioManager.setCommunicationDevice(target);
+                } else if ("earpiece".equals(normalized)) {
+                    audioManager.clearCommunicationDevice();
                 }
-                if ("earpiece".equals(normalized) &&
-                        (t == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE || t == AudioDeviceInfo.TYPE_WIRED_HEADSET || t == AudioDeviceInfo.TYPE_USB_HEADSET)) {
-                    target = dev;
-                    break;
-                }
-            }
-            if (target != null) {
-                audioManager.setCommunicationDevice(target);
-            } else if ("earpiece".equals(normalized)) {
-                audioManager.clearCommunicationDevice();
-            }
-        } else {
-            if ("bluetooth".equals(normalized)) {
-                audioManager.setSpeakerphoneOn(false);
-                audioManager.startBluetoothSco();
-                audioManager.setBluetoothScoOn(true);
-            } else if ("speaker".equals(normalized)) {
-                audioManager.stopBluetoothSco();
-                audioManager.setBluetoothScoOn(false);
-                audioManager.setSpeakerphoneOn(true);
             } else {
-                audioManager.stopBluetoothSco();
-                audioManager.setBluetoothScoOn(false);
-                audioManager.setSpeakerphoneOn(false);
+                if ("bluetooth".equals(normalized)) {
+                    audioManager.setSpeakerphoneOn(false);
+                    audioManager.startBluetoothSco();
+                    audioManager.setBluetoothScoOn(true);
+                } else if ("speaker".equals(normalized)) {
+                    audioManager.stopBluetoothSco();
+                    audioManager.setBluetoothScoOn(false);
+                    audioManager.setSpeakerphoneOn(true);
+                } else {
+                    audioManager.stopBluetoothSco();
+                    audioManager.setBluetoothScoOn(false);
+                    audioManager.setSpeakerphoneOn(false);
+                }
             }
-        }
+        } catch (Throwable ignored) {}
 
         updateProximityLock(!roomSessionMode && "earpiece".equals(currentRoute));
         HandoverCallPlugin.notifyAudioRouteChanged(currentRoute);
@@ -240,7 +246,9 @@ public final class NativeAudioManager {
 
     public void setMicrophoneMuted(boolean muted) {
         if (audioManager != null) {
-            audioManager.setMicrophoneMute(muted);
+            try {
+                audioManager.setMicrophoneMute(muted);
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -266,20 +274,22 @@ public final class NativeAudioManager {
         updateProximityLock(false);
         if (audioManager == null) return;
 
-        audioManager.setMicrophoneMute(false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioManager.clearCommunicationDevice();
-        } else {
-            audioManager.stopBluetoothSco();
-            audioManager.setBluetoothScoOn(false);
-            audioManager.setSpeakerphoneOn(false);
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-            audioManager.abandonAudioFocusRequest(audioFocusRequest);
-            audioFocusRequest = null;
-        } else {
-            audioManager.abandonAudioFocus(focusListener);
-        }
-        audioManager.setMode(AudioManager.MODE_NORMAL);
+        try {
+            audioManager.setMicrophoneMute(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                audioManager.clearCommunicationDevice();
+            } else {
+                audioManager.stopBluetoothSco();
+                audioManager.setBluetoothScoOn(false);
+                audioManager.setSpeakerphoneOn(false);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                audioFocusRequest = null;
+            } else {
+                audioManager.abandonAudioFocus(focusListener);
+            }
+            audioManager.setMode(AudioManager.MODE_NORMAL);
+        } catch (Throwable ignored) {}
     }
 }

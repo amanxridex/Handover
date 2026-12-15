@@ -18,7 +18,7 @@ import com.handover.app.audio.AudioSessionNotificationManager;
 /**
  * Foreground service keeping Handover voice calls alive in the background,
  * managing audio focus, earpiece/speaker/Bluetooth routing, proximity wake-lock,
- * and original Handover ringtone/vibration playback.
+ * and original Handover ringtone/vibration playback. Crash-proofed for Android 14/15/16.
  */
 public class HandoverCallService extends Service {
     public static final String CMD_INCOMING = "incoming";
@@ -35,6 +35,11 @@ public class HandoverCallService extends Service {
 
     private static volatile NativeAudioManager audioManagerInstance;
     private static volatile String activeCallId = "";
+    private static volatile boolean running = false;
+
+    public static boolean isRunning() {
+        return running;
+    }
 
     public static void startIncoming(Context ctx, String callId, String callerName) {
         Intent intent = new Intent(ctx, HandoverCallService.class);
@@ -62,27 +67,38 @@ public class HandoverCallService extends Service {
 
     public static void setRoute(Context ctx, String route) {
         if (audioManagerInstance != null) {
-            audioManagerInstance.setAudioRoute(route);
+            try {
+                audioManagerInstance.setAudioRoute(route);
+            } catch (Throwable ignored) {}
             return;
         }
-        Intent intent = new Intent(ctx, HandoverCallService.class);
-        intent.setAction(CMD_ROUTE);
-        intent.putExtra(EXTRA_ROUTE, route);
-        ctx.startService(intent);
+        try {
+            Intent intent = new Intent(ctx, HandoverCallService.class);
+            intent.setAction(CMD_ROUTE);
+            intent.putExtra(EXTRA_ROUTE, route);
+            ctx.startService(intent);
+        } catch (Throwable ignored) {}
     }
 
     public static void setMuted(boolean muted) {
         if (audioManagerInstance != null) {
-            audioManagerInstance.setMicrophoneMuted(muted);
+            try {
+                audioManagerInstance.setMicrophoneMuted(muted);
+            } catch (Throwable ignored) {}
         }
     }
 
     public static void stopService(Context ctx) {
+        running = false;
         CallNotificationManager.dismissAllCallNotifications(ctx);
         if (audioManagerInstance != null) {
-            audioManagerInstance.deactivateVoiceAudioSession();
+            try {
+                audioManagerInstance.deactivateVoiceAudioSession();
+            } catch (Throwable ignored) {}
         }
-        ctx.stopService(new Intent(ctx, HandoverCallService.class));
+        try {
+            ctx.stopService(new Intent(ctx, HandoverCallService.class));
+        } catch (Throwable ignored) {}
     }
 
     private static void startCompat(Context ctx, Intent intent) {
@@ -92,8 +108,8 @@ public class HandoverCallService extends Service {
             } else {
                 ctx.startService(intent);
             }
-        } catch (RuntimeException e) {
-            // Background FGS restriction fallback on Android 12+: still show safe incoming notification
+        } catch (Throwable e) {
+            running = false;
             if (CMD_INCOMING.equals(intent.getAction())) {
                 CallNotificationManager.showIncomingCallNotification(
                         ctx,
@@ -127,33 +143,36 @@ public class HandoverCallService extends Service {
         }
 
         if (CMD_ROUTE.equals(action) && intent != null) {
-            audioManagerInstance.setAudioRoute(intent.getStringExtra(EXTRA_ROUTE));
-            return START_STICKY;
+            try {
+                audioManagerInstance.setAudioRoute(intent.getStringExtra(EXTRA_ROUTE));
+            } catch (Throwable ignored) {}
+            return START_NOT_STICKY;
         }
 
         if (CMD_MUTE.equals(action) && intent != null) {
-            audioManagerInstance.setMicrophoneMuted(intent.getBooleanExtra(EXTRA_MUTED, false));
-            return START_STICKY;
+            try {
+                audioManagerInstance.setMicrophoneMuted(intent.getBooleanExtra(EXTRA_MUTED, false));
+            } catch (Throwable ignored) {}
+            return START_NOT_STICKY;
         }
 
         if (CMD_INCOMING.equals(action)) {
-            Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, false);
-            Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, false);
-            startForegroundWithTypes(notif, false, fallbackNotif);
-            try {
-                CallNotificationManager.showIncomingCallNotification(this, activeCallId, peerName);
-            } catch (RuntimeException ignored) {}
+            Notification notif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, true);
+            Notification fallbackNotif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, false);
+            startForegroundWithTypes(CallNotificationManager.INCOMING_NOTIFICATION_ID, notif, false, fallbackNotif);
             try {
                 audioManagerInstance.startIncomingRingtoneAndVibration();
-            } catch (RuntimeException ignored) {}
+            } catch (Throwable ignored) {}
             return START_NOT_STICKY;
         }
 
         if (CMD_OUTGOING.equals(action)) {
             Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, true);
-            startForegroundWithTypes(notif, true, fallbackNotif);
-            audioManagerInstance.activateVoiceAudioSession();
+            startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
+            try {
+                audioManagerInstance.activateVoiceAudioSession();
+            } catch (Throwable ignored) {}
             return START_STICKY;
         }
 
@@ -162,17 +181,26 @@ public class HandoverCallService extends Service {
             Notification notif = AudioSessionNotificationManager.buildOngoingCallNotification(
                     this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
             );
-            Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, false);
-            startForegroundWithTypes(notif, true, fallbackNotif);
-            audioManagerInstance.activateVoiceAudioSession();
-            HandoverConnectionService.markActive(activeCallId);
+            Notification fallbackNotif = AudioSessionNotificationManager.buildFallbackOngoingCallNotification(
+                    this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
+            );
+            startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
+            try {
+                audioManagerInstance.activateVoiceAudioSession();
+                HandoverConnectionService.markActive(activeCallId);
+            } catch (Throwable ignored) {}
             return START_STICKY;
         }
 
         return START_NOT_STICKY;
     }
 
-    private void startForegroundWithTypes(Notification notif, boolean includeMicrophoneIfPermitted, Notification fallbackNotif) {
+    private void startForegroundWithTypes(
+            int notificationId,
+            Notification notif,
+            boolean includeMicrophoneIfPermitted,
+            Notification fallbackNotif
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             boolean hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                     == PackageManager.PERMISSION_GRANTED;
@@ -181,35 +209,48 @@ public class HandoverCallService extends Service {
                 types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             }
             try {
-                startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, types);
-            } catch (RuntimeException e) {
+                startForeground(notificationId, notif, types);
+                running = true;
+                return;
+            } catch (Throwable e) {
                 try {
                     startForeground(
-                            CallNotificationManager.ONGOING_NOTIFICATION_ID,
+                            notificationId,
                             fallbackNotif != null ? fallbackNotif : notif,
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
                     );
-                } catch (RuntimeException ignored) {
+                    running = true;
+                    return;
+                } catch (Throwable ignored) {
+                    running = false;
                     stopSelf();
                 }
             }
         } else {
             try {
-                startForeground(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif);
-            } catch (RuntimeException ignored) {}
+                startForeground(notificationId, notif);
+                running = true;
+            } catch (Throwable ignored) {
+                running = false;
+            }
         }
     }
 
     private void stopForegroundCompat() {
+        running = false;
         if (audioManagerInstance != null) {
-            audioManagerInstance.deactivateVoiceAudioSession();
+            try {
+                audioManagerInstance.deactivateVoiceAudioSession();
+            } catch (Throwable ignored) {}
         }
         CallNotificationManager.dismissAllCallNotifications(this);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override

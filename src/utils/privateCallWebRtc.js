@@ -40,13 +40,23 @@ export class PrivateCallWebRtcClient {
     this.statsTimer = null;
     this.reconnectTimer = null;
     this.graceTimer = null;
+    this.offerRetryTimer = null;
+    this.readyBeaconTimer = null;
     this.reconnectAttempts = 0;
     this.pendingCandidates = [];
+    this.localIceCandidates = [];
+    this.hasAnswer = false;
+    this.hasOffer = false;
+    this._lastOfferSdp = '';
+    this._signalChain = Promise.resolve();
+    this._reportedState = '';
     this.muted = false;
     this.destroyed = false;
 
     this.unsubscribe = subscribeRealtimeChannel(this.channelName, 'rtc_signal', (msg) => {
-      this._handleSignal(msg).catch(() => {});
+      this._signalChain = this._signalChain
+        .then(() => this._handleSignal(msg))
+        .catch(() => {});
     });
 
     this._onNetworkOnline = () => {
@@ -61,7 +71,6 @@ export class PrivateCallWebRtcClient {
     this._onVisibilityChange = () => {
       if (this.destroyed || typeof document === 'undefined') return;
       if (document.visibilityState === 'visible') {
-        // Verify mic track & remote audio element survived backgrounding; trigger recovery if needed
         if (this.remoteAudio && this.remoteAudio.paused && this.remoteAudio.srcObject) {
           this.remoteAudio.play().catch(() => {});
         }
@@ -69,7 +78,14 @@ export class PrivateCallWebRtcClient {
         if (trackEnded && this.pc) {
           this._reacquireMicTrack().catch(() => {});
         }
-        if (this.pc && (this.pc.connectionState === 'disconnected' || this.pc.connectionState === 'failed') && this.isCaller) {
+        if (
+          this.pc &&
+          (this.pc.connectionState === 'disconnected' ||
+            this.pc.connectionState === 'failed' ||
+            this.pc.iceConnectionState === 'disconnected' ||
+            this.pc.iceConnectionState === 'failed') &&
+          this.isCaller
+        ) {
           this._attemptIceRestart();
         }
       }
@@ -81,6 +97,12 @@ export class PrivateCallWebRtcClient {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this._onVisibilityChange);
     }
+  }
+
+  _emitConnState(next) {
+    if (this.destroyed || !next || this._reportedState === next) return;
+    this._reportedState = next;
+    this.onConnectionState?.(next);
   }
 
   async start(deviceId = undefined) {
@@ -102,6 +124,9 @@ export class PrivateCallWebRtcClient {
           autoGainControl: true,
         };
 
+    // Fetch ICE servers in parallel with microphone acquisition to cut call connect latency
+    const icePromise = getHandoverIceServers().catch(() => undefined);
+
     try {
       this.localStream = await navigator.mediaDevices.getUserMedia({
         audio: audioConstraint,
@@ -114,16 +139,87 @@ export class PrivateCallWebRtcClient {
       throw new Error(err?.message || 'MICROPHONE_UNAVAILABLE');
     }
 
+    if (this.destroyed) {
+      for (const track of this.localStream.getTracks()) track.stop();
+      this.localStream = null;
+      return;
+    }
+
     for (const track of this.localStream.getAudioTracks()) {
       track.enabled = !this.muted;
     }
 
-    await this._initPeer();
+    const iceServers = await icePromise;
+    await this._initPeer(iceServers);
+    if (this.destroyed) return;
+
     this._startVad();
     this._startStatsMonitor();
 
     if (this.isCaller) {
       await this._sendOffer();
+      this._startOfferRetryLoop();
+    } else {
+      this._sendReadySignal();
+      this._startReadyBeaconLoop();
+    }
+  }
+
+  _sendReadySignal() {
+    if (this.destroyed || this.isCaller || this.hasOffer) return;
+    broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
+      from: this.myUserId,
+      to: this.peerUserId,
+      mediaSessionId: this.mediaSessionId,
+      type: 'rtc_ready',
+    }).catch(() => {});
+  }
+
+  _startReadyBeaconLoop() {
+    if (this.readyBeaconTimer || this.isCaller || this.hasOffer) return;
+    let attempts = 0;
+    this.readyBeaconTimer = setInterval(() => {
+      attempts += 1;
+      if (this.destroyed || this.hasOffer || attempts > 16) {
+        clearInterval(this.readyBeaconTimer);
+        this.readyBeaconTimer = null;
+        return;
+      }
+      this._sendReadySignal();
+    }, 1000);
+  }
+
+  _startOfferRetryLoop() {
+    if (this.offerRetryTimer || !this.isCaller || this.hasAnswer) return;
+    let attempts = 0;
+    this.offerRetryTimer = setInterval(() => {
+      attempts += 1;
+      if (this.destroyed || this.hasAnswer || attempts > 14) {
+        clearInterval(this.offerRetryTimer);
+        this.offerRetryTimer = null;
+        return;
+      }
+      this._rebroadcastCurrentOfferAndIce().catch(() => {});
+    }, 1400);
+  }
+
+  async _rebroadcastCurrentOfferAndIce() {
+    if (this.destroyed || !this.pc?.localDescription || this.hasAnswer) return;
+    await broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
+      from: this.myUserId,
+      to: this.peerUserId,
+      mediaSessionId: this.mediaSessionId,
+      type: 'offer',
+      sdp: this.pc.localDescription,
+    });
+    for (const candidate of this.localIceCandidates.slice(0, 12)) {
+      broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
+        from: this.myUserId,
+        to: this.peerUserId,
+        mediaSessionId: this.mediaSessionId,
+        type: 'ice',
+        candidate,
+      }).catch(() => {});
     }
   }
 
@@ -146,11 +242,15 @@ export class PrivateCallWebRtcClient {
     this.localStream = newStream;
   }
 
-  async _initPeer() {
+  async _initPeer(prefetchedIceServers = undefined) {
     if (this.pc) {
-      this.pc.close();
+      try {
+        this.pc.close();
+      } catch {}
     }
-    const iceServers = await getHandoverIceServers();
+    const iceServers = prefetchedIceServers || (await getHandoverIceServers());
+    if (this.destroyed) return;
+
     const pc = new RTCPeerConnection({
       iceServers,
       iceTransportPolicy: this.forceRelay ? 'relay' : 'all',
@@ -165,34 +265,39 @@ export class PrivateCallWebRtcClient {
 
     pc.onicecandidate = (e) => {
       if (e.candidate && !this.destroyed) {
+        if (this.localIceCandidates.length < 30) {
+          this.localIceCandidates.push(e.candidate);
+        }
         broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
           from: this.myUserId,
           to: this.peerUserId,
           mediaSessionId: this.mediaSessionId,
           type: 'ice',
           candidate: e.candidate,
-        });
+        }).catch(() => {});
       }
     };
 
     pc.ontrack = (e) => {
       const stream = e.streams?.[0] || new MediaStream([e.track]);
       if (!this.remoteAudio) {
-        this.remoteAudio = document.createElement('audio');
-        this.remoteAudio.autoplay = true;
-        this.remoteAudio.playsInline = true;
+        const el = document.createElement('audio');
+        el.autoplay = true;
+        el.playsInline = true;
+        el.style.display = 'none';
+        if (typeof document !== 'undefined' && document.body) {
+          document.body.appendChild(el);
+        }
+        this.remoteAudio = el;
       }
       this.remoteAudio.srcObject = stream;
       this.remoteAudio.play().catch(() => {});
       this._startRemoteVad(stream);
     };
 
-    pc.onconnectionstatechange = () => {
+    const handleStateTransition = (rawState) => {
       if (this.destroyed) return;
-      const st = pc.connectionState;
-      this.onConnectionState?.(st);
-
-      if (st === 'connected') {
+      if (rawState === 'connected' || rawState === 'completed') {
         this.reconnectAttempts = 0;
         if (this.reconnectTimer) {
           clearTimeout(this.reconnectTimer);
@@ -202,8 +307,26 @@ export class PrivateCallWebRtcClient {
           clearTimeout(this.graceTimer);
           this.graceTimer = null;
         }
-      } else if (st === 'disconnected' || st === 'failed') {
+        if (this.remoteAudio && this.remoteAudio.paused && this.remoteAudio.srcObject) {
+          this.remoteAudio.play().catch(() => {});
+        }
+        this._emitConnState('connected');
+      } else if (rawState === 'disconnected' || rawState === 'failed') {
+        this._emitConnState(rawState);
         this._scheduleReconnectFlow();
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      handleStateTransition(pc.connectionState);
+    };
+
+    pc.oniceconnectionstatechange = () => {
+      const ice = pc.iceConnectionState;
+      if (ice === 'connected' || ice === 'completed') {
+        handleStateTransition('connected');
+      } else if (ice === 'failed') {
+        handleStateTransition('failed');
       }
     };
   }
@@ -212,7 +335,13 @@ export class PrivateCallWebRtcClient {
     if (this.destroyed) return;
     if (!this.graceTimer) {
       this.graceTimer = setTimeout(() => {
-        if (!this.destroyed && this.pc && this.pc.connectionState !== 'connected') {
+        if (
+          !this.destroyed &&
+          this.pc &&
+          this.pc.connectionState !== 'connected' &&
+          this.pc.iceConnectionState !== 'connected' &&
+          this.pc.iceConnectionState !== 'completed'
+        ) {
           this.onReconnectTimeout?.();
         }
       }, RECONNECT_GRACE_MS);
@@ -230,6 +359,7 @@ export class PrivateCallWebRtcClient {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.destroyed && this.pc && this.pc.connectionState !== 'connected') {
+        this.hasAnswer = false;
         this._sendOffer({ iceRestart: true }).catch(() => {});
       }
     }, delayMs);
@@ -259,9 +389,37 @@ export class PrivateCallWebRtcClient {
       return;
     }
 
+    if (msg.type === 'rtc_ready') {
+      if (this.isCaller && !this.hasAnswer && this.pc?.localDescription) {
+        await this._rebroadcastCurrentOfferAndIce();
+      }
+      return;
+    }
+
     if (!this.pc) await this._initPeer();
+    if (this.destroyed || !this.pc) return;
 
     if (msg.type === 'offer') {
+      this.hasOffer = true;
+      if (this.readyBeaconTimer) {
+        clearInterval(this.readyBeaconTimer);
+        this.readyBeaconTimer = null;
+      }
+
+      const incomingSdp = msg.sdp?.sdp || '';
+      if (incomingSdp && incomingSdp === this._lastOfferSdp && this.pc.localDescription) {
+        // Re-transmit existing answer without resetting PeerConnection
+        await broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
+          from: this.myUserId,
+          to: this.peerUserId,
+          mediaSessionId: this.mediaSessionId,
+          type: 'answer',
+          sdp: this.pc.localDescription,
+        });
+        return;
+      }
+
+      this._lastOfferSdp = incomingSdp;
       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
       while (this.pendingCandidates.length > 0) {
         const c = this.pendingCandidates.shift();
@@ -277,6 +435,12 @@ export class PrivateCallWebRtcClient {
         sdp: this.pc.localDescription,
       });
     } else if (msg.type === 'answer') {
+      if (this.hasAnswer && this.pc.signalingState === 'stable') return;
+      this.hasAnswer = true;
+      if (this.offerRetryTimer) {
+        clearInterval(this.offerRetryTimer);
+        this.offerRetryTimer = null;
+      }
       await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
       while (this.pendingCandidates.length > 0) {
         const c = this.pendingCandidates.shift();
@@ -447,6 +611,14 @@ export class PrivateCallWebRtcClient {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this._onVisibilityChange);
     }
+    if (this.offerRetryTimer) {
+      clearInterval(this.offerRetryTimer);
+      this.offerRetryTimer = null;
+    }
+    if (this.readyBeaconTimer) {
+      clearInterval(this.readyBeaconTimer);
+      this.readyBeaconTimer = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -476,11 +648,17 @@ export class PrivateCallWebRtcClient {
       this.localStream = null;
     }
     if (this.remoteAudio) {
-      this.remoteAudio.srcObject = null;
+      try {
+        this.remoteAudio.pause();
+        this.remoteAudio.srcObject = null;
+        this.remoteAudio.parentNode?.removeChild(this.remoteAudio);
+      } catch {}
       this.remoteAudio = null;
     }
     if (this.pc) {
-      this.pc.close();
+      try {
+        this.pc.close();
+      } catch {}
       this.pc = null;
     }
     this.unsubscribe?.();
