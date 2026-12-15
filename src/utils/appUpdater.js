@@ -1,10 +1,16 @@
 /* global __APP_BUILD_VERSION__ */
 import { isNativePlatform } from './nativeBridge';
+import { persistentAudioSessionManager, SESSION_TYPES } from '../services/persistentAudioSessionManager';
 
 let reloadScheduled = false;
 
 async function forceCleanReload() {
   if (reloadScheduled) return true;
+  // Never interrupt an active call or live audio room for an OTA reload
+  const activeType = persistentAudioSessionManager.getState()?.sessionType;
+  if (activeType && activeType !== SESSION_TYPES.NONE) {
+    return false;
+  }
   reloadScheduled = true;
 
   try {
@@ -21,7 +27,8 @@ async function forceCleanReload() {
 }
 
 export async function checkAndApplyAppUpdate() {
-  if (!import.meta.env.PROD || typeof window === 'undefined' || isNativePlatform()) {
+  const isRemoteHttps = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+  if (!import.meta.env.PROD || typeof window === 'undefined' || (isNativePlatform() && !isRemoteHttps)) {
     return false;
   }
 

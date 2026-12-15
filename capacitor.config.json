@@ -3,11 +3,17 @@
   "appName": "Handover",
   "webDir": "dist",
   "bundledWebRuntime": false,
+  "server": {
+    "url": "https://handover.playstax.xyz",
+    "cleartext": false,
+    "androidScheme": "https",
+    "errorPath": "offline.html"
+  },
   "ios": {
     "contentInset": "never"
   },
   "android": {
-    "backgroundColor": "#0A84FF"
+    "backgroundColor": "#0052FF"
   },
   "plugins": {
     "StatusBar": {

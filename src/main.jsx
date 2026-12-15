@@ -12,6 +12,22 @@ if (typeof document !== 'undefined') {
   document.addEventListener('touchstart', () => {}, { passive: true });
 }
 
+if (
+  import.meta.env.PROD &&
+  isNativePlatform() &&
+  typeof window !== 'undefined' &&
+  window.location?.protocol === 'https:'
+) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkAndApplyAppUpdate().catch(() => {});
+    }
+  });
+  setInterval(() => {
+    checkAndApplyAppUpdate().catch(() => {});
+  }, 5 * 60 * 1000);
+}
+
 if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativePlatform()) {
   window.addEventListener('load', () => {
     let refreshing = false;

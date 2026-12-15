@@ -122,6 +122,10 @@ export default function HomeFeedScreen({
   const pullStartYRef = useRef(null);
   const pullStartXRef = useRef(null);
   const pullTriggeredHapticRef = useRef(false);
+  const swipeStartXRef = useRef(null);
+  const swipeStartYRef = useRef(null);
+  const swipeStartTimeRef = useRef(0);
+  const swipeIgnoreRef = useRef(false);
 
   const [activeCapsule, setActiveCapsule] = useState('squad-1');
   const [feedMode, setFeedMode] = useState('Feed');
@@ -295,6 +299,69 @@ export default function HomeFeedScreen({
     }
   };
 
+  const handleFeedSwipeStart = (e) => {
+    swipeIgnoreRef.current = false;
+    swipeStartXRef.current = null;
+    swipeStartYRef.current = null;
+    if (createChooserOpen || activeCommentsPostId || feedMenuOpen) {
+      swipeIgnoreRef.current = true;
+      return;
+    }
+    const touch = e.touches?.[0];
+    if (!touch || e.touches.length !== 1) return;
+
+    // Preserve inner horizontal scrollers (e.g., story capsules) and inputs
+    let node = e.target instanceof Element ? e.target : null;
+    while (node && node !== e.currentTarget) {
+      const tag = node.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        swipeIgnoreRef.current = true;
+        return;
+      }
+      const style = window.getComputedStyle(node);
+      const ovX = style?.overflowX;
+      if ((ovX === 'auto' || ovX === 'scroll') && node.scrollWidth > node.clientWidth + 4) {
+        swipeIgnoreRef.current = true;
+        return;
+      }
+      node = node.parentElement;
+    }
+
+    swipeStartXRef.current = touch.clientX;
+    swipeStartYRef.current = touch.clientY;
+    swipeStartTimeRef.current = Date.now();
+  };
+
+  const handleFeedSwipeEnd = (e) => {
+    if (swipeIgnoreRef.current || swipeStartXRef.current === null || swipeStartYRef.current === null) {
+      swipeIgnoreRef.current = false;
+      swipeStartXRef.current = null;
+      swipeStartYRef.current = null;
+      return;
+    }
+    const touch = e.changedTouches?.[0];
+    const startX = swipeStartXRef.current;
+    const startY = swipeStartYRef.current;
+    const elapsed = Date.now() - swipeStartTimeRef.current;
+    swipeStartXRef.current = null;
+    swipeStartYRef.current = null;
+    if (!touch || elapsed > 650) return;
+
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+    if (Math.abs(dx) < 68 || Math.abs(dx) <= Math.abs(dy) * 1.45) {
+      return;
+    }
+
+    if (dx < 0) {
+      // Swipe right -> left opens Reels (Overs)
+      onSelectTab?.('overs');
+    } else {
+      // Swipe left -> right opens Rooms
+      onSelectTab?.('search');
+    }
+  };
+
   const toggleLike = (postId) => {
     triggerLightHaptic();
     let nextState = null;
@@ -347,7 +414,16 @@ export default function HomeFeedScreen({
     arcCircumference * (1 - (isRefreshing ? 0.72 : pullProgress));
 
   return (
-    <section className="feed-screen" aria-label="Home feed">
+    <section
+      className="feed-screen"
+      aria-label="Home feed"
+      onTouchStart={handleFeedSwipeStart}
+      onTouchEnd={handleFeedSwipeEnd}
+      onTouchCancel={() => {
+        swipeStartXRef.current = null;
+        swipeStartYRef.current = null;
+      }}
+    >
       {/* Liquid Top Aurora Pull Glow */}
       {ptrVisible && (
         <div
