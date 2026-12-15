@@ -7,111 +7,7 @@ import {
   toggleOverLikeInDb,
 } from '../services/oversService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
-import feedPillowFight from '../assets/feed-pillow-fight.jpg';
-import feedWarmPost from '../assets/feed-warm-post.jpg';
-import creation3 from '../assets/creation-3.jpg';
-import creation4 from '../assets/creation-4.jpg';
-import creation5 from '../assets/creation-5.jpg';
-import creation6 from '../assets/creation-6.jpg';
 import avatarJacob from '../assets/avatar-jacob.jpg';
-import chatAlice from '../assets/chat-alice.jpg';
-import chatBella from '../assets/chat-bella.jpg';
-import chatCharlie from '../assets/chat-charlie.jpg';
-import chatDavid from '../assets/chat-david.jpg';
-
-const INITIAL_OVERS = [
-  {
-    id: 'over-1',
-    feedType: 'for-you',
-    username: 'abhi',
-    displayName: 'Jass Singh',
-    role: 'Founder',
-    avatar: chatAlice,
-    media: creation3,
-    caption: 'Behind the scenes shooting the Nike Air Max campaign in Tokyo — natural light only.',
-    tag: 'Nike · Creator Drop',
-    duration: '0:24',
-    likes: 1420,
-    comments: [
-      { id: 'c1', user: 'jacob_m', text: 'Color grading on this is unreal.' },
-      { id: 'c2', user: 'bellastudio', text: 'Need the lens breakdown!' },
-    ],
-  },
-  {
-    id: 'over-2',
-    feedType: 'following',
-    username: 'abhi',
-    displayName: 'Jass Singh',
-    role: 'Founder',
-    avatar: chatCharlie,
-    media: feedPillowFight,
-    caption: 'Weekend studio chaos turning a 60-second brand brief into a viral Over.',
-    tag: 'Adidas · Originals',
-    duration: '0:18',
-    likes: 984,
-    comments: [
-      { id: 'c3', user: 'david.k', text: 'Energy in the first 3 seconds hooks immediately.' },
-    ],
-  },
-  {
-    id: 'over-3',
-    feedType: 'for-you',
-    username: 'abhi',
-    displayName: 'Jass Singh',
-    role: 'Founder',
-    avatar: chatBella,
-    media: creation5,
-    caption: 'How we structure creator handovers so brands ship 3x faster with zero revisions.',
-    tag: 'Handover · Playbook',
-    duration: '0:31',
-    likes: 2150,
-    comments: [
-      { id: 'c4', user: 'alicedesigns', text: 'This saved our last launch.' },
-    ],
-  },
-  {
-    id: 'over-4',
-    feedType: 'following',
-    username: 'abhi',
-    displayName: 'Jass Singh',
-    role: 'Founder',
-    avatar: avatarJacob,
-    media: feedWarmPost,
-    caption: 'Golden hour test reel for Starbucks Reserve — handheld 50mm.',
-    tag: 'Starbucks · Reserve',
-    duration: '0:15',
-    likes: 765,
-    comments: [],
-  },
-  {
-    id: 'over-5',
-    feedType: 'for-you',
-    username: 'abhi',
-    displayName: 'Jass Singh',
-    role: 'Founder',
-    avatar: chatDavid,
-    media: creation4,
-    caption: 'Unboxing our limited creator kit before tomorrow’s live campaign drop.',
-    tag: 'Sony · Alpha',
-    duration: '0:27',
-    likes: 1188,
-    comments: [],
-  },
-  {
-    id: 'over-6',
-    feedType: 'for-you',
-    username: 'abhi',
-    displayName: 'Jass Singh',
-    role: 'Founder',
-    avatar: chatAlice,
-    media: creation6,
-    caption: 'Quick transition cut from storyboard to final delivery.',
-    tag: 'Gymshark · Motion',
-    duration: '0:14',
-    likes: 642,
-    comments: [],
-  },
-];
 
 function formatCompactCount(num) {
   if (num >= 1000) {
@@ -127,13 +23,11 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   const [savedIds, setSavedIds] = useState({});
   const [pausedIds, setPausedIds] = useState({});
   const [muted, setMuted] = useState(false);
-  const allOvers =
-    dbOvers.length > 0
-      ? [...extraOvers, ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id))]
-      : [...extraOvers, ...INITIAL_OVERS];
-  const [commentsMap, setCommentsMap] = useState(() =>
-    Object.fromEntries(INITIAL_OVERS.map((item) => [item.id, item.comments]))
-  );
+  const allOvers = [
+    ...extraOvers,
+    ...dbOvers.filter((d) => !extraOvers.some((e) => e.id === d.id)),
+  ];
+  const [commentsMap, setCommentsMap] = useState({});
   const [activeCommentOverId, setActiveCommentOverId] = useState(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [toastMsg, setToastMsg] = useState('');
