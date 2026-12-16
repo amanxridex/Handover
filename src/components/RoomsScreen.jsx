@@ -864,8 +864,11 @@ export default function RoomsScreen({
             type="button"
             className="cr-leave-quiet-btn"
             onClick={handleLeaveLiveRoom}
+            aria-label="Leave quietly"
           >
-            ✌ Leave quietly
+            <span aria-hidden="true">✌</span>
+            <span>Leave</span>
+            <span className="cr-leave-extra"> quietly</span>
           </button>
 
           <div className="cr-dock-right">

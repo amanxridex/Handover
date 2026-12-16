@@ -44,6 +44,7 @@ body,
   position: fixed;
   inset: 0;
   height: 100%;
+  height: 100dvh;
   width: 100%;
   overflow: hidden;
   overscroll-behavior: none;
@@ -10895,9 +10896,12 @@ button,
 .cr-screen {
   position: relative;
   width: 100%;
+  max-width: 100%;
   height: 100%;
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  overflow: hidden;
   background: #090a0d;
   color: #ffffff;
   display: flex;
@@ -10908,7 +10912,9 @@ button,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: calc(max(env(safe-area-inset-top, 0px), 14px) + 4px) 18px 8px;
+  gap: 8px;
+  max-width: 100%;
+  padding: calc(max(env(safe-area-inset-top, 0px), 14px) + 4px) 14px 8px;
   flex-shrink: 0;
 }
 
@@ -10965,7 +10971,7 @@ button,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px 18px 8px;
+  padding: 6px 16px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -11705,12 +11711,15 @@ button,
 .cr-room-meta-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   padding: 4px 10px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  max-width: 62%;
+  flex: 1;
+  min-width: 0;
+  max-width: none;
 }
 
 .cr-room-live-dot {
@@ -12214,15 +12223,17 @@ button,
   align-items: center;
   gap: 6px;
   height: 34px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cr-end-top-btn {
@@ -12236,6 +12247,8 @@ button,
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .cr-status-strip {
@@ -12450,11 +12463,15 @@ button,
 
 .cr-club-dock {
   position: relative;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px max(env(safe-area-inset-bottom, 0px), 16px);
+  gap: 6px;
+  padding: 10px max(12px, env(safe-area-inset-left, 0px)) max(calc(env(safe-area-inset-bottom, 0px) + 10px), 14px) max(12px, env(safe-area-inset-right, 0px));
   background: #11131a;
   border-top: 1px solid rgba(255, 255, 255, 0.09);
   flex-shrink: 0;
@@ -12464,52 +12481,62 @@ button,
 .cr-leave-quiet-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 42px;
-  padding: 0 16px;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 10px;
   border: none;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.1);
   color: #f8fafc;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cr-leave-extra {
+  display: none;
 }
 
 .cr-dock-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .cr-dock-icon-btn {
   position: relative;
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 36px;
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
+  font-size: 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .cr-dock-badge {
   position: absolute;
   top: -4px;
   right: -4px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
   border-radius: 9999px;
   background: #ea580c;
   color: #ffffff;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
   display: flex;
   align-items: center;
@@ -12521,16 +12548,17 @@ button,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 42px;
-  padding: 0 18px;
+  gap: 5px;
+  height: 36px;
+  padding: 0 12px;
   border-radius: 9999px;
   border: none;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cr-mic-primary-btn.is-live {
@@ -12549,24 +12577,70 @@ button,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 42px;
-  padding: 0 16px;
+  gap: 4px;
+  height: 36px;
+  padding: 0 10px;
   border-radius: 9999px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.12);
   color: #ffffff;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cr-raise-primary-btn.is-pending {
   background: rgba(245, 158, 11, 0.22);
   border-color: rgba(245, 158, 11, 0.5);
   color: #fde68a;
+}
+
+@media (min-width: 430px) {
+  .cr-club-dock {
+    gap: 10px;
+    padding: 12px 16px max(env(safe-area-inset-bottom, 0px), 16px);
+  }
+  .cr-leave-quiet-btn {
+    height: 42px;
+    padding: 0 15px;
+    font-size: 13.5px;
+  }
+  .cr-leave-extra {
+    display: inline;
+  }
+  .cr-dock-right {
+    gap: 8px;
+  }
+  .cr-dock-icon-btn {
+    width: 40px;
+    height: 40px;
+    font-size: 16px;
+  }
+  .cr-mic-primary-btn {
+    height: 42px;
+    padding: 0 16px;
+    font-size: 13.5px;
+  }
+  .cr-raise-primary-btn {
+    height: 42px;
+    padding: 0 15px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 350px) {
+  .cr-club-dock {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  .cr-dock-right {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
 }
 
 /* ================================
@@ -12981,6 +13055,8 @@ button,
   padding: 7px 12px;
   border-radius: 9999px;
   cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .pcall-header-center {
