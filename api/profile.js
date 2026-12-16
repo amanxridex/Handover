@@ -13,7 +13,7 @@ function buildProfileCacheKey(profileId, username, mode = 'overview') {
     .trim()
     .replace(/^@+/, '')
     .toLowerCase();
-  const prefix = mode === 'public' ? 'handover:profile:public:v1' : 'handover:profile:overview:v1';
+  const prefix = mode === 'public' ? 'handover:profile:public:v1' : 'handover:profile:overview:v2';
   return `${prefix}:${cleanId || cleanUser || 'unknown'}`;
 }
 
@@ -94,22 +94,34 @@ export default async function handler(req, res) {
       key: cacheKey,
       ttlSeconds: 60,
       loader: async () => {
-        let postsQuery = supabase
-          .from('posts')
-          .select('id, headline, image_url, category, likes_count, created_at')
-          .eq('is_deleted', false)
-          .order('created_at', { ascending: false })
-          .limit(30);
+        const applyAuthorFilter = (query) => {
+          if (hasId && cleanUsername) {
+            return query.or(
+              `author_id.eq.${profileId},author_username.ilike.${cleanUsername}`
+            );
+          }
+          if (hasId) return query.eq('author_id', profileId);
+          return query.ilike('author_username', cleanUsername);
+        };
 
-        if (hasId && cleanUsername) {
-          postsQuery = postsQuery.or(
-            `author_id.eq.${profileId},author_username.ilike.${cleanUsername}`
-          );
-        } else if (hasId) {
-          postsQuery = postsQuery.eq('author_id', profileId);
-        } else {
-          postsQuery = postsQuery.ilike('author_username', cleanUsername);
-        }
+        const postsQuery = applyAuthorFilter(
+          supabase
+            .from('posts')
+            .select('id, headline, image_url, category, likes_count, created_at')
+            .eq('is_deleted', false)
+            .order('created_at', { ascending: false })
+            .limit(30)
+        );
+
+        const oversQuery = applyAuthorFilter(
+          supabase
+            .from('overs')
+            .select(
+              'id, author_id, author_name, author_username, author_role, media_url, thumbnail_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at'
+            )
+            .order('created_at', { ascending: false })
+            .limit(30)
+        );
 
         const followersPromise = hasId
           ? supabase
@@ -125,8 +137,9 @@ export default async function handler(req, res) {
               .eq('follower_id', profileId)
           : Promise.resolve({ count: 0 });
 
-        const [postsRes, followersRes, followingRes] = await Promise.all([
+        const [postsRes, oversRes, followersRes, followingRes] = await Promise.all([
           postsQuery,
+          oversQuery,
           followersPromise,
           followingPromise,
         ]);
@@ -139,11 +152,14 @@ export default async function handler(req, res) {
               ? `/api/avatar?id=${row.id}&kind=post`
               : row.image_url || '',
         }));
+        const overs = Array.isArray(oversRes.data) ? oversRes.data : [];
         return {
           posts,
+          overs,
           followersCount: followersRes.count || 0,
           followingCount: followingRes.count || 0,
           postsCount: posts.length,
+          oversCount: overs.length,
         };
       },
     });

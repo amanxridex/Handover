@@ -617,20 +617,72 @@ export async function toggleCommentLikeInDb({
   }
 }
 
-export function getCachedProfileOverview(profileId, username) {
+function buildProfileOverviewCacheKey(profileId, username) {
   const cleanId = isUuid(profileId) ? profileId : '';
   const cleanUser = (username || '').trim().replace(/^@+/, '').toLowerCase();
-  const cacheKey = `profile:overview:${cleanId || cleanUser || 'none'}`;
-  const raw = getCachedValue(cacheKey);
-  if (!raw) return null;
+  return `profile:overview:v2:${cleanId || cleanUser || 'none'}`;
+}
+
+function hydrateOverviewTimestamps(raw) {
   return {
     ...raw,
-    posts: Array.isArray(raw.posts)
+    posts: Array.isArray(raw?.posts)
       ? raw.posts.map((p) => ({
         ...p,
         time: p.createdAt ? formatRelativeTime(p.createdAt) : p.time,
       }))
       : [],
+    overs: Array.isArray(raw?.overs)
+      ? raw.overs.map((o) => ({
+        ...o,
+        time: o.createdAt ? formatRelativeTime(o.createdAt) : o.time,
+      }))
+      : [],
+  };
+}
+
+export function getCachedProfileOverview(profileId, username) {
+  const cacheKey = buildProfileOverviewCacheKey(profileId, username);
+  const raw = getCachedValue(cacheKey);
+  if (!raw) return null;
+  return hydrateOverviewTimestamps(raw);
+}
+
+function mapProfilePostRow(row) {
+  return {
+    id: row.id,
+    title: row.headline,
+    image: row.image_url || '',
+    alt: row.headline,
+    tag: row.category || 'Post',
+    likesCount: row.likes_count || 0,
+    createdAt: row.created_at || null,
+    time: formatRelativeTime(row.created_at),
+  };
+}
+
+function mapProfileOverRow(row) {
+  const isVideo = row.media_type !== 'image';
+  const sec = Math.max(1, Math.round(Number(row.duration_seconds) || 15));
+  const duration = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  return {
+    id: row.id,
+    authorId: row.author_id || '',
+    username: row.author_username || 'creator',
+    displayName: row.author_name || 'Creator',
+    role: row.author_role === 'founder' ? 'Founder' : 'Creator',
+    mediaType: isVideo ? 'video' : 'image',
+    videoUrl: isVideo ? row.media_url : undefined,
+    media: isVideo ? undefined : row.media_url,
+    thumbnailUrl: row.thumbnail_url || (!isVideo ? row.media_url : '') || '',
+    caption: row.caption || '',
+    tag: row.tag || row.audio_label || 'Handover · Over',
+    audioLabel: row.audio_label || 'Original audio',
+    duration,
+    likes: row.likes_count || 0,
+    commentsCount: row.comments_count || 0,
+    createdAt: row.created_at || null,
+    time: formatRelativeTime(row.created_at),
   };
 }
 
@@ -641,9 +693,11 @@ export async function fetchUserProfileOverview(
 ) {
   const empty = {
     posts: [],
+    overs: [],
     followersCount: 0,
     followingCount: 0,
     postsCount: 0,
+    oversCount: 0,
   };
   const hasId = Boolean(profileId && isUuid(profileId));
   const cleanUsername = (username || '').trim().replace(/^@+/, '');
@@ -651,7 +705,7 @@ export async function fetchUserProfileOverview(
     return empty;
   }
 
-  const cacheKey = `profile:overview:${hasId ? profileId : cleanUsername.toLowerCase()}`;
+  const cacheKey = buildProfileOverviewCacheKey(profileId, username);
 
   const rawOverview = await withSwrCache(
     cacheKey,
@@ -663,41 +717,46 @@ export async function fetchUserProfileOverview(
       const redisData = await fetchRedisEndpoint(`/api/profile?${qs.toString()}`, {
         force,
       });
-      if (redisData && Array.isArray(redisData.posts)) {
+      if (redisData && Array.isArray(redisData.posts) && Array.isArray(redisData.overs)) {
         return {
-          posts: redisData.posts.map((row) => ({
-            id: row.id,
-            title: row.headline,
-            image: row.image_url || '',
-            alt: row.headline,
-            tag: row.category || 'Post',
-            likesCount: row.likes_count || 0,
-            createdAt: row.created_at || null,
-            time: formatRelativeTime(row.created_at),
-          })),
+          posts: redisData.posts.map(mapProfilePostRow),
+          overs: redisData.overs.map(mapProfileOverRow),
           followersCount: redisData.followersCount || 0,
           followingCount: redisData.followingCount || 0,
           postsCount: redisData.postsCount ?? redisData.posts.length,
+          oversCount: redisData.oversCount ?? redisData.overs.length,
         };
       }
 
       try {
-        let postsQuery = supabase
-          .from('posts')
-          .select('id, headline, image_url, category, likes_count, created_at')
-          .eq('is_deleted', false)
-          .order('created_at', { ascending: false })
-          .limit(30);
+        const applyAuthorFilter = (query) => {
+          if (hasId && cleanUsername) {
+            return query.or(
+              `author_id.eq.${profileId},author_username.ilike.${cleanUsername}`
+            );
+          }
+          if (hasId) return query.eq('author_id', profileId);
+          return query.ilike('author_username', cleanUsername);
+        };
 
-        if (hasId && cleanUsername) {
-          postsQuery = postsQuery.or(
-            `author_id.eq.${profileId},author_username.ilike.${cleanUsername}`
-          );
-        } else if (hasId) {
-          postsQuery = postsQuery.eq('author_id', profileId);
-        } else {
-          postsQuery = postsQuery.ilike('author_username', cleanUsername);
-        }
+        const postsQuery = applyAuthorFilter(
+          supabase
+            .from('posts')
+            .select('id, headline, image_url, category, likes_count, created_at')
+            .eq('is_deleted', false)
+            .order('created_at', { ascending: false })
+            .limit(30)
+        );
+
+        const oversQuery = applyAuthorFilter(
+          supabase
+            .from('overs')
+            .select(
+              'id, author_id, author_name, author_username, author_role, media_url, thumbnail_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at'
+            )
+            .order('created_at', { ascending: false })
+            .limit(30)
+        );
 
         const followersPromise = hasId
           ? supabase
@@ -713,30 +772,27 @@ export async function fetchUserProfileOverview(
             .eq('follower_id', profileId)
           : Promise.resolve({ count: 0 });
 
-        const [postsRes, followersRes, followingRes] = await Promise.all([
+        const [postsRes, oversRes, followersRes, followingRes] = await Promise.all([
           postsQuery,
+          oversQuery,
           followersPromise,
           followingPromise,
         ]);
 
         const posts = Array.isArray(postsRes.data)
-          ? postsRes.data.map((row) => ({
-            id: row.id,
-            title: row.headline,
-            image: row.image_url || '',
-            alt: row.headline,
-            tag: row.category || 'Post',
-            likesCount: row.likes_count || 0,
-            createdAt: row.created_at || null,
-            time: formatRelativeTime(row.created_at),
-          }))
+          ? postsRes.data.map(mapProfilePostRow)
+          : [];
+        const overs = Array.isArray(oversRes.data)
+          ? oversRes.data.map(mapProfileOverRow)
           : [];
 
         return {
           posts,
+          overs,
           followersCount: followersRes.count || 0,
           followingCount: followingRes.count || 0,
           postsCount: posts.length,
+          oversCount: overs.length,
         };
       } catch {
         return empty;
@@ -746,13 +802,5 @@ export async function fetchUserProfileOverview(
   );
 
   if (!rawOverview) return empty;
-  return {
-    ...rawOverview,
-    posts: Array.isArray(rawOverview.posts)
-      ? rawOverview.posts.map((p) => ({
-        ...p,
-        time: p.createdAt ? formatRelativeTime(p.createdAt) : p.time,
-      }))
-      : [],
-  };
+  return hydrateOverviewTimestamps(rawOverview);
 }

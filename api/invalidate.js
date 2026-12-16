@@ -26,6 +26,7 @@ export default async function handler(req, res) {
         const suffix = tag.slice('profile:'.length).trim().toLowerCase();
         if (suffix) {
           keysToDelete.push(
+            `handover:profile:overview:v2:${suffix}`,
             `handover:profile:overview:v1:${suffix}`,
             `handover:profile:public:v1:${suffix}`
           );

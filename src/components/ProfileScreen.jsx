@@ -75,12 +75,15 @@ export default function ProfileScreen({
   const [overview, setOverview] = useState(
     initialCachedOverview || {
       posts: [],
+      overs: [],
       followersCount: 0,
       followingCount: 0,
       postsCount: 0,
+      oversCount: 0,
     }
   );
-  const [contentTab, setContentTab] = useState('posts'); // posts | deals
+  const [contentTab, setContentTab] = useState('posts'); // posts | overs
+  const [selectedOver, setSelectedOver] = useState(null);
   const [profileDeals, setProfileDeals] = useState(initialCachedDeals || []);
   const [loadingDeals, setLoadingDeals] = useState(false);
   const [togglingDealId, setTogglingDealId] = useState(null);
@@ -239,6 +242,7 @@ export default function ProfileScreen({
 
   useEffect(() => {
     setContentTab('posts');
+    setSelectedOver(null);
     setRequestsDeal(null);
     setRequestsList([]);
   }, [activeProfileId, isPublicView]);
@@ -518,58 +522,173 @@ export default function ProfileScreen({
             <div className="profile-bio-card">
               <p className="profile-bio-text">
                 {bioText ||
-                  (isPublicView
+                  (isViewingOtherUser
                     ? `${displayName} hasn't added a bio yet.`
                     : 'No bio yet — customize your profile in Settings.')}
               </p>
             </div>
 
-            {loadingOverview ? (
-              <div className="profile-empty-state">
-                <p className="profile-empty-sub">Loading posts...</p>
-              </div>
-            ) : overview.posts.length === 0 ? (
-              <div className="profile-empty-state">
-                <div className="profile-empty-title">No posts yet</div>
-                <p className="profile-empty-sub">
-                  {isPublicView
-                    ? `${displayName} hasn't posted anything yet.`
-                    : "You haven't posted anything yet. Share your first post from the Home feed and it will show up right here."}
-                </p>
-                <button
-                  type="button"
-                  className="profile-empty-cta"
-                  onClick={() => {
-                    triggerLightHaptic();
-                    onClose();
-                  }}
-                >
-                  {isPublicView ? 'Go Back' : 'Back to Home Feed'}
-                </button>
-              </div>
-            ) : (
-              <div className="profile-gallery">
-                {overview.posts.map((post) => (
-                  <button
-                    key={post.id}
-                    type="button"
-                    className="profile-gallery-card"
-                    onClick={() => handleOpenPost(post)}
-                    aria-label={post.title}
-                  >
-                    {post.image ? (
-                      <img
-                        src={post.image}
-                        alt={post.alt}
-                        className="profile-gallery-img"
-                      />
+            {(() => {
+              const userPosts = Array.isArray(overview.posts) ? overview.posts : [];
+              const userOvers = Array.isArray(overview.overs) ? overview.overs : [];
+              return (
+                <>
+                  <div className="profile-content-tabs" role="tablist" aria-label="Profile content">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={contentTab === 'posts'}
+                      className={`profile-content-tab ${contentTab === 'posts' ? 'active' : ''}`}
+                      onClick={() => {
+                        triggerLightHaptic();
+                        setContentTab('posts');
+                      }}
+                    >
+                      Posts ({userPosts.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={contentTab === 'overs'}
+                      className={`profile-content-tab ${contentTab === 'overs' ? 'active' : ''}`}
+                      onClick={() => {
+                        triggerLightHaptic();
+                        setContentTab('overs');
+                      }}
+                    >
+                      Overs ({userOvers.length})
+                    </button>
+                  </div>
+
+                  {contentTab === 'overs' ? (
+                    loadingOverview && userOvers.length === 0 ? (
+                      <div className="profile-empty-state">
+                        <p className="profile-empty-sub">Loading overs...</p>
+                      </div>
+                    ) : userOvers.length === 0 ? (
+                      <div className="profile-empty-state">
+                        <div className="profile-empty-title">No overs yet</div>
+                        <p className="profile-empty-sub">
+                          {isViewingOtherUser
+                            ? `${displayName} hasn't posted any Overs yet.`
+                            : "You haven't posted any Overs yet. Share your first short clip and it will show up right here."}
+                        </p>
+                        <button
+                          type="button"
+                          className="profile-empty-cta"
+                          onClick={() => {
+                            triggerLightHaptic();
+                            if (!isViewingOtherUser && onSelectTab) {
+                              onSelectTab('overs');
+                            } else {
+                              onClose();
+                            }
+                          }}
+                        >
+                          {isViewingOtherUser ? 'Go Back' : 'Explore Overs'}
+                        </button>
+                      </div>
                     ) : (
-                      <div className="profile-text-post-tile">{post.title}</div>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
+                      <div className="profile-overs-grid">
+                        {userOvers.map((over) => (
+                          <button
+                            key={over.id}
+                            type="button"
+                            className="profile-over-card"
+                            onClick={() => {
+                              triggerLightHaptic();
+                              setSelectedOver(over);
+                            }}
+                            aria-label={over.caption || 'Play Over'}
+                          >
+                            {over.thumbnailUrl ? (
+                              <img
+                                src={over.thumbnailUrl}
+                                alt={over.caption || 'Over thumbnail'}
+                                className="profile-gallery-img"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                            ) : over.videoUrl ? (
+                              <video
+                                src={`${over.videoUrl}#t=0.1`}
+                                className="profile-gallery-img"
+                                muted
+                                playsInline
+                                preload="metadata"
+                              />
+                            ) : (
+                              <img
+                                src={over.media}
+                                alt={over.caption || 'Over'}
+                                className="profile-gallery-img"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                            )}
+                            <div className="profile-over-scrim" aria-hidden="true" />
+                            {over.duration && (
+                              <span className="profile-over-duration">{over.duration}</span>
+                            )}
+                            <span className="profile-over-meta">
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M8 5v14l11-7z" />
+                              </svg>
+                              {over.likes ?? 0}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  ) : loadingOverview ? (
+                    <div className="profile-empty-state">
+                      <p className="profile-empty-sub">Loading posts...</p>
+                    </div>
+                  ) : userPosts.length === 0 ? (
+                    <div className="profile-empty-state">
+                      <div className="profile-empty-title">No posts yet</div>
+                      <p className="profile-empty-sub">
+                        {isViewingOtherUser
+                          ? `${displayName} hasn't posted anything yet.`
+                          : "You haven't posted anything yet. Share your first post from the Home feed and it will show up right here."}
+                      </p>
+                      <button
+                        type="button"
+                        className="profile-empty-cta"
+                        onClick={() => {
+                          triggerLightHaptic();
+                          onClose();
+                        }}
+                      >
+                        {isViewingOtherUser ? 'Go Back' : 'Back to Home Feed'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="profile-gallery">
+                      {userPosts.map((post) => (
+                        <button
+                          key={post.id}
+                          type="button"
+                          className="profile-gallery-card"
+                          onClick={() => handleOpenPost(post)}
+                          aria-label={post.title}
+                        >
+                          {post.image ? (
+                            <img
+                              src={post.image}
+                              alt={post.alt}
+                              className="profile-gallery-img"
+                            />
+                          ) : (
+                            <div className="profile-text-post-tile">{post.title}</div>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -618,6 +737,52 @@ export default function ProfileScreen({
                 type="button"
                 className="post-modal-close"
                 onClick={onClosePost}
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {selectedOver && (
+        <div
+          className="post-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={selectedOver.caption || 'Over preview'}
+          onClick={() => setSelectedOver(null)}
+        >
+          <div className="post-modal-card" onClick={(e) => e.stopPropagation()}>
+            {selectedOver.videoUrl ? (
+              <video
+                src={selectedOver.videoUrl}
+                poster={selectedOver.thumbnailUrl || undefined}
+                controls
+                autoPlay
+                playsInline
+                className="profile-over-modal-video"
+              />
+            ) : (
+              <img
+                src={selectedOver.media || selectedOver.thumbnailUrl}
+                alt={selectedOver.caption || 'Over'}
+                className="profile-over-modal-video"
+              />
+            )}
+            <div className="post-modal-meta">
+              <div>
+                <div className="post-modal-title">
+                  {selectedOver.caption || selectedOver.tag || 'Handover Over'}
+                </div>
+                <div className="post-modal-tag">
+                  @{username} · {selectedOver.likes ?? 0} likes · {selectedOver.time}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="post-modal-close"
+                onClick={() => setSelectedOver(null)}
               >
                 Done
               </button>

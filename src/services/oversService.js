@@ -313,7 +313,13 @@ export async function publishOverRecord({
 
     if (error || !data) return localItem;
     invalidateCachePrefix('overs:');
-    invalidateServerRedisTags(['overs']);
+    invalidateCachePrefix('profile:overview:');
+    const cleanUser = String(authorUsername || '').trim().replace(/^@+/, '').toLowerCase();
+    invalidateServerRedisTags([
+      'overs',
+      validAuthorId ? `profile:${validAuthorId}` : null,
+      cleanUser ? `profile:${cleanUser}` : null,
+    ]);
     return mapOverRow(data);
   } catch {
     return localItem;
