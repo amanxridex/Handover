@@ -1454,23 +1454,6 @@ export default function RoomsScreen({
         )}
       </div>
 
-      {/* Floating Start Room Button above BottomNav */}
-      {livePublicRooms.length > 0 && (
-        <div className="rooms-fab-wrap">
-          <button
-            type="button"
-            className="rooms-start-fab"
-            onClick={() => {
-              triggerLightHaptic();
-              setCreateError('');
-              setCreateOpen(true);
-            }}
-          >
-            <span>+</span> Start a room
-          </button>
-        </div>
-      )}
-
       {/* Private Room Approval Gate */}
       {privateGate && (
         <div className="rooms-create-backdrop" onClick={() => setPrivateGate(null)} role="presentation">
