@@ -9,7 +9,7 @@ import {
   getCachedOversFeed,
   toggleOverLikeInDb,
 } from '../services/oversService';
-import { triggerLightHaptic } from '../utils/nativeBridge';
+import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import avatarJacob from '../assets/avatar-jacob.jpg';
 
@@ -52,6 +52,9 @@ export default function OversScreen({
   const [pausedIds, setPausedIds] = useState({});
   const [waitingId, setWaitingId] = useState(null);
   const [muted, setMuted] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshDone, setRefreshDone] = useState(false);
 
   const allOvers = useMemo(
     () => [
@@ -72,6 +75,10 @@ export default function OversScreen({
   const prefetchedUrlsRef = useRef(new Set());
   const waitingTimerRef = useRef(null);
   const lastVideoTimeRef = useRef({ id: null, t: -1, stalledFrames: 0 });
+  const pullStartYRef = useRef(null);
+  const pullStartXRef = useRef(null);
+  const pullDraggingRef = useRef(false);
+  const pullTriggeredHapticRef = useRef(false);
   const [activeSlideId, setActiveSlideId] = useState(() => {
     const first = extraOvers[0] || initialCached[0];
     return first ? first.id : null;
@@ -416,6 +423,125 @@ export default function OversScreen({
   };
 
   const activeComments = activeCommentOverId ? commentsMap[activeCommentOverId] || [] : [];
+  const PULL_THRESHOLD = 58;
+
+  const triggerOversPullRefresh = useCallback(async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    setRefreshDone(false);
+    setPullDistance(62);
+    const prevTopId = visibleOvers[0]?.id || null;
+    try {
+      const [rows, followSet] = await Promise.all([
+        fetchOversFeed({ limit: PAGE_SIZE, force: true }),
+        currentUser?.id ? fetchMyFollowingIds(currentUser.id) : Promise.resolve(null),
+        new Promise((resolve) => setTimeout(resolve, 420)),
+      ]);
+      if (followSet) setFollowingIds(followSet);
+      if (Array.isArray(rows) && rows.length > 0) {
+        setDbOvers(rows);
+        setHasMore(rows.length >= PAGE_SIZE);
+        const topId = extraOvers[0]?.id || rows[0]?.id || null;
+        if (topId) {
+          setActiveSlideId(topId);
+          setPausedIds((prev) => {
+            if (!prev[topId]) return prev;
+            const next = { ...prev };
+            delete next[topId];
+            return next;
+          });
+        }
+        feedRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+        fetchMyLikedOvers(
+          rows.map((r) => r.id),
+          currentUser?.id
+        ).then((likedSet) => {
+          if (!likedSet || likedSet.size === 0) return;
+          const obj = {};
+          likedSet.forEach((id) => {
+            obj[id] = true;
+          });
+          setInitialLikedIds((prev) => ({ ...prev, ...obj }));
+          setLikedIds((prev) => ({ ...obj, ...prev }));
+        });
+        if (prevTopId && rows[0]?.id && rows[0].id !== prevTopId) {
+          showToast('New Overs loaded');
+        }
+      }
+      triggerSuccessHaptic();
+      setIsRefreshing(false);
+      setRefreshDone(true);
+      await new Promise((resolve) => setTimeout(resolve, 320));
+    } catch {
+      showToast('Could not refresh Overs');
+    } finally {
+      setIsRefreshing(false);
+      setRefreshDone(false);
+      setPullDistance(0);
+    }
+  }, [isRefreshing, visibleOvers, currentUser?.id, extraOvers]);
+
+  const handleOversTouchStart = (e) => {
+    if (isRefreshing || activeCommentOverId) {
+      pullStartYRef.current = null;
+      return;
+    }
+    const scroller = feedRef.current;
+    const atFirstOver = activeIndex === 0 && (!scroller || scroller.scrollTop <= 4);
+    if (!atFirstOver) {
+      pullStartYRef.current = null;
+      return;
+    }
+    const touch = e.touches?.[0];
+    if (!touch || e.touches.length !== 1) return;
+    pullStartYRef.current = touch.clientY;
+    pullStartXRef.current = touch.clientX;
+    pullDraggingRef.current = true;
+    pullTriggeredHapticRef.current = false;
+  };
+
+  const handleOversTouchMove = (e) => {
+    if (pullStartYRef.current === null || isRefreshing) return;
+    const scroller = feedRef.current;
+    if (activeIndex !== 0 || !scroller || scroller.scrollTop > 4) {
+      pullStartYRef.current = null;
+      pullDraggingRef.current = false;
+      setPullDistance(0);
+      return;
+    }
+    const touch = e.touches?.[0];
+    if (!touch) return;
+    const dy = touch.clientY - pullStartYRef.current;
+    const dx = Math.abs(touch.clientX - (pullStartXRef.current || 0));
+    if (dy <= 8 || dx > dy * 0.85) {
+      if (dy <= 0) setPullDistance(0);
+      return;
+    }
+    const damped = Math.min(84, Math.pow(dy - 8, 0.84));
+    setPullDistance(damped);
+    if (damped >= PULL_THRESHOLD && !pullTriggeredHapticRef.current) {
+      pullTriggeredHapticRef.current = true;
+      triggerLightHaptic();
+    }
+  };
+
+  const handleOversTouchEnd = () => {
+    if (pullStartYRef.current === null) return;
+    pullStartYRef.current = null;
+    pullDraggingRef.current = false;
+    if (pullDistance >= PULL_THRESHOLD) {
+      triggerOversPullRefresh();
+    } else {
+      setPullDistance(0);
+    }
+  };
+
+  const ptrVisible = pullDistance > 0 || isRefreshing || refreshDone;
+  const pullProgress = Math.min(1, pullDistance / PULL_THRESHOLD);
+  const arcCircumference = 2 * Math.PI * 12;
+  const arcDashOffset =
+    arcCircumference * (1 - (isRefreshing ? 0.72 : pullProgress));
+
   const oversSwipeHandlers = useHorizontalSwipe({
     disabled: Boolean(activeCommentOverId),
     onSwipeRight: () => {
@@ -426,6 +552,78 @@ export default function OversScreen({
 
   return (
     <div className="overs-screen" {...oversSwipeHandlers}>
+      {ptrVisible && (
+        <div
+          className={`feed-ptr-aurora ${isRefreshing ? 'is-refreshing' : ''}`}
+          style={{
+            height: `${Math.max(48, Math.round(pullDistance + 44))}px`,
+            opacity: isRefreshing || refreshDone ? 1 : Math.min(0.95, pullProgress),
+          }}
+          aria-hidden="true"
+        />
+      )}
+
+      {ptrVisible && (
+        <div
+          className={`feed-ptr-stage ${isRefreshing ? 'is-refreshing' : ''} ${
+            refreshDone ? 'is-done' : ''
+          } ${pullDistance >= PULL_THRESHOLD ? 'is-ready' : ''}`}
+          style={{
+            transform: `translate(-50%, ${Math.max(0, pullDistance * 0.45)}px)`,
+            opacity: isRefreshing || refreshDone ? 1 : Math.min(1, pullProgress * 1.25),
+          }}
+          aria-live="polite"
+          aria-label={isRefreshing ? 'Refreshing Overs' : 'Pull to refresh Overs'}
+        >
+          {isRefreshing && <span className="feed-ptr-ripple" aria-hidden="true" />}
+
+          <div
+            className="feed-ptr-orb"
+            style={
+              isRefreshing || refreshDone
+                ? undefined
+                : {
+                    transform: `scale(${0.68 + pullProgress * 0.38}) rotate(${Math.round(
+                      pullProgress * 220
+                    )}deg)`,
+                  }
+            }
+          >
+            <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+              <defs>
+                <linearGradient id="oversPtrRingGrad" x1="0" y1="0" x2="32" y2="32">
+                  <stop stopColor="#38BDF8" />
+                  <stop offset="1" stopColor="#1A66FF" />
+                </linearGradient>
+              </defs>
+              <circle cx="16" cy="16" r="12" stroke="rgba(96, 165, 250, 0.22)" strokeWidth="2.5" />
+              {refreshDone ? (
+                <path
+                  className="feed-ptr-check"
+                  d="M10.5 16.5L14.2 20.2L21.8 12.2"
+                  stroke="#38BDF8"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="12"
+                  stroke="url(#oversPtrRingGrad)"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeDasharray={arcCircumference}
+                  strokeDashoffset={arcDashOffset}
+                  transform="rotate(-90 16 16)"
+                />
+              )}
+            </svg>
+          </div>
+        </div>
+      )}
+
       {/* Top Floating Header */}
       <header className="overs-header">
         <span className="overs-brand-title">Overs</span>
@@ -493,7 +691,24 @@ export default function OversScreen({
       </header>
 
       {/* Vertical Snap-Scrolling Reels Feed (3-slot decoder window for 60fps Android WebView) */}
-      <div ref={feedRef} className="overs-feed">
+      <div
+        ref={feedRef}
+        className="overs-feed"
+        onTouchStart={handleOversTouchStart}
+        onTouchMove={handleOversTouchMove}
+        onTouchEnd={handleOversTouchEnd}
+        onTouchCancel={handleOversTouchEnd}
+        style={
+          pullDistance > 0
+            ? {
+                transform: `translateY(${pullDistance}px)`,
+                transition: pullDraggingRef.current
+                  ? 'none'
+                  : 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+            : { transition: 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)' }
+        }
+      >
         {loading && visibleOvers.length === 0 ? (
           <div className="overs-loading-state">Loading Overs...</div>
         ) : visibleOvers.length === 0 ? (
