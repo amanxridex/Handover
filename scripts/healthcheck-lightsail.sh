@@ -13,7 +13,7 @@ fi
 $DOCKER_CMD compose "${ENV_ARGS[@]}" -f docker-compose.lightsail.yml ps
 
 echo "Checking rtc-server /health..."
-curl -fsS http://127.0.0.1:4000/health
+curl --retry 10 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:4000/health
 echo ""
 
 echo "Checking rtc-server /metrics..."
