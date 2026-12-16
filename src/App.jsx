@@ -67,6 +67,7 @@ import { fetchFeedPosts } from './services/feedService';
 import {
   fetchMyDirectThreads,
   preloadDirectThreadsMessages,
+  upsertDmThreadInCache,
 } from './services/chatService';
 import { fetchOversFeed } from './services/oversService';
 import { listPublicAudioRooms } from './services/audioRoomsService';
@@ -600,8 +601,22 @@ export default function App() {
       'new_dm',
       (payload) => {
         if (payload?.senderId) {
-          invalidateCachePrefix(`chat:thread:${payload.senderId}`);
-          invalidateCachePrefix('chat:threads');
+          const isOpenWithSender =
+            activeTabRef.current === 'chat' &&
+            activeChatRef.current === payload.senderId &&
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible';
+          upsertDmThreadInCache({
+            peerId: payload.senderId,
+            peerName: payload.senderName || 'New Message',
+            peerAvatar: payload.senderAvatar || '',
+            text: payload.text || '',
+            createdAt: payload.createdAt || new Date().toISOString(),
+            lastMessageId: payload.id || '',
+            senderId: payload.senderId,
+            currentUserId: profileId,
+            incrementUnread: !isOpenWithSender,
+          });
         }
         if (
           payload?.id &&

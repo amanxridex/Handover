@@ -10,11 +10,9 @@ import {
   isUuid,
   preloadDirectThreadsMessages,
   sendDirectMessage,
+  sortThreadsByLatest,
 } from '../services/chatService';
-import {
-  invalidateCachePrefix,
-  setCachedValue,
-} from '../services/clientCache';
+import { setCachedValue } from '../services/clientCache';
 import { subscribeRealtimeChannel } from '../services/realtimeService';
 import { playNotificationSound } from '../services/soundService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
@@ -70,7 +68,12 @@ export default function ChatScreen({
   onStartVoiceCall,
   onOpenCallsHistory,
 }) {
+  const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const isNearBottomRef = useRef(true);
+  const forceSnapOnLoadRef = useRef(Boolean(activeThreadId));
+  const prevThreadIdRef = useRef(activeThreadId);
+  const prevLastMsgKeyRef = useRef('');
   const initialCachedThreads = getCachedDirectThreads();
   const [chats, setChats] = useState(() => {
     const base = initialCachedThreads || [];
@@ -81,7 +84,7 @@ export default function ChatScreen({
         if (exists) {
           return base.map((c) =>
             c.id === activeThreadId
-              ? { ...c, messages: cachedMsgs.messages || c.messages }
+              ? { ...c, unreadCount: 0, messages: cachedMsgs.messages || c.messages }
               : c
           );
         }
@@ -92,10 +95,13 @@ export default function ChatScreen({
               avatar: cachedMsgs.peer.avatar || avatarDefault,
               preview:
                 cachedMsgs.messages?.[cachedMsgs.messages.length - 1]?.text || '',
+              lastAt:
+                cachedMsgs.messages?.[cachedMsgs.messages.length - 1]?.createdAt || null,
               time:
                 cachedMsgs.messages?.[cachedMsgs.messages.length - 1]?.time ||
                 'New chat',
               isDbThread: true,
+              unreadCount: 0,
               messages: cachedMsgs.messages || [],
             },
             ...base,
@@ -111,6 +117,9 @@ export default function ChatScreen({
   const [draft, setDraft] = useState('');
   const [notice, setNotice] = useState('');
   const [flyingIds, setFlyingIds] = useState(() => new Set());
+  const [incomingAnimIds, setIncomingAnimIds] = useState(() => new Set());
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [unreadWhileScrolledUp, setUnreadWhileScrolledUp] = useState(0);
   const [isLaunching, setIsLaunching] = useState(false);
 
   const activePeerRef = useRef(activePeer);
@@ -118,27 +127,47 @@ export default function ChatScreen({
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
 
+  const persistThreadsInboxCache = useCallback((list) => {
+    if (!Array.isArray(list)) return;
+    const slim = sortThreadsByLatest(list).map((t) => ({
+      ...t,
+      messages: [],
+    }));
+    setCachedValue('chat:threads', slim);
+  }, []);
+
   const mergeServerWithLocalMessages = useCallback((localMsgs = [], serverMsgs = []) => {
     const safeServer = Array.isArray(serverMsgs) ? serverMsgs : [];
     const safeLocal = Array.isArray(localMsgs) ? localMsgs : [];
     const nowMs = Date.now();
-    const serverIds = new Set(safeServer.map((m) => m.id));
+    // Preserve stable React keys across tempId -> server UUID swaps
+    const localKeyByServerId = new Map();
+    for (const lm of safeLocal) {
+      if (lm?.id && lm?.clientKey) {
+        localKeyByServerId.set(lm.id, lm.clientKey);
+      }
+    }
+    const annotatedServer = safeServer.map((sm) => {
+      const preservedKey = localKeyByServerId.get(sm.id);
+      return preservedKey ? { ...sm, clientKey: preservedKey } : sm;
+    });
+
+    const serverIds = new Set(annotatedServer.map((m) => m.id));
     const recentUnmatched = safeLocal.filter((m) => {
       if (!m || serverIds.has(m.id)) return false;
       const isTransient = Boolean(m.pending || m.failed);
       const localTs = m.createdAt ? Date.parse(m.createdAt) : (m.localTs || 0);
       const isVeryRecent = localTs > 0 && nowMs - localTs < 120000;
       if (!isTransient && !isVeryRecent) return false;
-      // Avoid duplicate bubble when server returns the persisted DB row for a recent WS/optimistic message
-      const dupByContent = safeServer.some((sm) => {
+      const dupByContent = annotatedServer.some((sm) => {
         if (sm.from !== m.from || sm.text !== m.text) return false;
         const smTs = sm.createdAt ? Date.parse(sm.createdAt) : nowMs;
         return Math.abs(smTs - (localTs || nowMs)) < 45000;
       });
       return !dupByContent;
     });
-    if (recentUnmatched.length === 0) return safeServer;
-    const combined = [...safeServer, ...recentUnmatched];
+    if (recentUnmatched.length === 0) return annotatedServer;
+    const combined = [...annotatedServer, ...recentUnmatched];
     combined.sort((a, b) => {
       const ta = a.createdAt ? Date.parse(a.createdAt) : (a.localTs || 0);
       const tb = b.createdAt ? Date.parse(b.createdAt) : (b.localTs || 0);
@@ -164,9 +193,31 @@ export default function ChatScreen({
         const mergedMessages = existing?.messages?.length
           ? mergeServerWithLocalMessages(existing.messages, cachedThread?.messages || [])
           : cachedThread?.messages || [];
+        const existingMs = existing?.lastAt ? Date.parse(existing.lastAt) : 0;
+        const serverMs = t.lastAt ? Date.parse(t.lastAt) : 0;
+        const keepNewerLocal = existing && Number.isFinite(existingMs) && existingMs > serverMs;
+        const hasNewServerMsg =
+          existing &&
+          t.lastMessageId &&
+          existing.lastMessageId &&
+          t.lastMessageId !== existing.lastMessageId &&
+          t.lastSenderId &&
+          t.lastSenderId !== currentUserId &&
+          openThreadId !== t.id;
         return {
           ...t,
           avatar: t.avatar || avatarDefault,
+          preview: keepNewerLocal ? existing.preview : t.preview,
+          time: keepNewerLocal ? existing.time : t.time,
+          lastAt: keepNewerLocal ? existing.lastAt : t.lastAt,
+          lastMessageId: keepNewerLocal ? existing.lastMessageId : t.lastMessageId,
+          lastSenderId: keepNewerLocal ? existing.lastSenderId : t.lastSenderId,
+          unreadCount:
+            openThreadId === t.id
+              ? 0
+              : hasNewServerMsg
+                ? (existing?.unreadCount || 0) + 1
+                : existing?.unreadCount || 0,
           messages: mergedMessages,
         };
       });
@@ -174,13 +225,13 @@ export default function ChatScreen({
       preloadDirectThreadsMessages(dbThreads, 6);
 
       // Always preserve an open thread in state even if activePeer wasn't passed or DB poll lagged
+      let nextList = normalizedDb;
       if (openThreadId && isUuid(openThreadId) && !dbIds.has(openThreadId)) {
         const preserved = prevById.get(openThreadId);
         if (preserved) {
-          return [preserved, ...normalizedDb];
-        }
-        if (peerHint?.id === openThreadId) {
-          return [
+          nextList = [preserved, ...normalizedDb];
+        } else if (peerHint?.id === openThreadId) {
+          nextList = [
             {
               id: peerHint.id,
               shortName:
@@ -188,9 +239,11 @@ export default function ChatScreen({
               name: peerHint.fullName || peerHint.name || 'Handover Member',
               username: peerHint.username || '',
               time: 'New chat',
+              lastAt: null,
               avatar: peerHint.avatar || avatarDefault,
               preview: 'Start a conversation',
               isDbThread: true,
+              unreadCount: 0,
               messages: [],
             },
             ...normalizedDb,
@@ -198,9 +251,11 @@ export default function ChatScreen({
         }
       }
 
-      return normalizedDb;
+      const sorted = sortThreadsByLatest(nextList);
+      persistThreadsInboxCache(sorted);
+      return sorted;
     });
-  }, [mergeServerWithLocalMessages]);
+  }, [currentUserId, mergeServerWithLocalMessages, persistThreadsInboxCache]);
 
   const loadActiveMessages = useCallback(async ({ force = false } = {}) => {
     const targetId = activeThreadIdRef.current;
@@ -221,8 +276,9 @@ export default function ChatScreen({
           ? res.messages[res.messages.length - 1]
           : null;
 
+      let nextList;
       if (!exists) {
-        return [
+        nextList = [
           {
             id: targetId,
             shortName: peerName.split(' ')[0] || peerName,
@@ -230,29 +286,35 @@ export default function ChatScreen({
             username: res.peer?.username || peerHint?.username || '',
             avatar: res.peer?.avatar || peerHint?.avatar || avatarDefault,
             time: lastMsg?.time || 'New chat',
+            lastAt: lastMsg?.createdAt || null,
             preview: lastMsg?.text || 'Start a conversation',
             isDbThread: true,
+            unreadCount: 0,
             messages: res.messages,
           },
           ...prev,
         ];
+      } else {
+        nextList = prev.map((c) => {
+          if (c.id !== targetId) return c;
+          const merged = mergeServerWithLocalMessages(c.messages, res.messages);
+          const mergedLast = merged.length > 0 ? merged[merged.length - 1] : null;
+          const nextLastAt = mergedLast?.createdAt || c.lastAt || null;
+          return {
+            ...c,
+            name: res.peer?.name || c.name,
+            shortName: res.peer?.shortName || c.shortName,
+            username: res.peer?.username || c.username || '',
+            avatar: res.peer?.avatar || c.avatar || avatarDefault,
+            preview: mergedLast?.text || c.preview,
+            time: mergedLast?.time || c.time,
+            lastAt: nextLastAt,
+            unreadCount: 0,
+            messages: merged,
+          };
+        });
       }
-
-      return prev.map((c) => {
-        if (c.id !== targetId) return c;
-        const merged = mergeServerWithLocalMessages(c.messages, res.messages);
-        const mergedLast = merged.length > 0 ? merged[merged.length - 1] : null;
-        return {
-          ...c,
-          name: res.peer?.name || c.name,
-          shortName: res.peer?.shortName || c.shortName,
-          username: res.peer?.username || c.username || '',
-          avatar: res.peer?.avatar || c.avatar || avatarDefault,
-          preview: mergedLast?.text || c.preview,
-          time: mergedLast?.time || c.time,
-          messages: merged,
-        };
-      });
+      return sortThreadsByLatest(nextList);
     });
   }, [mergeServerWithLocalMessages]);
 
@@ -318,6 +380,7 @@ export default function ChatScreen({
       }
 
       const nowIso = payload.createdAt || new Date().toISOString();
+      const isOpenWithSender = activeThreadIdRef.current === payload.senderId;
       const incomingMsg = {
         id: payload.id,
         from: 'them',
@@ -325,7 +388,6 @@ export default function ChatScreen({
         createdAt: nowIso,
         localTs: Date.now(),
         time: formatMessageTime(nowIso),
-        isIncoming: true,
       };
 
       let isNewMessage = true;
@@ -334,6 +396,7 @@ export default function ChatScreen({
       setChats((prev) => {
         const existsThread = prev.some((c) => c.id === payload.senderId);
         senderKnown = existsThread;
+        let nextList;
         if (!existsThread) {
           const senderName = payload.senderName || 'Handover Member';
           const newThread = {
@@ -343,62 +406,75 @@ export default function ChatScreen({
             username: '',
             avatar: payload.senderAvatar || avatarDefault,
             time: 'Just Now',
+            lastAt: nowIso,
+            lastMessageId: payload.id,
+            lastSenderId: payload.senderId,
             preview: payload.text,
             isDbThread: true,
+            unreadCount: isOpenWithSender ? 0 : 1,
             messages: [incomingMsg],
           };
           setCachedValue(`chat:thread:${payload.senderId}`, {
             peer: newThread,
             messages: [incomingMsg],
           });
-          return [newThread, ...prev];
-        }
-
-        const mapped = prev.map((c) => {
-          if (c.id !== payload.senderId) return c;
-          if (c.messages.some((m) => m.id === payload.id)) {
-            isNewMessage = false;
-            return c;
-          }
-          if (
-            payload.clientTempId &&
-            c.messages.some((m) => m.id === payload.clientTempId)
-          ) {
-            isNewMessage = false;
-            const replaced = c.messages.map((m) =>
-              m.id === payload.clientTempId
-                ? { ...m, id: payload.id, createdAt: nowIso }
-                : m
-            );
+          nextList = [newThread, ...prev];
+        } else {
+          const mapped = prev.map((c) => {
+            if (c.id !== payload.senderId) return c;
+            if (c.messages.some((m) => m.id === payload.id)) {
+              isNewMessage = false;
+              return c;
+            }
+            if (
+              payload.clientTempId &&
+              c.messages.some((m) => m.id === payload.clientTempId)
+            ) {
+              isNewMessage = false;
+              const replaced = c.messages.map((m) =>
+                m.id === payload.clientTempId
+                  ? { ...m, id: payload.id, createdAt: nowIso }
+                  : m
+              );
+              setCachedValue(`chat:thread:${payload.senderId}`, {
+                peer: c,
+                messages: replaced,
+              });
+              return { ...c, lastAt: nowIso, lastMessageId: payload.id, messages: replaced };
+            }
+            const nextMsgs = [...c.messages, incomingMsg];
             setCachedValue(`chat:thread:${payload.senderId}`, {
               peer: c,
-              messages: replaced,
+              messages: nextMsgs,
             });
-            return { ...c, messages: replaced };
-          }
-          const nextMsgs = [...c.messages, incomingMsg];
-          setCachedValue(`chat:thread:${payload.senderId}`, {
-            peer: c,
-            messages: nextMsgs,
+            return {
+              ...c,
+              time: 'Just Now',
+              lastAt: nowIso,
+              lastMessageId: payload.id,
+              lastSenderId: payload.senderId,
+              preview: payload.text,
+              unreadCount: isOpenWithSender ? 0 : (c.unreadCount || 0) + 1,
+              messages: nextMsgs,
+            };
           });
-          return {
-            ...c,
-            time: 'Just Now',
-            preview: payload.text,
-            messages: nextMsgs,
-          };
-        });
-        const updatedTarget = mapped.find((c) => c.id === payload.senderId);
-        return updatedTarget
-          ? [updatedTarget, ...mapped.filter((c) => c.id !== payload.senderId)]
-          : mapped;
+          nextList = sortThreadsByLatest(mapped);
+        }
+        persistThreadsInboxCache(nextList);
+        return nextList;
       });
 
       if (isNewMessage) {
+        setIncomingAnimIds((prev) => new Set(prev).add(payload.id));
+        setTimeout(() => {
+          setIncomingAnimIds((prev) => {
+            const next = new Set(prev);
+            next.delete(payload.id);
+            return next;
+          });
+        }, 450);
         playNotificationSound({ type: 'message' });
       }
-      invalidateCachePrefix(`chat:thread:${payload.senderId}`);
-      invalidateCachePrefix('chat:threads');
       if (!senderKnown) {
         refreshThreads({ force: true });
       }
@@ -419,7 +495,7 @@ export default function ChatScreen({
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
       }
-      refreshThreads({ force: false });
+      refreshThreads({ force: true });
       if (activeThreadId && isUuid(activeThreadId)) {
         loadActiveMessages({ force: true });
       }
@@ -429,7 +505,7 @@ export default function ChatScreen({
       unsubscribePair();
       clearInterval(timer);
     };
-  }, [currentUserId, activeThreadId, refreshThreads, loadActiveMessages]);
+  }, [currentUserId, activeThreadId, refreshThreads, loadActiveMessages, persistThreadsInboxCache]);
 
   const filteredChats = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -462,11 +538,108 @@ export default function ChatScreen({
     return null;
   }, [chats, activeThreadId, activePeer]);
 
+  const activeMessages = activeThread?.messages || [];
+  const activeMsgsLen = activeMessages.length;
+  const activeLastMsg = activeMsgsLen > 0 ? activeMessages[activeMsgsLen - 1] : null;
+  const activeLastMsgKey = activeLastMsg ? (activeLastMsg.clientKey || activeLastMsg.id || '') : '';
+
+  // Clear unread indicator when opening a thread
   useEffect(() => {
-    if (activeThread) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (!activeThreadId) return;
+    setChats((prev) =>
+      prev.some((c) => c.id === activeThreadId && c.unreadCount)
+        ? prev.map((c) => (c.id === activeThreadId ? { ...c, unreadCount: 0 } : c))
+        : prev
+    );
+  }, [activeThreadId]);
+
+  // WhatsApp-style smart bottom pinning: instant on open, sticky only when near bottom or sending
+  useEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!activeThreadId) {
+      prevThreadIdRef.current = null;
+      prevLastMsgKeyRef.current = '';
+      setShowJumpToBottom(false);
+      setUnreadWhileScrolledUp(0);
+      return;
     }
-  }, [activeThread, activeThread?.messages?.length]);
+    if (!el) return;
+
+    if (prevThreadIdRef.current !== activeThreadId) {
+      prevThreadIdRef.current = activeThreadId;
+      prevLastMsgKeyRef.current = activeLastMsgKey;
+      forceSnapOnLoadRef.current = activeMsgsLen === 0;
+      isNearBottomRef.current = true;
+      setShowJumpToBottom(false);
+      setUnreadWhileScrolledUp(0);
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    if (forceSnapOnLoadRef.current && activeMsgsLen > 0) {
+      forceSnapOnLoadRef.current = false;
+      prevLastMsgKeyRef.current = activeLastMsgKey;
+      isNearBottomRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+
+    if (activeLastMsgKey && prevLastMsgKeyRef.current !== activeLastMsgKey) {
+      prevLastMsgKeyRef.current = activeLastMsgKey;
+      if (activeLastMsg?.from === 'me' || isNearBottomRef.current) {
+        isNearBottomRef.current = true;
+        setShowJumpToBottom(false);
+        setUnreadWhileScrolledUp(0);
+        requestAnimationFrame(() => {
+          const box = messagesContainerRef.current;
+          if (box) box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+        });
+      } else {
+        setShowJumpToBottom(true);
+        if (activeLastMsg?.from === 'them') {
+          setUnreadWhileScrolledUp((n) => n + 1);
+        }
+      }
+    }
+  }, [activeThreadId, activeMsgsLen, activeLastMsgKey, activeLastMsg]);
+
+  // Keep latest message visible right above keyboard on Android visualViewport resize
+  useEffect(() => {
+    if (!activeThreadId || typeof window === 'undefined' || !window.visualViewport) {
+      return undefined;
+    }
+    const onResize = () => {
+      const el = messagesContainerRef.current;
+      if (el && isNearBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+    };
+    window.visualViewport.addEventListener('resize', onResize);
+    return () => window.visualViewport?.removeEventListener('resize', onResize);
+  }, [activeThreadId]);
+
+  const handleMessagesScroll = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom <= 96;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) {
+      if (showJumpToBottom) setShowJumpToBottom(false);
+      if (unreadWhileScrolledUp) setUnreadWhileScrolledUp(0);
+    } else if (!showJumpToBottom && distFromBottom > 220) {
+      setShowJumpToBottom(true);
+    }
+  };
+
+  const scrollToLatestBottom = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    setUnreadWhileScrolledUp(0);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
 
   const showToast = (msg) => {
     setNotice(msg);
@@ -477,18 +650,28 @@ export default function ChatScreen({
     if (!isUuid(threadId)) return;
     const res = await sendDirectMessage(threadId, text);
     if (res.ok && res.message) {
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === threadId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === tempId ? { ...res.message, clientKey: tempId } : m
-                ),
-              }
-            : c
-        )
-      );
+      const confirmedIso = res.message.createdAt || new Date().toISOString();
+      setChats((prev) => {
+        const nextList = sortThreadsByLatest(
+          prev.map((c) =>
+            c.id === threadId
+              ? {
+                  ...c,
+                  lastAt: confirmedIso,
+                  lastMessageId: res.message.id,
+                  lastSenderId: currentUserId,
+                  time: 'Just Now',
+                  preview: text,
+                  messages: c.messages.map((m) =>
+                    m.id === tempId ? { ...res.message, clientKey: tempId } : m
+                  ),
+                }
+              : c
+          )
+        );
+        persistThreadsInboxCache(nextList);
+        return nextList;
+      });
     } else {
       setChats((prev) =>
         prev.map((c) =>
@@ -514,9 +697,13 @@ export default function ChatScreen({
     if (!text || !activeThread) return;
     triggerLightHaptic();
     const nowTime = formatCurrentTime();
+    const nowIso = new Date().toISOString();
     const tempId = `me-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const targetId = activeThread.id;
     setDraft('');
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
+    setUnreadWhileScrolledUp(0);
 
     // Trigger launcher impulse and bubble flight from composer
     setIsLaunching(true);
@@ -530,34 +717,40 @@ export default function ChatScreen({
         next.delete(tempId);
         return next;
       });
-    }, 1100);
+    }, 520);
 
-    setChats((prev) =>
-      prev.map((c) =>
-        c.id === targetId
-          ? {
-              ...c,
-              time: 'Just Now',
-              preview: text,
-              messages: [
-                ...c.messages,
-                {
-                  id: tempId,
-                  clientKey: tempId,
-                  from: 'me',
-                  text,
-                  createdAt: new Date().toISOString(),
-                  localTs: Date.now(),
-                  time: nowTime,
-                  pending: true,
-                  failed: false,
-                  isFlying: true,
-                },
-              ],
-            }
-          : c
-      )
-    );
+    setChats((prev) => {
+      const nextList = sortThreadsByLatest(
+        prev.map((c) =>
+          c.id === targetId
+            ? {
+                ...c,
+                time: 'Just Now',
+                lastAt: nowIso,
+                lastSenderId: currentUserId,
+                preview: text,
+                unreadCount: 0,
+                messages: [
+                  ...c.messages,
+                  {
+                    id: tempId,
+                    clientKey: tempId,
+                    from: 'me',
+                    text,
+                    createdAt: nowIso,
+                    localTs: Date.now(),
+                    time: nowTime,
+                    pending: true,
+                    failed: false,
+                  },
+                ],
+              }
+            : c
+        )
+      );
+      persistThreadsInboxCache(nextList);
+      return nextList;
+    });
 
     await deliverMessage(targetId, tempId, text);
   };
@@ -658,7 +851,14 @@ export default function ChatScreen({
             </div>
           </header>
 
-          <div className="chat-thread-messages">
+          <div
+            ref={messagesContainerRef}
+            className="chat-thread-messages"
+            onScroll={handleMessagesScroll}
+          >
+            {activeThread.messages.length > 0 && (
+              <div className="chat-thread-spacer" aria-hidden="true" />
+            )}
             {activeThread.messages.length === 0 && (
               <div className="profile-empty-state" style={{ marginTop: 48 }}>
                 <span className="profile-empty-title" style={{ color: '#fff' }}>
@@ -717,9 +917,9 @@ export default function ChatScreen({
               }
               const isShort = msg.text.length <= 36 && !msg.text.includes('\n');
               const isFlying =
-                Boolean(msg.isFlying) ||
                 flyingIds.has(msg.id) ||
                 Boolean(msg.clientKey && flyingIds.has(msg.clientKey));
+              const isIncomingAnim = incomingAnimIds.has(msg.id);
               return (
                 <div
                   key={msg.clientKey || msg.id}
@@ -727,7 +927,7 @@ export default function ChatScreen({
                     isShort && !msg.failed ? 'inline' : 'stacked'
                   } ${msg.failed ? 'is-failed' : ''} ${
                     isFlying ? 'is-flying' : ''
-                  } ${msg.isIncoming ? 'is-incoming' : ''}`}
+                  } ${isIncomingAnim ? 'is-incoming' : ''}`}
                   onClick={msg.failed ? () => handleRetryMessage(msg) : undefined}
                 >
                   <span className="chat-bubble-text">{msg.text}</span>
@@ -739,6 +939,23 @@ export default function ChatScreen({
             })}
             <div ref={messagesEndRef} />
           </div>
+
+          {showJumpToBottom && (
+            <button
+              type="button"
+              className="chat-scroll-bottom-btn"
+              onClick={() => {
+                triggerLightHaptic();
+                scrollToLatestBottom();
+              }}
+              aria-label="Scroll to latest messages"
+            >
+              {unreadWhileScrolledUp > 0 && (
+                <span className="chat-scroll-unread-count">{unreadWhileScrolledUp}</span>
+              )}
+              <ChevronDownIcon />
+            </button>
+          )}
         </div>
 
         {/* Bottom Dark Composer Dock */}
@@ -894,31 +1111,50 @@ export default function ChatScreen({
               )}
             </div>
           ) : (
-            filteredChats.map((chat) => (
-              <button
-                key={chat.id}
-                type="button"
-                role="listitem"
-                className="chat-row"
-                onClick={() => {
-                  triggerLightHaptic();
-                  onOpenThread(chat.id);
-                }}
-              >
-                <img
-                  src={chat.avatar}
-                  alt={chat.name}
-                  className="chat-row-avatar"
-                />
-                <div className="chat-row-body">
-                  <div className="chat-row-top">
-                    <span className="chat-row-name">{chat.name}</span>
-                    <span className="chat-row-time">{chat.time}</span>
+            filteredChats.map((chat) => {
+              const hasUnread = Number(chat.unreadCount || 0) > 0;
+              const previewText =
+                chat.lastSenderId && chat.lastSenderId === currentUserId && chat.preview
+                  ? `You: ${chat.preview}`
+                  : chat.preview;
+              return (
+                <button
+                  key={chat.id}
+                  type="button"
+                  role="listitem"
+                  className={`chat-row ${hasUnread ? 'is-unread' : ''}`}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    if (hasUnread) {
+                      setChats((prev) =>
+                        prev.map((c) => (c.id === chat.id ? { ...c, unreadCount: 0 } : c))
+                      );
+                    }
+                    onOpenThread(chat.id);
+                  }}
+                >
+                  <img
+                    src={chat.avatar}
+                    alt={chat.name}
+                    className="chat-row-avatar"
+                  />
+                  <div className="chat-row-body">
+                    <div className="chat-row-top">
+                      <span className="chat-row-name">{chat.name}</span>
+                      <span className="chat-row-time">{chat.time}</span>
+                    </div>
+                    <div className="chat-row-bottom">
+                      <p className="chat-row-preview">{previewText}</p>
+                      {hasUnread && (
+                        <span className="chat-unread-badge">
+                          {chat.unreadCount > 99 ? '99+' : chat.unreadCount}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <p className="chat-row-preview">{chat.preview}</p>
-                </div>
-              </button>
-            ))
+                </button>
+              );
+            })
           )}
         </div>
       </div>

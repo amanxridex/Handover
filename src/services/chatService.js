@@ -141,9 +141,85 @@ async function fetchChatApi(path, token, { force = false, timeoutMs = 6000 } = {
   }
 }
 
+export function sortThreadsByLatest(threads = []) {
+  if (!Array.isArray(threads)) return [];
+  return [...threads].sort((a, b) => {
+    const ta = a?.lastAt ? Date.parse(a.lastAt) : 0;
+    const tb = b?.lastAt ? Date.parse(b.lastAt) : 0;
+    return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+  });
+}
+
+export function upsertDmThreadInCache({
+  peerId,
+  peerName = '',
+  peerAvatar = '',
+  text = '',
+  createdAt = '',
+  lastMessageId = '',
+  senderId = '',
+  currentUserId = '',
+  incrementUnread = false,
+} = {}) {
+  if (!isUuid(peerId)) return;
+  const nowIso = createdAt || new Date().toISOString();
+  const existingThreads = getCachedDirectThreads();
+  if (Array.isArray(existingThreads)) {
+    const prev = existingThreads.find((t) => t.id === peerId);
+    const updatedRow = {
+      ...(prev || {
+        id: peerId,
+        shortName: (peerName || 'Member').split(' ')[0],
+        name: peerName || 'Handover Member',
+        username: '',
+        avatar: compactChatAvatar(peerAvatar, peerId),
+        isDbThread: true,
+        messages: [],
+      }),
+      name: prev?.name || peerName || 'Handover Member',
+      shortName: prev?.shortName || (peerName || 'Member').split(' ')[0],
+      avatar: prev?.avatar || compactChatAvatar(peerAvatar, peerId),
+      preview: text || prev?.preview || '',
+      lastAt: nowIso,
+      lastMessageId: lastMessageId || prev?.lastMessageId || '',
+      lastSenderId: senderId || prev?.lastSenderId || '',
+      time: 'Just Now',
+      unreadCount: incrementUnread ? (prev?.unreadCount || 0) + 1 : 0,
+      messages: [],
+    };
+    const nextList = sortThreadsByLatest([
+      updatedRow,
+      ...existingThreads.filter((t) => t.id !== peerId),
+    ]);
+    setCachedValue('chat:threads', nextList);
+  }
+
+  if (text) {
+    const existingMsgs = getCachedDirectMessages(peerId);
+    if (existingMsgs && Array.isArray(existingMsgs.messages)) {
+      const msgId = lastMessageId || `rt-${Date.now()}`;
+      const from = currentUserId && senderId === currentUserId ? 'me' : 'them';
+      if (!existingMsgs.messages.some((m) => m.id === msgId)) {
+        const nextMsg = {
+          id: msgId,
+          kind: 'message',
+          from,
+          text,
+          createdAt: nowIso,
+          time: formatMessageTime(nowIso),
+        };
+        setCachedValue(`chat:thread:${peerId}`, {
+          ...existingMsgs,
+          messages: [...existingMsgs.messages, nextMsg],
+        });
+      }
+    }
+  }
+}
+
 export function getCachedDirectThreads() {
   const cached = getCachedValue('chat:threads');
-  return Array.isArray(cached) ? cached : null;
+  return Array.isArray(cached) ? sortThreadsByLatest(cached) : null;
 }
 
 export function getCachedDirectMessages(peerId) {
@@ -370,7 +446,8 @@ export async function sendDirectMessage(recipientId, text) {
       }
     }
 
-    // Keep local thread cache hot and invalidate server cache cleanly
+    // Keep local thread + inbox caches hot and invalidate server cache cleanly
+    const confirmedIso = savedMsg.createdAt || nowIso;
     const existingCached = getCachedDirectMessages(recipientId);
     if (existingCached) {
       const nextMsgs = Array.isArray(existingCached.messages)
@@ -381,7 +458,15 @@ export async function sendDirectMessage(recipientId, text) {
         messages: nextMsgs,
       });
     }
-    invalidateCachePrefix('chat:threads');
+    upsertDmThreadInCache({
+      peerId: recipientId,
+      text: savedMsg.text,
+      createdAt: confirmedIso,
+      lastMessageId: savedMsg.id,
+      senderId,
+      currentUserId: senderId,
+      incrementUnread: false,
+    });
     if (senderId) {
       invalidateServerRedisTags([`chat:${senderId}:${recipientId}`]);
     }
