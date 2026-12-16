@@ -17,6 +17,11 @@ import invalidateHandler from '../../api/invalidate.js';
 import oversUploadHandler, { uploadBufferToR2IfConfigured } from '../../api/overs-upload.js';
 import { createPgSupabaseCompat } from '../aws/pgSupabaseCompat.js';
 import {
+  createAdminSessionManager,
+  extractAdminToken,
+  serializeAdminCookie,
+} from '../aws/adminAuth.js';
+import {
   executeAdminAction,
   fetchAdminDashboardData,
 } from '../aws/adminDashboardService.js';
@@ -160,6 +165,7 @@ const mediaEngine = new HandoverMediasoupEngine({
 });
 
 const pushService = new HandoverPushDeliveryService({ pgPool });
+const adminAuth = createAdminSessionManager();
 let signaling = null;
 
 const callController = new HandoverCallController({
@@ -208,7 +214,7 @@ function invalidateTableCachesInBg(table) {
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-session-token, x-file-ext, x-actor-id');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-session-token, x-admin-token, x-file-ext, x-actor-id');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
 
   if (req.method === 'OPTIONS') {
@@ -527,7 +533,95 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === '/api/adminyash/login') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown')
+      .split(',')[0]
+      .trim();
+    const limit = adminAuth.checkLoginRateLimit(clientIp);
+    if (!limit.allowed) {
+      sendJson(res, 429, {
+        ok: false,
+        error: 'TOO_MANY_ATTEMPTS',
+        retryAfterSec: limit.retryAfterSec,
+      });
+      return;
+    }
+    try {
+      const body = await readJsonRequestBody(req, 8192);
+      if (!adminAuth.verifyCredentials(body?.username, body?.password)) {
+        adminAuth.recordFailedAttempt(clientIp);
+        sendJson(res, 401, { ok: false, error: 'INVALID_CREDENTIALS' });
+        return;
+      }
+      adminAuth.clearFailedAttempts(clientIp);
+      const issued = adminAuth.issueToken(String(body?.username || '').trim());
+      const isHttps =
+        String(req.headers['x-forwarded-proto'] || '').includes('https') ||
+        Boolean(req.socket?.encrypted);
+      res.setHeader(
+        'Set-Cookie',
+        serializeAdminCookie(issued.token, { maxAgeSec: issued.maxAgeSec, secure: isHttps })
+      );
+      sendJson(res, 200, {
+        ok: true,
+        token: issued.token,
+        username: issued.username,
+        expiresAt: issued.expiresAt,
+      });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || 'LOGIN_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/adminyash/logout') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const token = extractAdminToken(req);
+    if (token) adminAuth.revokeToken(token);
+    const isHttps =
+      String(req.headers['x-forwarded-proto'] || '').includes('https') ||
+      Boolean(req.socket?.encrypted);
+    res.setHeader('Set-Cookie', serializeAdminCookie('', { maxAgeSec: 0, secure: isHttps }));
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (url.pathname === '/api/adminyash/session') {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'GET') {
+      sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+      return;
+    }
+    const session = adminAuth.authenticateRequest(req);
+    if (!session) {
+      sendJson(res, 401, { ok: false, authenticated: false, error: 'ADMIN_AUTH_REQUIRED' });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      authenticated: true,
+      username: session.username,
+      expiresAt: session.expiresAt,
+    });
+    return;
+  }
+
   if (url.pathname === '/api/adminyash') {
+    res.setHeader('Cache-Control', 'no-store');
+    const adminSession = adminAuth.authenticateRequest(req);
+    if (!adminSession) {
+      sendJson(res, 401, { ok: false, error: 'ADMIN_AUTH_REQUIRED' });
+      return;
+    }
     if (!pgPool) {
       sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
       return;
@@ -574,7 +668,13 @@ const server = http.createServer(async (req, res) => {
             },
           },
         });
-        sendJson(res, 200, data);
+        sendJson(res, 200, {
+          ...data,
+          adminSession: {
+            username: adminSession.username,
+            expiresAt: adminSession.expiresAt,
+          },
+        });
         return;
       }
       sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' });

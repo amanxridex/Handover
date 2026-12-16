@@ -104,6 +104,30 @@ function BreakdownCard({ title, rows, labelKey = 'name', countKey = 'value', tot
   );
 }
 
+const ADMIN_TOKEN_STORAGE_KEY = 'handover_adminyash_token_v1';
+
+function readStoredAdminToken() {
+  try {
+    if (typeof window === 'undefined') return '';
+    return window.sessionStorage?.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStoredAdminToken(token) {
+  try {
+    if (typeof window === 'undefined') return;
+    if (token) {
+      window.sessionStorage?.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.sessionStorage?.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
 const ADMIN_TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'users', label: 'Users' },
@@ -115,6 +139,15 @@ const ADMIN_TABS = [
 ];
 
 export default function AdminDashboard() {
+  const [adminToken, setAdminToken] = useState(() => readStoredAdminToken());
+  const [authStatus, setAuthStatus] = useState('checking'); // 'checking' | 'locked' | 'unlocked'
+  const [adminUsername, setAdminUsername] = useState('');
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loggingIn, setLoggingIn] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
   const [activeTab, setActiveTab] = useState('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -134,43 +167,137 @@ export default function AdminDashboard() {
     }, 3000);
   }, []);
 
-  const loadDashboard = useCallback(async () => {
-    try {
-      const origin = getAwsApiOrigin();
-      const params = new URLSearchParams();
-      if (searchQuery.trim()) params.set('q', searchQuery.trim());
-      if (roleFilter !== 'all') params.set('role', roleFilter);
-      const url = `${origin}/api/adminyash${params.toString() ? `?${params.toString()}` : ''}`;
-      const res = await fetch(url, { cache: 'no-store' });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.ok) {
-        throw new Error(json?.error || `HTTP_${res.status}`);
+  const buildAuthHeaders = useCallback(
+    (overrideToken = null, extra = {}) => {
+      const tok = overrideToken !== null ? overrideToken : adminToken;
+      const headers = { ...extra };
+      if (tok) headers.Authorization = `Bearer ${tok}`;
+      return headers;
+    },
+    [adminToken]
+  );
+
+  const lockOutSession = useCallback((message = '') => {
+    writeStoredAdminToken('');
+    setAdminToken('');
+    setAdminUsername('');
+    setData(null);
+    setErrorMsg('');
+    setAuthStatus('locked');
+    setLoading(false);
+    if (message) setLoginError(message);
+  }, []);
+
+  const loadDashboard = useCallback(
+    async (overrideToken = null) => {
+      try {
+        const origin = getAwsApiOrigin();
+        const params = new URLSearchParams();
+        if (searchQuery.trim()) params.set('q', searchQuery.trim());
+        if (roleFilter !== 'all') params.set('role', roleFilter);
+        const url = `${origin}/api/adminyash${params.toString() ? `?${params.toString()}` : ''}`;
+        const res = await fetch(url, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: buildAuthHeaders(overrideToken),
+        });
+        const json = await res.json().catch(() => null);
+        if (res.status === 401) {
+          lockOutSession();
+          return;
+        }
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error || `HTTP_${res.status}`);
+        }
+        setAuthStatus('unlocked');
+        if (json?.adminSession?.username) {
+          setAdminUsername(json.adminSession.username);
+        }
+        setData(json);
+        setErrorMsg('');
+      } catch (err) {
+        setErrorMsg(err?.message || 'Could not load admin telemetry.');
+      } finally {
+        setLoading(false);
       }
-      setData(json);
-      setErrorMsg('');
-    } catch (err) {
-      setErrorMsg(err?.message || 'Could not load admin telemetry.');
-    } finally {
-      setLoading(false);
-    }
-  }, [searchQuery, roleFilter]);
+    },
+    [searchQuery, roleFilter, buildAuthHeaders, lockOutSession]
+  );
 
   useEffect(() => {
+    if (authStatus === 'locked') return undefined;
     const t = setTimeout(() => {
       loadDashboard();
     }, searchQuery ? 220 : 0);
     return () => clearTimeout(t);
-  }, [loadDashboard, searchQuery]);
+  }, [authStatus, loadDashboard, searchQuery]);
 
   useEffect(() => {
-    if (!autoRefresh) return undefined;
+    if (authStatus !== 'unlocked' || !autoRefresh) return undefined;
     const t = setInterval(() => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         loadDashboard();
       }
     }, 10000);
     return () => clearInterval(t);
-  }, [autoRefresh, loadDashboard]);
+  }, [authStatus, autoRefresh, loadDashboard]);
+
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
+    if (loggingIn) return;
+    const username = loginUsername.trim();
+    const password = loginPassword;
+    if (!username || !password) {
+      setLoginError('Enter both username and password.');
+      return;
+    }
+    setLoggingIn(true);
+    setLoginError('');
+    try {
+      const origin = getAwsApiOrigin();
+      const res = await fetch(`${origin}/api/adminyash/login`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.status === 429) {
+        throw new Error(
+          `Too many failed attempts. Wait ${json?.retryAfterSec || 60}s and try again.`
+        );
+      }
+      if (!res.ok || !json?.ok || !json?.token) {
+        throw new Error('Invalid admin username or password.');
+      }
+      writeStoredAdminToken(json.token);
+      setAdminToken(json.token);
+      setAdminUsername(json.username || username);
+      setLoginPassword('');
+      setLoginError('');
+      setLoading(true);
+      setAuthStatus('unlocked');
+      await loadDashboard(json.token);
+    } catch (err) {
+      setLoginError(err?.message || 'Authentication failed.');
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    try {
+      const origin = getAwsApiOrigin();
+      await fetch(`${origin}/api/adminyash/logout`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders(),
+      });
+    } catch {
+      // Clear local session regardless of network response
+    }
+    lockOutSession();
+  };
 
   const runAction = async (payload, successMsg) => {
     setBusyAction(payload.action);
@@ -178,10 +305,15 @@ export default function AdminDashboard() {
       const origin = getAwsApiOrigin();
       const res = await fetch(`${origin}/api/adminyash`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        headers: buildAuthHeaders(null, { 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
+      if (res.status === 401) {
+        lockOutSession('Admin session expired. Sign in again.');
+        return;
+      }
       if (!res.ok || !json?.ok) {
         throw new Error(json?.error || 'Action failed');
       }
@@ -194,6 +326,95 @@ export default function AdminDashboard() {
       setConfirmEndAll(false);
     }
   };
+
+  if (authStatus === 'checking') {
+    return (
+      <div className="adminy-root">
+        <div className="adminy-lock-wrap">
+          <div className="adminy-lock-card">
+            <div className="adminy-lock-head">
+              <div className="adminy-badge-icon">H</div>
+              <div>
+                <h1 className="adminy-title">Handover Admin</h1>
+                <p className="adminy-lock-sub">Verifying administrator session...</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (authStatus !== 'unlocked') {
+    return (
+      <div className="adminy-root">
+        <div className="adminy-lock-wrap">
+          <form className="adminy-lock-card" onSubmit={handleAdminLogin}>
+            <div className="adminy-lock-head">
+              <div className="adminy-badge-icon">H</div>
+              <div>
+                <h1 className="adminy-title">Handover Admin · Locked</h1>
+                <p className="adminy-lock-sub">
+                  Sign in with administrator credentials to access /adminyash
+                </p>
+              </div>
+            </div>
+
+            {loginError && (
+              <div className="adminy-lock-error" role="alert">
+                {loginError}
+              </div>
+            )}
+
+            <label className="adminy-lock-field">
+              <span>Username</span>
+              <input
+                type="text"
+                className="adminy-lock-input"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                placeholder="Enter admin username"
+                required
+              />
+            </label>
+
+            <label className="adminy-lock-field">
+              <span>Password</span>
+              <div className="adminy-lock-pass-row">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  className="adminy-lock-input"
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  autoComplete="current-password"
+                  placeholder="Enter admin password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="adminy-btn"
+                  onClick={() => setShowPassword((v) => !v)}
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </label>
+
+            <button
+              type="submit"
+              className="adminy-btn is-primary adminy-lock-submit"
+              disabled={loggingIn}
+            >
+              {loggingIn ? 'Unlocking...' : 'Unlock Admin Panel'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   const ov = data?.overview || {};
   const infra = data?.infra || {};
@@ -214,7 +435,9 @@ export default function AdminDashboard() {
                 <span className="adminy-pill is-live">
                   <span className="adminy-dot" /> Live AWS Telemetry
                 </span>
-                <span className="adminy-pill is-warn">Open Mode (Unauthenticated)</span>
+                <span className="adminy-pill is-info">
+                  Protected · {adminUsername || 'admin'}
+                </span>
                 <span className="adminy-pill">
                   Updated {data?.generatedAt ? fmtDate(data.generatedAt) : '—'}
                 </span>
@@ -246,6 +469,13 @@ export default function AdminDashboard() {
               onClick={() => loadDashboard()}
             >
               Refresh Now
+            </button>
+            <button
+              type="button"
+              className="adminy-btn is-danger"
+              onClick={handleAdminLogout}
+            >
+              Lock Admin
             </button>
           </div>
         </header>
