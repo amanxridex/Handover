@@ -11,7 +11,6 @@ import {
   subscribePrivateCallUserEvents,
 } from '../services/privateCallsService';
 import {
-  createAudioRoom,
   getCachedPublicAudioRooms,
   listPublicAudioRooms,
   moderateRoomParticipant,
@@ -359,6 +358,7 @@ export default function RoomsScreen({
       if (err?.message?.includes('PRIVATE_APPROVAL_REQUIRED')) {
         setPrivateGate({ room, status: 'idle' });
       } else {
+        console.warn('[RoomsScreen] join room failed:', err);
         showToast(err?.message || 'Unable to join room.');
         refreshPublicRooms({ force: true });
       }
@@ -390,6 +390,7 @@ export default function RoomsScreen({
         triggerSuccessHaptic();
         if (vis !== 'private') {
           const created = res.created;
+          setRoomsHydrated(true);
           setLivePublicRooms((prev) => [
             {
               ...created,
@@ -414,7 +415,9 @@ export default function RoomsScreen({
         }
       })
       .catch((err) => {
+        console.warn('[RoomsScreen] create room failed:', err);
         showToast(err?.message || 'Could not start room. Please try again.');
+        refreshPublicRooms({ force: true });
       });
   };
 
@@ -1186,6 +1189,11 @@ export default function RoomsScreen({
 
   return (
     <div className="rooms-screen" {...roomsSwipeHandlers}>
+      {roomToast && (
+        <div className="feed-toast" role="status" aria-live="polite">
+          {roomToast}
+        </div>
+      )}
       {ptrVisible && (
         <div
           className={`feed-ptr-aurora ${isRefreshingRooms ? 'is-refreshing' : ''}`}

@@ -168,11 +168,11 @@ export function invalidateServerRedisTags(tags = []) {
     !Array.isArray(tags) ||
     tags.length === 0
   ) {
-    return;
+    return Promise.resolve();
   }
 
   try {
-    Promise.resolve(
+    return Promise.resolve(
       fetch(resolveAwsEndpointUrl('/api/invalidate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -180,6 +180,6 @@ export function invalidateServerRedisTags(tags = []) {
       })
     ).catch(() => {});
   } catch {
-    // Non-blocking invalidation
+    return Promise.resolve();
   }
 }

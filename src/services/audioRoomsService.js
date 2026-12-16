@@ -78,7 +78,7 @@ export async function createAudioRoom({ name, visibility }) {
   });
   if (error) throw new Error(error.message || 'CREATE_ROOM_FAILED');
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']).catch(() => {});
+  invalidateServerRedisTags(['rooms']);
   notifyRoomsLobby({ type: 'room_created', roomId: data?.id });
   return data;
 }
@@ -123,7 +123,7 @@ export async function joinAudioRoom(roomId) {
   });
   if (error) throw new Error(error.message || 'JOIN_FAILED');
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']).catch(() => {});
+  invalidateServerRedisTags(['rooms']);
   broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_joined', roomId }).catch(() => {});
   notifyRoomsLobby({ type: 'participant_joined', roomId });
   return data;
@@ -294,7 +294,7 @@ export async function leaveAudioRoom(roomId) {
     p_room_id: roomId,
   });
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']).catch(() => {});
+  invalidateServerRedisTags(['rooms']);
   broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_left', roomId }).catch(() => {});
   notifyRoomsLobby({ type: 'participant_left', roomId });
 }
@@ -308,7 +308,7 @@ export async function endAudioRoom(roomId) {
   });
   if (error) throw new Error(error.message || 'END_ROOM_FAILED');
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']).catch(() => {});
+  invalidateServerRedisTags(['rooms']);
   notifyRoomsLobby({ type: 'room_ended', roomId });
   return data;
 }
