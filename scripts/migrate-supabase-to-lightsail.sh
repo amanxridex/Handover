@@ -57,9 +57,13 @@ echo "[3/5] Preparing schemas, extensions & role stubs in local Postgres..."
 $DOCKER_CMD exec -i "$PG_CID" psql -h 127.0.0.1 -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 <<'SQL'
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'authenticated'::text $$;
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA extensions;
+DROP SCHEMA IF EXISTS public CASCADE;
+CREATE SCHEMA public;
 CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 DO $$
 BEGIN
@@ -74,9 +78,10 @@ echo "[4/5] Dumping public schema + functions + data from Supabase and loading i
 DUMP_FILE="/tmp/handover_supabase_public.sql"
 rm -f "$DUMP_FILE"
 $DOCKER_CMD run --rm --network host postgres:17-alpine \
-  pg_dump --no-owner --no-privileges --clean --if-exists --schema=public "$SUPABASE_DATABASE_URL" > "$DUMP_FILE"
+  pg_dump --no-owner --no-privileges --schema=public "$SUPABASE_DATABASE_URL" > "$DUMP_FILE"
 
-# Strip Supabase-specific auth foreign keys and extension comments so local Postgres 17 loads cleanly
+# Strip Supabase-specific schema/auth FKs and extension comments so local Postgres 17 loads cleanly
+sed -i -E '/^(CREATE|DROP) SCHEMA (IF EXISTS )?public( CASCADE)?;$/d' "$DUMP_FILE"
 sed -i -E 's/REFERENCES auth\.users\([^)]+\)//g' "$DUMP_FILE"
 sed -i '/ADD CONSTRAINT .* FOREIGN KEY (auth_user_id) REFERENCES auth\.users/d' "$DUMP_FILE"
 sed -i '/^COMMENT ON EXTENSION /d' "$DUMP_FILE"
