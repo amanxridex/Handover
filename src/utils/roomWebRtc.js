@@ -12,6 +12,19 @@ function isMicAllowedInSettings() {
   }
 }
 
+function getRoomAudioBin() {
+  if (typeof document === 'undefined') return null;
+  let bin = document.getElementById('handover-room-audio-bin');
+  if (!bin) {
+    bin = document.createElement('div');
+    bin.id = 'handover-room-audio-bin';
+    bin.setAttribute('aria-hidden', 'true');
+    bin.style.cssText = 'position:fixed;width:0;height:0;overflow:hidden;pointer-events:none;opacity:0;';
+    document.body.appendChild(bin);
+  }
+  return bin;
+}
+
 const STAGE_ROLES = new Set(['host', 'admin', 'speaker']);
 const MAX_PEER_RECONNECTS = 4;
 
@@ -33,6 +46,9 @@ export class AudioRoomWebRtcClient {
 
     this.channelName = `audio_room_rtc:${roomId}`;
     this.peers = new Map(); // peerId -> RTCPeerConnection
+    this.peerCreating = new Map(); // peerId -> Promise<RTCPeerConnection>
+    this.pendingIce = new Map(); // peerId -> RTCIceCandidateInit[]
+    this.makingOffer = new Map(); // peerId -> boolean
     this.remoteAudios = new Map(); // peerId -> HTMLAudioElement
     this.peerReconnectCounts = new Map(); // peerId -> number
     this.allowedStageIds = new Set();
@@ -46,6 +62,9 @@ export class AudioRoomWebRtcClient {
     this.vadTimer = null;
     this.lastSpeaking = false;
     this.destroyed = false;
+
+    // Warm ICE credentials immediately at 0ms when entering room
+    this.iceServersPromise = getHandoverIceServers().catch(() => undefined);
 
     this.unsubscribe = subscribeRealtimeChannel(this.channelName, 'rtc_signal', (msg) => {
       this._handleSignal(msg).catch(() => {});
@@ -63,11 +82,7 @@ export class AudioRoomWebRtcClient {
     this._onVisibilityChange = () => {
       if (this.destroyed || typeof document === 'undefined') return;
       if (document.visibilityState === 'visible') {
-        for (const audioEl of this.remoteAudios.values()) {
-          if (audioEl.paused && audioEl.srcObject) {
-            audioEl.play().catch(() => {});
-          }
-        }
+        this.unlockPlayback();
         for (const [peerId, pc] of this.peers.entries()) {
           if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
             this._recoverPeer(peerId);
@@ -84,6 +99,15 @@ export class AudioRoomWebRtcClient {
     }
   }
 
+  unlockPlayback() {
+    for (const audioEl of this.remoteAudios.values()) {
+      audioEl.muted = this.playbackMuted;
+      if (audioEl.srcObject && audioEl.paused) {
+        audioEl.play().catch(() => {});
+      }
+    }
+  }
+
   syncServerParticipants(participants = [], myRole = 'listener') {
     this.myRole = myRole;
     const nextStage = new Set();
@@ -96,6 +120,14 @@ export class AudioRoomWebRtcClient {
       }
     }
     this.allowedStageIds = nextStage;
+
+    // Update mute state of any attached remote <audio> elements based on current stage role
+    for (const [peerId, audioEl] of this.remoteAudios.entries()) {
+      audioEl.muted = this.playbackMuted || !this.allowedStageIds.has(peerId);
+      if (!audioEl.muted && audioEl.paused && audioEl.srcObject) {
+        audioEl.play().catch(() => {});
+      }
+    }
 
     // Immediately revoke mic if server demoted this user to listener
     if (!STAGE_ROLES.has(myRole) && this.localStream) {
@@ -112,12 +144,10 @@ export class AudioRoomWebRtcClient {
     // Establish connections with active peers (deterministic initiator: lexicographically smaller ID)
     for (const peerId of activeIds) {
       if (peerId === this.myUserId) continue;
-      if (!this.peers.has(peerId) && this.myUserId < peerId) {
+      if (!this.peers.has(peerId) && !this.peerCreating.has(peerId) && this.myUserId < peerId) {
         this._createPeer(peerId, true).catch(() => {});
       }
     }
-
-    this._emitAggregateConnectionState();
   }
 
   async enableMic(deviceId = undefined) {
@@ -158,13 +188,19 @@ export class AudioRoomWebRtcClient {
     this.micMuted = false;
 
     for (const [peerId, pc] of this.peers.entries()) {
-      const senders = pc.getSenders();
-      const audioSender = senders.find((s) => s.track?.kind === 'audio');
-      if (audioSender) {
-        await audioSender.replaceTrack(track);
+      const audioTransceiver = pc
+        .getTransceivers()
+        .find((t) => t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio');
+      if (audioTransceiver) {
+        const needsRenegotiation = audioTransceiver.direction !== 'sendrecv';
+        audioTransceiver.direction = 'sendrecv';
+        await audioTransceiver.sender.replaceTrack(track).catch(() => {});
+        if (needsRenegotiation) {
+          await this._sendOffer(peerId, pc).catch(() => {});
+        }
       } else {
         pc.addTrack(track, this.localStream);
-        await this._sendOffer(peerId, pc);
+        await this._sendOffer(peerId, pc).catch(() => {});
       }
     }
     this._startSpeakingMonitor();
@@ -199,13 +235,10 @@ export class AudioRoomWebRtcClient {
     }
   }
 
-  /**
-   * Mutes/unmutes local playback of remote room audio ONLY (never modifies microphone transmission).
-   */
   setPlaybackMuted(muted) {
     this.playbackMuted = Boolean(muted);
-    for (const audioEl of this.remoteAudios.values()) {
-      audioEl.muted = this.playbackMuted;
+    for (const [peerId, audioEl] of this.remoteAudios.entries()) {
+      audioEl.muted = this.playbackMuted || !this.allowedStageIds.has(peerId);
     }
   }
 
@@ -257,6 +290,9 @@ export class AudioRoomWebRtcClient {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
       this.audioContext = new Ctx();
+      if (this.audioContext.state === 'suspended') {
+        this.audioContext.resume().catch(() => {});
+      }
       const src = this.audioContext.createMediaStreamSource(this.localStream);
       const analyser = this.audioContext.createAnalyser();
       analyser.fftSize = 256;
@@ -274,7 +310,7 @@ export class AudioRoomWebRtcClient {
           this.lastSpeaking = speaking;
           this.onSpeakingChange?.(speaking);
         }
-      }, 280);
+      }, 220);
     } catch {
       // Ignore AudioContext restriction errors
     }
@@ -282,88 +318,140 @@ export class AudioRoomWebRtcClient {
 
   async _createPeer(peerId, isInitiator) {
     if (this.destroyed) return null;
-    const iceServers = await getHandoverIceServers();
-    const pc = new RTCPeerConnection({
-      iceServers,
-      iceTransportPolicy: import.meta.env.VITE_FORCE_TURN_RELAY === 'true' ? 'relay' : 'all',
-    });
-    this.peers.set(peerId, pc);
+    if (this.peers.has(peerId)) return this.peers.get(peerId);
+    if (this.peerCreating.has(peerId)) return this.peerCreating.get(peerId);
 
-    pc.onicecandidate = (e) => {
-      if (e.candidate) {
-        broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
-          from: this.myUserId,
-          to: peerId,
-          type: 'ice',
-          candidate: e.candidate,
-        });
-      }
-    };
+    const createPromise = (async () => {
+      const iceServers = (await this.iceServersPromise) || (await getHandoverIceServers());
+      if (this.destroyed) return null;
+      const pc = new RTCPeerConnection({
+        iceServers,
+        iceTransportPolicy: import.meta.env.VITE_FORCE_TURN_RELAY === 'true' ? 'relay' : 'all',
+      });
+      this.peers.set(peerId, pc);
 
-    pc.ontrack = (e) => {
-      // Enforce server role: never play audio from a listener
-      if (!this.allowedStageIds.has(peerId)) return;
-      const stream = e.streams?.[0] || new MediaStream([e.track]);
-      let audioEl = this.remoteAudios.get(peerId);
-      if (!audioEl) {
-        audioEl = document.createElement('audio');
-        audioEl.autoplay = true;
-        audioEl.playsInline = true;
-        audioEl.muted = this.playbackMuted;
-        if (this.selectedOutputDeviceId && typeof audioEl.setSinkId === 'function') {
-          audioEl.setSinkId(this.selectedOutputDeviceId).catch(() => {});
+      pc.onicecandidate = (e) => {
+        if (e.candidate && !this.destroyed) {
+          broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
+            from: this.myUserId,
+            to: peerId,
+            type: 'ice',
+            candidate: e.candidate,
+          });
         }
-        this.remoteAudios.set(peerId, audioEl);
-      }
-      audioEl.srcObject = stream;
-      audioEl.play().catch(() => {});
-      this.onRemoteStream?.(peerId, stream);
-    };
+      };
 
-    pc.onconnectionstatechange = () => {
-      if (this.destroyed) return;
-      if (pc.connectionState === 'connected') {
-        this.peerReconnectCounts.set(peerId, 0);
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        this._recoverPeer(peerId);
-      }
-      this._emitAggregateConnectionState();
-    };
+      pc.ontrack = (e) => {
+        if (this.destroyed) return;
+        const stream = e.streams?.[0] || new MediaStream([e.track]);
+        let audioEl = this.remoteAudios.get(peerId);
+        if (!audioEl) {
+          audioEl = document.createElement('audio');
+          audioEl.autoplay = true;
+          audioEl.playsInline = true;
+          const bin = getRoomAudioBin();
+          if (bin) bin.appendChild(audioEl);
+          if (this.selectedOutputDeviceId && typeof audioEl.setSinkId === 'function') {
+            audioEl.setSinkId(this.selectedOutputDeviceId).catch(() => {});
+          }
+          this.remoteAudios.set(peerId, audioEl);
+        }
+        audioEl.muted = this.playbackMuted || !this.allowedStageIds.has(peerId);
+        audioEl.srcObject = stream;
+        audioEl.play().catch(() => {});
+        this.onRemoteStream?.(peerId, stream);
+      };
 
-    if (STAGE_ROLES.has(this.myRole) && this.localStream && !this.micMuted) {
-      for (const track of this.localStream.getAudioTracks()) {
-        pc.addTrack(track, this.localStream);
+      pc.onconnectionstatechange = () => {
+        if (this.destroyed) return;
+        if (pc.connectionState === 'connected') {
+          this.peerReconnectCounts.set(peerId, 0);
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+          this._recoverPeer(peerId);
+        }
+        this._emitAggregateConnectionState();
+      };
+
+      if (isInitiator) {
+        if (STAGE_ROLES.has(this.myRole) && this.localStream && !this.micMuted) {
+          for (const track of this.localStream.getAudioTracks()) {
+            pc.addTrack(track, this.localStream);
+          }
+        } else {
+          pc.addTransceiver('audio', {
+            direction: STAGE_ROLES.has(this.myRole) ? 'sendrecv' : 'recvonly',
+          });
+        }
+        await this._sendOffer(peerId, pc);
       }
-    } else {
-      pc.addTransceiver('audio', { direction: 'recvonly' });
+
+      return pc;
+    })();
+
+    this.peerCreating.set(peerId, createPromise);
+    try {
+      return await createPromise;
+    } finally {
+      this.peerCreating.delete(peerId);
     }
-
-    if (isInitiator) {
-      await this._sendOffer(peerId, pc);
-    }
-    return pc;
   }
 
   async _sendOffer(peerId, pc) {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
-      from: this.myUserId,
-      to: peerId,
-      type: 'offer',
-      sdp: pc.localDescription,
-    });
+    if (this.destroyed || this.makingOffer.get(peerId)) return;
+    this.makingOffer.set(peerId, true);
+    try {
+      const offer = await pc.createOffer();
+      if (pc.signalingState !== 'stable') return;
+      await pc.setLocalDescription(offer);
+      await broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
+        from: this.myUserId,
+        to: peerId,
+        type: 'offer',
+        sdp: pc.localDescription,
+      });
+    } finally {
+      this.makingOffer.set(peerId, false);
+    }
+  }
+
+  async _flushPendingIce(peerId, pc) {
+    const queued = this.pendingIce.get(peerId);
+    if (!queued || queued.length === 0) return;
+    this.pendingIce.delete(peerId);
+    for (const c of queued) {
+      await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+    }
   }
 
   async _handleSignal(msg) {
     if (this.destroyed || !msg || msg.to !== this.myUserId || !msg.from) return;
     const peerId = msg.from;
-    let pc = this.peers.get(peerId);
+    let pc = this.peers.get(peerId) || (await this.peerCreating.get(peerId)) || null;
 
     if (msg.type === 'offer') {
       if (!pc) pc = await this._createPeer(peerId, false);
       if (!pc) return;
+      const polite = this.myUserId > peerId;
+      const offerCollision = Boolean(this.makingOffer.get(peerId) || pc.signalingState !== 'stable');
+      if (offerCollision && !polite) {
+        return;
+      }
       await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      await this._flushPendingIce(peerId, pc);
+
+      // Align transceiver direction cleanly with our live speaker/listener role
+      const canSend = STAGE_ROLES.has(this.myRole) && Boolean(this.localStream) && !this.micMuted;
+      const audioTransceiver = pc
+        .getTransceivers()
+        .find((t) => t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio');
+      if (audioTransceiver) {
+        audioTransceiver.direction = canSend || STAGE_ROLES.has(this.myRole) ? 'sendrecv' : 'recvonly';
+        if (canSend) {
+          const track = this.localStream.getAudioTracks()[0];
+          if (track) await audioTransceiver.sender.replaceTrack(track).catch(() => {});
+        }
+      }
+
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       await broadcastRealtimeEvent(this.channelName, 'rtc_signal', {
@@ -373,13 +461,22 @@ export class AudioRoomWebRtcClient {
         sdp: pc.localDescription,
       });
     } else if (msg.type === 'answer' && pc) {
-      await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-    } else if (msg.type === 'ice' && pc && msg.candidate) {
-      await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+      await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+      await this._flushPendingIce(peerId, pc);
+    } else if (msg.type === 'ice' && msg.candidate) {
+      if (pc && pc.remoteDescription && pc.remoteDescription.type) {
+        await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+      } else {
+        const list = this.pendingIce.get(peerId) || [];
+        list.push(msg.candidate);
+        if (list.length <= 40) this.pendingIce.set(peerId, list);
+      }
     }
   }
 
   _closePeer(peerId) {
+    this.pendingIce.delete(peerId);
+    this.makingOffer.delete(peerId);
     const pc = this.peers.get(peerId);
     if (pc) {
       pc.close();
@@ -388,12 +485,14 @@ export class AudioRoomWebRtcClient {
     const audioEl = this.remoteAudios.get(peerId);
     if (audioEl) {
       audioEl.srcObject = null;
+      audioEl.remove();
       this.remoteAudios.delete(peerId);
     }
   }
 
   destroy() {
     this.destroyed = true;
+    this.unsubscribe?.();
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this._onOnline);
     }
@@ -401,7 +500,6 @@ export class AudioRoomWebRtcClient {
       document.removeEventListener('visibilitychange', this._onVisibilityChange);
     }
     this.disableMic();
-    this.unsubscribe?.();
     for (const peerId of Array.from(this.peers.keys())) {
       this._closePeer(peerId);
     }

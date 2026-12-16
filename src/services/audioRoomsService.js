@@ -46,6 +46,21 @@ export function userRoomChannelName(userId) {
   return `audio_room_user:${userId}`;
 }
 
+export function roomsLobbyChannelName() {
+  return 'rooms_lobby';
+}
+
+export function subscribeRoomsLobbyEvents(onEvent) {
+  return subscribeRealtimeChannel(roomsLobbyChannelName(), 'lobby_sync', onEvent);
+}
+
+export function notifyRoomsLobby(payload = {}) {
+  broadcastRealtimeEvent(roomsLobbyChannelName(), 'lobby_sync', {
+    ts: Date.now(),
+    ...payload,
+  }).catch(() => {});
+}
+
 export function subscribeAudioRoomEvents(roomId, onEvent) {
   return subscribeRealtimeChannel(roomChannelName(roomId), 'room_sync', onEvent);
 }
@@ -63,7 +78,8 @@ export async function createAudioRoom({ name, visibility }) {
   });
   if (error) throw new Error(error.message || 'CREATE_ROOM_FAILED');
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']);
+  invalidateServerRedisTags(['rooms']).catch(() => {});
+  notifyRoomsLobby({ type: 'room_created', roomId: data?.id });
   return data;
 }
 
@@ -96,7 +112,7 @@ export async function searchAudioRooms(query) {
     p_query: query,
   });
   if (error) throw new Error(error.message || 'SEARCH_FAILED');
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(data) ? data.map(compactRoomHostAvatar) : [];
 }
 
 export async function joinAudioRoom(roomId) {
@@ -107,8 +123,9 @@ export async function joinAudioRoom(roomId) {
   });
   if (error) throw new Error(error.message || 'JOIN_FAILED');
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']);
-  await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_joined', roomId });
+  invalidateServerRedisTags(['rooms']).catch(() => {});
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_joined', roomId }).catch(() => {});
+  notifyRoomsLobby({ type: 'participant_joined', roomId });
   return data;
 }
 
@@ -161,13 +178,13 @@ export async function requestToSpeak(roomId, modIds = [], requesterName = '') {
     p_room_id: roomId,
   });
   if (error) throw new Error(error.message || 'SPEAK_REQUEST_FAILED');
-  await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'speaker_request', roomId });
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'speaker_request', roomId }).catch(() => {});
   for (const modId of modIds) {
-    await broadcastRealtimeEvent(userRoomChannelName(modId), 'room_notify', {
+    broadcastRealtimeEvent(userRoomChannelName(modId), 'room_notify', {
       type: 'speaker_request',
       roomId,
-      message: `${requesterName || 'A listener'} is requesting permission to speak.`,
-    });
+      message: `${requesterName || 'A listener'} raised their hand to speak.`,
+    }).catch(() => {});
   }
   return data;
 }
@@ -181,20 +198,20 @@ export async function resolveSpeakerRequest(requestId, decision, roomId, targetU
   });
   if (error) throw new Error(error.message || 'RESOLVE_SPEAKER_FAILED');
   if (roomId) {
-    await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'speaker_resolved', roomId });
+    broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'speaker_resolved', roomId }).catch(() => {});
   }
   if (targetUserId) {
     const msg =
       data?.expired
         ? 'Your request to speak has expired.'
         : decision === 'accepted'
-          ? 'Your request to speak has been accepted.'
-          : 'Your request to speak has been denied.';
-    await broadcastRealtimeEvent(userRoomChannelName(targetUserId), 'room_notify', {
+          ? 'You are now a Speaker on Stage!'
+          : 'Your request to speak was declined.';
+    broadcastRealtimeEvent(userRoomChannelName(targetUserId), 'room_notify', {
       type: data?.expired ? 'speaker_expired' : decision === 'accepted' ? 'speaker_accepted' : 'speaker_denied',
       roomId,
       message: msg,
-    });
+    }).catch(() => {});
   }
   return data;
 }
@@ -208,21 +225,57 @@ export async function moderateRoomParticipant(roomId, targetUserId, action) {
     p_action: action,
   });
   if (error) throw new Error(error.message || 'MODERATION_FAILED');
-  await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
     type: 'moderation',
     action,
     targetUserId,
     roomId,
-  });
-  await broadcastRealtimeEvent(userRoomChannelName(targetUserId), 'room_notify', {
+  }).catch(() => {});
+  broadcastRealtimeEvent(userRoomChannelName(targetUserId), 'room_notify', {
     type: action,
     roomId,
-  });
+  }).catch(() => {});
   return data;
 }
 
-export async function updateAudioRoomMicState(roomId, isMuted, isSpeaking = false) {
+export function broadcastRoomSpeakingState(roomId, userId, isMuted, isSpeaking) {
+  if (!roomId || !userId) return;
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'speaking_state',
+    roomId,
+    userId,
+    isMuted: Boolean(isMuted),
+    isSpeaking: Boolean(isSpeaking && !isMuted),
+  }).catch(() => {});
+}
+
+export function broadcastRoomChatMessage(roomId, messageObj) {
+  if (!roomId || !messageObj) return;
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'room_chat',
+    roomId,
+    message: messageObj,
+  }).catch(() => {});
+}
+
+export function broadcastRoomReaction(roomId, reactionObj) {
+  if (!roomId || !reactionObj) return;
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'room_reaction',
+    roomId,
+    reaction: reactionObj,
+  }).catch(() => {});
+}
+
+export async function updateAudioRoomMicState(roomId, isMuted, isSpeaking = false, userId = null) {
   const token = requireSession();
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'mic_state',
+    roomId,
+    userId,
+    isMuted: Boolean(isMuted),
+    isSpeaking: Boolean(isSpeaking && !isMuted),
+  }).catch(() => {});
   const { data, error } = await supabase.rpc('update_audio_room_mic_state', {
     p_session_token: token,
     p_room_id: roomId,
@@ -230,12 +283,6 @@ export async function updateAudioRoomMicState(roomId, isMuted, isSpeaking = fals
     p_is_speaking: isSpeaking,
   });
   if (error) throw new Error(error.message || 'MIC_UPDATE_FAILED');
-  await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
-    type: 'mic_state',
-    roomId,
-    isMuted,
-    isSpeaking,
-  });
   return data;
 }
 
@@ -247,20 +294,22 @@ export async function leaveAudioRoom(roomId) {
     p_room_id: roomId,
   });
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']);
-  await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_left', roomId });
+  invalidateServerRedisTags(['rooms']).catch(() => {});
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'participant_left', roomId }).catch(() => {});
+  notifyRoomsLobby({ type: 'participant_left', roomId });
 }
 
 export async function endAudioRoom(roomId) {
   const token = requireSession();
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'room_ended', roomId }).catch(() => {});
   const { data, error } = await supabase.rpc('end_audio_room', {
     p_session_token: token,
     p_room_id: roomId,
   });
   if (error) throw new Error(error.message || 'END_ROOM_FAILED');
   invalidateCachePrefix('rooms:');
-  invalidateServerRedisTags(['rooms']);
-  await broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', { type: 'room_ended', roomId });
+  invalidateServerRedisTags(['rooms']).catch(() => {});
+  notifyRoomsLobby({ type: 'room_ended', roomId });
   return data;
 }
 

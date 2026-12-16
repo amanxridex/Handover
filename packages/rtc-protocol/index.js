@@ -70,6 +70,7 @@ export function isAuthorizedTopicForUser(topic, userId) {
     return targetId === userId;
   }
   return (
+    t === 'rooms_lobby' ||
     t.startsWith('audio_room:') ||
     t.startsWith('audio_room_rtc:') ||
     t.startsWith('private_call_session:') ||

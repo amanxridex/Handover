@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  broadcastRoomChatMessage,
+  broadcastRoomReaction,
+  broadcastRoomSpeakingState,
   endAudioRoom,
   getAudioRoomState,
   joinAudioRoom,
@@ -72,6 +75,8 @@ const INITIAL_STATE = {
   remoteSpeaking: false,
   qualityInfo: null,
   errorMsg: '',
+  chatMessages: [],
+  reactions: [],
 };
 
 class PersistentAudioSessionManagerImpl {
@@ -343,6 +348,7 @@ class PersistentAudioSessionManagerImpl {
     forceEndCall = false,
     roomPreview = null,
     currentUser = null,
+    preloadedRoomState = null,
   }) {
     if (!roomId || !userId) throw new Error('INVALID_ROOM_SESSION');
 
@@ -353,6 +359,7 @@ class PersistentAudioSessionManagerImpl {
       this.state.roomId === roomId &&
       this.state.connectionState !== SESSION_STATES.ENDED
     ) {
+      this.roomRtc?.unlockPlayback?.();
       this.setMinimized(false);
       return { ok: true, reused: true };
     }
@@ -376,14 +383,14 @@ class PersistentAudioSessionManagerImpl {
       await this.endPrivateCallSession('switched_to_room');
     }
 
-    // Instant optimistic room entry so the room opens on tap (0ms)
-    if (roomPreview && (roomPreview.visibility !== 'private' || roomPreview.host_id === userId)) {
-      const previewType =
-        roomPreview.visibility === 'private'
-          ? SESSION_TYPES.PRIVATE_ROOM
-          : SESSION_TYPES.PUBLIC_ROOM;
-      const myRole = roomPreview.host_id === userId ? 'host' : 'listener';
-      const optimisticParticipants = [];
+    this._teardownMediaClientsOnly();
+    this._lastRoomSig = '';
+
+    const seedState = preloadedRoomState || null;
+    const optimisticParticipants = Array.isArray(seedState?.participants)
+      ? seedState.participants
+      : [];
+    if (!seedState && roomPreview && (roomPreview.visibility !== 'private' || roomPreview.host_id === userId)) {
       if (roomPreview.host_id) {
         optimisticParticipants.push({
           user_id: roomPreview.host_id,
@@ -406,17 +413,32 @@ class PersistentAudioSessionManagerImpl {
           avatar_url: currentUser?.avatar || '',
         });
       }
+    }
+
+    const previewRoom = seedState?.room || roomPreview;
+    const previewType =
+      previewRoom?.visibility === 'private'
+        ? SESSION_TYPES.PRIVATE_ROOM
+        : SESSION_TYPES.PUBLIC_ROOM;
+    const initialRole =
+      seedState?.my_role || (previewRoom?.host_id === userId ? 'host' : 'listener');
+
+    // Subscribe to WebRTC & room WebSocket BEFORE hitting joinAudioRoom so 0 offers are missed
+    this._setupRoomRealtimeAndRtc(roomId, userId);
+    this.roomRtc?.unlockPlayback?.();
+
+    if (previewRoom && (previewRoom.visibility !== 'private' || previewRoom.host_id === userId || seedState)) {
       this._setState({
         sessionId: `room:${roomId}`,
         sessionType: previewType,
-        connectionState: SESSION_STATES.CONNECTING,
+        connectionState: seedState ? SESSION_STATES.ACTIVE : SESSION_STATES.CONNECTING,
         roomId,
-        roomName: roomPreview.name || 'Audio Room',
-        roomCode: roomPreview.room_code || '',
-        roomVisibility: roomPreview.visibility || 'public',
-        roomData: {
-          room: roomPreview,
-          my_role: myRole,
+        roomName: previewRoom.name || 'Audio Room',
+        roomCode: previewRoom.room_code || '',
+        roomVisibility: previewRoom.visibility || 'public',
+        roomData: seedState || {
+          room: previewRoom,
+          my_role: initialRole,
           my_muted: true,
           participants: optimisticParticipants,
           join_requests: [],
@@ -424,11 +446,11 @@ class PersistentAudioSessionManagerImpl {
           my_speaker_request: null,
         },
         participants: optimisticParticipants,
-        participantCount: optimisticParticipants.length || roomPreview.participant_count || 1,
+        participantCount: optimisticParticipants.length || previewRoom.participant_count || 1,
         callId: null,
         callData: null,
         myUserId: userId,
-        myRole,
+        myRole: initialRole,
         micMuted: true,
         playbackMuted: false,
         speakerState: 'speaker',
@@ -436,12 +458,20 @@ class PersistentAudioSessionManagerImpl {
         minimized: false,
         hostLeavePromptOpen: false,
         errorMsg: '',
+        chatMessages: [],
+        reactions: [],
       });
     }
 
     try {
-      await joinAudioRoom(roomId);
-      const data = await getAudioRoomState(roomId);
+      let data = seedState;
+      if (!data) {
+        const joinRes = await joinAudioRoom(roomId);
+        data = joinRes?.room_state || (await getAudioRoomState(roomId));
+      }
+      if (this.state.sessionType === SESSION_TYPES.NONE && !previewRoom) {
+        return { ok: false };
+      }
       await this._activateRoomSession({
         roomId,
         userId,
@@ -450,35 +480,21 @@ class PersistentAudioSessionManagerImpl {
       });
       return { ok: true };
     } catch (err) {
-      if (roomPreview) {
-        this._finalizeRoomLocalCleanup();
-      }
+      this._finalizeRoomLocalCleanup();
       throw err;
     }
   }
 
-  async _activateRoomSession({
-    roomId,
-    userId,
-    initialData,
-    minimized = false,
-    speakerState = 'speaker',
-    startedAtMs = Date.now(),
-  }) {
-    this._teardownMediaClientsOnly();
-
-    const room = initialData?.room || {};
-    const myRole = initialData?.my_role || 'listener';
-    const participants = initialData?.participants || [];
-    const sessionType =
-      room.visibility === 'private' ? SESSION_TYPES.PRIVATE_ROOM : SESSION_TYPES.PUBLIC_ROOM;
-
+  _setupRoomRealtimeAndRtc(roomId, userId) {
     this.roomRtc = new AudioRoomWebRtcClient({
       roomId,
       myUserId: userId,
       onSpeakingChange: (speaking) => {
+        if (this.state.roomId !== roomId) return;
+        this._patchParticipantFields(userId, { is_speaking: speaking });
         this._setState({ localSpeaking: speaking });
-        updateAudioRoomMicState(roomId, this.state.micMuted, speaking).catch(() => {});
+        // Ephemeral <3ms WebSocket signal ONLY (no Postgres write per syllable)
+        broadcastRoomSpeakingState(roomId, userId, this.state.micMuted, speaking);
       },
       onConnectionStateChange: (connState) => {
         if (this.state.roomId === roomId) {
@@ -488,9 +504,39 @@ class PersistentAudioSessionManagerImpl {
       },
     });
 
-    this.roomRtc.syncServerParticipants(participants, myRole);
-
-    this.roomSyncUnsub = subscribeAudioRoomEvents(roomId, () => {
+    this.roomSyncUnsub = subscribeAudioRoomEvents(roomId, (ev) => {
+      if (this.state.roomId !== roomId) return;
+      if (ev?.type === 'speaking_state' && ev.userId) {
+        if (ev.userId !== userId) {
+          this._patchParticipantFields(ev.userId, {
+            is_speaking: Boolean(ev.isSpeaking && !ev.isMuted),
+            ...(ev.isMuted !== undefined ? { is_muted: Boolean(ev.isMuted) } : {}),
+          });
+        }
+        return;
+      }
+      if (ev?.type === 'mic_state' && ev.userId) {
+        if (ev.userId !== userId) {
+          this._patchParticipantFields(ev.userId, {
+            is_muted: Boolean(ev.isMuted),
+            is_speaking: Boolean(!ev.isMuted && ev.isSpeaking),
+          });
+        }
+        return;
+      }
+      if (ev?.type === 'room_chat' && ev.message) {
+        this._appendRoomChatMessage(ev.message);
+        return;
+      }
+      if (ev?.type === 'room_reaction' && ev.reaction) {
+        this._appendRoomReaction(ev.reaction);
+        return;
+      }
+      if (ev?.type === 'room_ended') {
+        this.onToast?.('This room has ended.');
+        this._finalizeRoomLocalCleanup();
+        return;
+      }
       this.syncRoomState();
     });
 
@@ -502,10 +548,198 @@ class PersistentAudioSessionManagerImpl {
         this.syncRoomState();
       }
     });
+  }
 
-    this.roomPollTimer = setInterval(() => {
-      this.syncRoomState();
-    }, 3500);
+  _patchParticipantFields(targetUserId, patch) {
+    const participants = this.state.participants || [];
+    const idx = participants.findIndex((p) => p.user_id === targetUserId);
+    if (idx === -1) return;
+    const prev = participants[idx];
+    let changed = false;
+    for (const [k, v] of Object.entries(patch)) {
+      if (prev[k] !== v) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    const nextParticipants = participants.slice();
+    nextParticipants[idx] = { ...prev, ...patch };
+    const nextRoomData = this.state.roomData
+      ? { ...this.state.roomData, participants: nextParticipants }
+      : this.state.roomData;
+    this._setState({
+      participants: nextParticipants,
+      roomData: nextRoomData,
+    });
+  }
+
+  _appendRoomChatMessage(message) {
+    if (!message?.id) return;
+    const prev = this.state.chatMessages || [];
+    if (prev.some((m) => m.id === message.id)) return;
+    const next = [...prev.slice(-79), message];
+    this._setState({ chatMessages: next });
+  }
+
+  _appendRoomReaction(reaction) {
+    if (!reaction?.id) return;
+    const next = [...(this.state.reactions || []).slice(-11), reaction];
+    this._setState({ reactions: next });
+    setTimeout(() => {
+      this._setState({
+        reactions: (this.state.reactions || []).filter((r) => r.id !== reaction.id),
+      });
+    }, 2400);
+  }
+
+  sendRoomChatMessage(text, currentUser = null) {
+    const clean = String(text || '').trim();
+    const roomId = this.state.roomId;
+    const userId = this.state.myUserId;
+    if (!clean || !roomId || !userId) return;
+    const msgObj = {
+      id: `rc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      roomId,
+      userId,
+      username: currentUser?.username || 'member',
+      fullName: currentUser?.fullName || currentUser?.name || 'Member',
+      avatarUrl: currentUser?.avatar || '',
+      text: clean,
+      ts: Date.now(),
+    };
+    this._appendRoomChatMessage(msgObj);
+    broadcastRoomChatMessage(roomId, msgObj);
+  }
+
+  sendRoomReaction(emoji, currentUser = null) {
+    const roomId = this.state.roomId;
+    const userId = this.state.myUserId;
+    if (!emoji || !roomId || !userId) return;
+    const reaction = {
+      id: `rr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      userId,
+      username: currentUser?.username || 'member',
+      emoji,
+      ts: Date.now(),
+    };
+    this._appendRoomReaction(reaction);
+    broadcastRoomReaction(roomId, reaction);
+  }
+
+  applyOptimisticModeration(targetUserId, action) {
+    if (!targetUserId || !action || !this.state.roomData) return;
+    const participants = (this.state.participants || []).slice();
+    const idx = participants.findIndex((p) => p.user_id === targetUserId);
+    if (idx === -1) return;
+
+    let nextParticipants = participants;
+    if (action === 'remove_participant') {
+      nextParticipants = participants.filter((p) => p.user_id !== targetUserId);
+    } else {
+      const target = { ...participants[idx] };
+      if (action === 'mute_speaker') {
+        target.is_muted = true;
+        target.is_speaking = false;
+      } else if (action === 'promote_speaker') {
+        target.role = 'speaker';
+        target.is_muted = true;
+        target.is_speaking = false;
+      } else if (action === 'move_to_audience') {
+        target.role = 'listener';
+        target.is_muted = true;
+        target.is_speaking = false;
+      } else if (action === 'grant_admin') {
+        target.role = 'admin';
+      } else if (action === 'revoke_admin') {
+        target.role = 'speaker';
+      } else if (action === 'transfer_host') {
+        target.role = 'host';
+      }
+      nextParticipants[idx] = target;
+      if (action === 'transfer_host') {
+        nextParticipants = nextParticipants.map((p) =>
+          p.user_id === this.state.myUserId ? { ...p, role: 'admin' } : p
+        );
+      }
+    }
+
+    const myPart = nextParticipants.find((p) => p.user_id === this.state.myUserId);
+    const nextRole = myPart?.role || this.state.myRole;
+    this.roomRtc?.syncServerParticipants(nextParticipants, nextRole);
+    this._setState({
+      participants: nextParticipants,
+      participantCount: nextParticipants.length,
+      myRole: nextRole,
+      roomData: {
+        ...this.state.roomData,
+        my_role: nextRole,
+        participants: nextParticipants,
+      },
+    });
+  }
+
+  applyOptimisticSpeakerDecision(requestId, targetUserId, decision) {
+    if (!this.state.roomData) return;
+    const nextReqs = (this.state.roomData.speaker_requests || []).filter(
+      (sr) => sr.id !== requestId
+    );
+    let nextParticipants = this.state.participants || [];
+    if (decision === 'accepted' && targetUserId) {
+      nextParticipants = nextParticipants.map((p) =>
+        p.user_id === targetUserId
+          ? { ...p, role: 'speaker', is_muted: true, is_speaking: false }
+          : p
+      );
+      this.roomRtc?.syncServerParticipants(nextParticipants, this.state.myRole);
+    }
+    this._setState({
+      participants: nextParticipants,
+      roomData: {
+        ...this.state.roomData,
+        speaker_requests: nextReqs,
+        participants: nextParticipants,
+      },
+    });
+  }
+
+  async _activateRoomSession({
+    roomId,
+    userId,
+    initialData,
+    minimized = false,
+    speakerState = 'speaker',
+    startedAtMs = Date.now(),
+  }) {
+    if (!this.roomRtc || this.state.roomId !== roomId) {
+      this._teardownMediaClientsOnly();
+      this._setupRoomRealtimeAndRtc(roomId, userId);
+    }
+
+    const room = initialData?.room || {};
+    const myRole = initialData?.my_role || 'listener';
+    const participants = initialData?.participants || [];
+    const sessionType =
+      room.visibility === 'private' ? SESSION_TYPES.PRIVATE_ROOM : SESSION_TYPES.PUBLIC_ROOM;
+
+    this.roomRtc.syncServerParticipants(participants, myRole);
+
+    if (!this.roomPollTimer) {
+      this.roomPollTimer = setInterval(() => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          this.syncRoomState();
+        }
+      }, 15000);
+    }
+
+    this._lastRoomSig = JSON.stringify({
+      myRole,
+      participants: participants.map((p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}`),
+      jr: (initialData?.join_requests || []).map((j) => j.id),
+      sr: (initialData?.speaker_requests || []).map((s) => s.id),
+      msr: initialData?.my_speaker_request?.id || '',
+      msrSt: initialData?.my_speaker_request?.status || '',
+    });
 
     this._setState({
       sessionId: `room:${roomId}`,
@@ -538,14 +772,17 @@ class PersistentAudioSessionManagerImpl {
     const roomId = this.state.roomId;
     if (
       !roomId ||
+      this._roomSyncInFlight ||
       (this.state.sessionType !== SESSION_TYPES.PUBLIC_ROOM &&
         this.state.sessionType !== SESSION_TYPES.PRIVATE_ROOM)
     ) {
       return;
     }
 
+    this._roomSyncInFlight = true;
     try {
       const data = await getAudioRoomState(roomId);
+      if (this.state.roomId !== roomId) return;
       if (!data?.room || data.room.status === 'ended') {
         this.onToast?.('This room has ended.');
         this._finalizeRoomLocalCleanup();
@@ -565,7 +802,6 @@ class PersistentAudioSessionManagerImpl {
 
       let nextMicMuted = this.state.micMuted;
       if (!STAGE_ROLES.has(nextRole) && !this.state.micMuted) {
-        // Server demoted speaker to listener while backgrounded or foregrounded: stop mic immediately
         this.roomRtc?.disableMic();
         nextMicMuted = true;
         audioSessionNativeBridge.setMicMuted(true).catch(() => {});
@@ -574,23 +810,51 @@ class PersistentAudioSessionManagerImpl {
         }
       }
 
+      const nextSig = JSON.stringify({
+        myRole: nextRole,
+        participants: participants.map((p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}`),
+        jr: (data.join_requests || []).map((j) => j.id),
+        sr: (data.speaker_requests || []).map((s) => s.id),
+        msr: data.my_speaker_request?.id || '',
+        msrSt: data.my_speaker_request?.status || '',
+      });
+      if (nextSig === this._lastRoomSig && prevRole === nextRole) {
+        return;
+      }
+      this._lastRoomSig = nextSig;
+
+      // Preserve live local speaking flags for other peers so 15s sync never flashes speaking halos off
+      const speakingById = new Map(
+        (this.state.participants || []).map((p) => [p.user_id, Boolean(p.is_speaking)])
+      );
+      const mergedParticipants = participants.map((p) => ({
+        ...p,
+        is_speaking:
+          p.user_id === this.state.myUserId
+            ? this.state.localSpeaking
+            : p.is_muted
+              ? false
+              : speakingById.get(p.user_id) || Boolean(p.is_speaking),
+      }));
+
       const prevCount = this.state.participantCount;
       this._setState({
-        roomData: data,
+        roomData: { ...data, participants: mergedParticipants },
         roomName: data.room.name || this.state.roomName,
-        participants,
-        participantCount: participants.length,
+        participants: mergedParticipants,
+        participantCount: mergedParticipants.length,
         myRole: nextRole,
         micMuted: nextMicMuted,
       });
 
-      if (prevRole !== nextRole || prevCount !== participants.length) {
+      if (prevRole !== nextRole || prevCount !== mergedParticipants.length) {
         this._syncNativeNotification();
       }
     } catch {
-      // Transient failure keeps background session alive until verified ended/removed
       this._setState({ connectionState: SESSION_STATES.RECONNECTING });
       this._syncNativeNotification();
+    } finally {
+      this._roomSyncInFlight = false;
     }
   }
 
@@ -851,14 +1115,30 @@ class PersistentAudioSessionManagerImpl {
     }
 
     const roomId = this.state.roomId;
+    const myUserId = this.state.myUserId;
+    // Flip UI state immediately at 0ms
+    this._patchParticipantFields(myUserId, {
+      is_muted: nextMuted,
+      ...(nextMuted ? { is_speaking: false } : {}),
+    });
+    this._setState({ micMuted: nextMuted, localSpeaking: false });
+    audioSessionNativeBridge.setMicMuted(nextMuted).catch(() => {});
+    this._syncNativeNotification();
+
     if (!nextMuted) {
       try {
         await this.roomRtc?.enableMic();
       } catch (err) {
+        this._patchParticipantFields(myUserId, { is_muted: true, is_speaking: false });
+        this._setState({ micMuted: true, localSpeaking: false });
+        audioSessionNativeBridge.setMicMuted(true).catch(() => {});
+        this._syncNativeNotification();
         this.onToast?.(
-          err?.message === 'Permission denied' || err?.name === 'NotAllowedError'
-            ? 'Microphone permission denied.'
-            : 'Could not access microphone.'
+          err?.message === 'MICROPHONE_DISABLED_IN_SETTINGS'
+            ? 'Microphone is turned off in Settings -> App Permissions.'
+            : err?.message === 'Permission denied' || err?.name === 'NotAllowedError'
+              ? 'Microphone permission denied.'
+              : 'Could not access microphone.'
         );
         return;
       }
@@ -866,11 +1146,7 @@ class PersistentAudioSessionManagerImpl {
       this.roomRtc?.disableMic();
     }
 
-    this._setState({ micMuted: nextMuted, localSpeaking: false });
-    audioSessionNativeBridge.setMicMuted(nextMuted).catch(() => {});
-    this._syncNativeNotification();
-
-    const syncFn = () => updateAudioRoomMicState(roomId, nextMuted, false);
+    const syncFn = () => updateAudioRoomMicState(roomId, nextMuted, false, myUserId);
     syncFn().catch(() => {
       this.pendingSyncOps.push(syncFn);
     });

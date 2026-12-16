@@ -15,7 +15,6 @@ export default function ParticipantProfileDrawer({
   onClose,
 }) {
   const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState(false);
 
   const isSelf = participant?.user_id === myUserId;
@@ -32,16 +31,13 @@ export default function ParticipantProfileDrawer({
 
   useEffect(() => {
     let active = true;
+    setProfile(null);
     if (!roomId || !participant?.user_id) return undefined;
-    setLoading(true);
     getRoomParticipantProfile(roomId, participant.user_id)
       .then((data) => {
         if (active && data) setProfile(data);
       })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -95,11 +91,7 @@ export default function ParticipantProfileDrawer({
           </button>
         </div>
 
-        {loading && !bio ? (
-          <p className="ppd-bio is-muted">Loading profile...</p>
-        ) : bio ? (
-          <p className="ppd-bio">{bio}</p>
-        ) : null}
+        {bio ? <p className="ppd-bio">{bio}</p> : null}
 
         {!isSelf && (
           <div className="ppd-call-section">
@@ -160,7 +152,15 @@ export default function ParticipantProfileDrawer({
           <div className="ppd-mod-section">
             <div className="ppd-mod-label">Host / Admin Controls</div>
             <div className="ppd-mod-grid">
-              {participant.role !== 'listener' && (
+              {participant.role === 'listener' ? (
+                <button
+                  type="button"
+                  className="ppd-mod-btn is-promote"
+                  onClick={() => onModerate?.(participant, 'promote_speaker')}
+                >
+                  Invite to Stage
+                </button>
+              ) : (
                 <>
                   <button
                     type="button"
