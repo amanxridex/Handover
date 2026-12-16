@@ -2118,16 +2118,29 @@ export default function App() {
               setTransitionMode('push');
               setCreatePage('deal');
             }}
-            onOpenProfile={(username) => {
-              if (typeof username === 'string' && username.trim()) {
-                if (username.toLowerCase() === setupData.username?.toLowerCase()) {
-                  handleTabSelect('profile');
-                } else {
-                  setTransitionMode('push');
-                  setViewedUserObj(null);
-                  setViewedUsername(username);
-                  setActiveTab('search');
-                }
+            onOpenProfile={(target) => {
+              const rawHandle =
+                typeof target === 'string'
+                  ? target
+                  : target?.username || '';
+              const cleanUsername = String(rawHandle).replace(/^@/, '').trim();
+              const targetId = typeof target === 'object' ? target?.id || '' : '';
+              const isSelf =
+                (targetId && profileId && targetId === profileId) ||
+                (cleanUsername &&
+                  setupData.username &&
+                  cleanUsername.toLowerCase() === setupData.username.toLowerCase());
+              if (isSelf) {
+                handleTabSelect('profile');
+                return;
+              }
+              if (cleanUsername) {
+                setTransitionMode('push');
+                setViewedUserObj(
+                  typeof target === 'object' && target?.username ? target : null
+                );
+                setViewedUsername(cleanUsername);
+                setActiveTab('search');
                 return;
               }
               handleTabSelect('profile');

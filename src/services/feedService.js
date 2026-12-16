@@ -73,7 +73,9 @@ function mapFeedPostRow(row) {
 
   return {
     id: row.id,
+    authorId,
     authorName: prof?.full_name || row.author_name || 'Handover Member',
+    authorUsername: prof?.username || row.author_username || '',
     authorHandle: prof?.username
       ? `@${prof.username}`
       : row.author_username

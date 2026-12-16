@@ -654,7 +654,21 @@ export default function HomeFeedScreen({
                   className="feed-author-row"
                   onClick={() => {
                     triggerLightHaptic();
-                    onOpenProfile();
+                    const handle = String(
+                      post.authorUsername || post.authorHandle || ''
+                    )
+                      .replace(/^@/, '')
+                      .trim();
+                    if (!handle || handle === 'member') return;
+                    onOpenProfile?.({
+                      id: post.authorId || '',
+                      username: handle,
+                      fullName: post.authorName || post.author || `@${handle}`,
+                      avatar: post.avatar || '',
+                      role: post.authorRole || '',
+                      companyName: post.companyName || '',
+                      companyLogoUrl: post.companyLogoUrl || '',
+                    });
                   }}
                 >
                   <img
