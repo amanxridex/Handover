@@ -164,14 +164,21 @@ export async function fetchLivePermissionsSnapshot(settingsInput = null) {
       fullScreenIntent: Boolean(nativeStatus?.fullScreenIntent),
       batteryOptimization: Boolean(nativeStatus?.batteryOptimization),
     };
+    const nativeStates = nativeStatus?.states || {};
     const state = {};
     for (const item of PERMISSION_CATALOG) {
       if (item.specialOsOnly) {
         state[item.id] = os[item.id] ? 'granted' : 'prompt';
       } else if (!app[item.id]) {
         state[item.id] = 'disabled_in_app';
+      } else if (os[item.id]) {
+        state[item.id] = 'granted';
       } else {
-        state[item.id] = os[item.id] ? 'granted' : 'denied';
+        const rawNative = nativeStates[item.id];
+        state[item.id] =
+          rawNative === 'prompt' || rawNative === 'rationale' || rawNative === 'denied'
+            ? rawNative
+            : 'prompt';
       }
     }
     return {
@@ -353,8 +360,10 @@ export async function requestAllRuntimePermissions(onUpdateSettings = null) {
   markStartupPermissionsHandled();
 
   if (callNativeBridge.isSupported()) {
-    const requested = ['notifications', 'recordAudio', 'camera', 'location', 'bluetooth', 'media'];
-    await callNativeBridge.requestAppPermissions(requested);
+    // Trigger Android's native in-app Notification popup cleanly first on its own
+    await callNativeBridge.requestNotificationPermission().catch(() => {});
+    const otherPerms = ['recordAudio', 'camera', 'location', 'bluetooth', 'media'];
+    await callNativeBridge.requestAppPermissions(otherPerms);
     const snap = await fetchLivePermissionsSnapshot();
     const patch = {
       permMicAllowed: true,
@@ -463,24 +472,45 @@ export async function togglePermissionFromSettings({
   }
 
   if (isNative) {
-    const before = await callNativeBridge.getPermissionsStatus();
-    if (!before?.[permId]) {
-      await callNativeBridge.requestAppPermissions([permId]);
-      const after = await callNativeBridge.getPermissionsStatus();
-      if (!after?.[permId]) {
-        // Android "Don't ask again" or system lock -> take user directly to Android settings page
-        await openSystemSettingsForPermission(permId);
-        const snapAfter = await fetchLivePermissionsSnapshot(nextSettings);
+    if (permId === 'notifications') {
+      const notifRes = await callNativeBridge.requestNotificationPermission();
+      const granted = Boolean(notifRes?.notifications);
+      await syncPushNotificationsWithServer(granted);
+      const snap = await fetchLivePermissionsSnapshot(nextSettings);
+      if (!granted && notifRes?.osSuppressedDialog) {
         return {
-          ok: true,
-          openedSystemSettings: true,
-          snapshot: snapAfter,
-          message: `Allow ${item.title} in Android System Settings, then return.`,
+          ok: false,
+          enabled: false,
+          permanentlyDenied: true,
+          snapshot: snap,
+          message: 'Android blocked the popup after prior denials — tap System Settings below to turn Notifications on.',
         };
       }
+      return {
+        ok: true,
+        enabled: granted,
+        snapshot: snap,
+        message: granted ? 'Notifications allowed.' : 'Tap Allow in the system dialog to receive live alerts.',
+      };
     }
-    if (permId === 'notifications') {
-      await syncPushNotificationsWithServer(true);
+
+    const before = await callNativeBridge.getPermissionsStatus();
+    if (!before?.[permId]) {
+      const reqRes = await callNativeBridge.requestAppPermissions([permId]);
+      const after = reqRes?.ok ? reqRes : await callNativeBridge.getPermissionsStatus();
+      if (!after?.[permId]) {
+        const snapAfter = await fetchLivePermissionsSnapshot(nextSettings);
+        const stillDenied = snapAfter?.state?.[permId] === 'denied';
+        return {
+          ok: false,
+          enabled: false,
+          permanentlyDenied: stillDenied,
+          snapshot: snapAfter,
+          message: stillDenied
+            ? `Android blocked ${item.title} — tap System Settings below to allow it.`
+            : `Tap Allow on the ${item.title} prompt to enable.`,
+        };
+      }
     }
     const snap = await fetchLivePermissionsSnapshot(nextSettings);
     return {
@@ -489,7 +519,7 @@ export async function togglePermissionFromSettings({
       snapshot: snap,
       message: snap.effective[permId]
         ? `${item.title} enabled.`
-        : `Allow ${item.title} in Android System Settings.`,
+        : `Allow ${item.title} when prompted.`,
     };
   }
 

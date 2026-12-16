@@ -370,56 +370,52 @@ export default function RoomsScreen({
   const handleCreateRoom = async (e) => {
     e.preventDefault();
     const name = roomName.trim();
+    const vis = roomVisibility;
     if (!name || creatingRoom) return;
     triggerLightHaptic();
-    setCreatingRoom(true);
+    // 0ms instant close + straight onto the live Clubhouse Stage
+    setRoomName('');
+    setRoomVisibility('public');
     setCreateError('');
-    try {
-      const created = await createAudioRoom({
+    setCreateOpen(false);
+    persistentAudioSessionManager
+      .createAndEnterRoom({
         name,
-        visibility: roomVisibility,
-      });
-      triggerSuccessHaptic();
-      setRoomName('');
-      setRoomVisibility('public');
-      setCreateOpen(false);
-      if (roomVisibility !== 'private') {
-        setLivePublicRooms((prev) => [
-          {
-            ...created,
-            host_name: currentUser?.fullName || currentUser?.name || 'You',
-            host_username: currentUser?.username || 'you',
-            host_avatar: currentUser?.avatar || '',
-            participant_count: 1,
-            speakers_count: 1,
-            speakers_preview: [
-              {
-                user_id: currentUser?.id,
-                role: 'host',
-                is_muted: true,
-                full_name: currentUser?.fullName || currentUser?.name || 'You',
-                username: currentUser?.username || 'you',
-                avatar_url: currentUser?.avatar || '',
-              },
-            ],
-          },
-          ...prev.filter((r) => r.id !== created.id),
-        ]);
-      }
-      // Single-roundtrip enter using preloaded room_state from create_audio_room
-      await persistentAudioSessionManager.joinRoomSession({
-        roomId: created.id,
-        userId: currentUser?.id,
-        forceEndCall: true,
-        roomPreview: created,
+        visibility: vis,
         currentUser,
-        preloadedRoomState: created.room_state || null,
+        forceEndCall: true,
+      })
+      .then((res) => {
+        if (!res?.ok || !res.created) return;
+        triggerSuccessHaptic();
+        if (vis !== 'private') {
+          const created = res.created;
+          setLivePublicRooms((prev) => [
+            {
+              ...created,
+              host_name: currentUser?.fullName || currentUser?.name || 'You',
+              host_username: currentUser?.username || 'you',
+              host_avatar: currentUser?.avatar || '',
+              participant_count: 1,
+              speakers_count: 1,
+              speakers_preview: [
+                {
+                  user_id: currentUser?.id,
+                  role: 'host',
+                  is_muted: true,
+                  full_name: currentUser?.fullName || currentUser?.name || 'You',
+                  username: currentUser?.username || 'you',
+                  avatar_url: currentUser?.avatar || '',
+                },
+              ],
+            },
+            ...prev.filter((r) => r.id !== created.id),
+          ]);
+        }
+      })
+      .catch((err) => {
+        showToast(err?.message || 'Could not start room. Please try again.');
       });
-    } catch (err) {
-      setCreateError(err?.message || 'Could not start room. Please try again.');
-    } finally {
-      setCreatingRoom(false);
-    }
   };
 
   const handleToggleLiveMic = () => {

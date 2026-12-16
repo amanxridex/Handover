@@ -3,6 +3,7 @@ import {
   broadcastRoomChatMessage,
   broadcastRoomReaction,
   broadcastRoomSpeakingState,
+  createAudioRoom,
   endAudioRoom,
   getAudioRoomState,
   joinAudioRoom,
@@ -90,6 +91,7 @@ class PersistentAudioSessionManagerImpl {
     this.roomPollTimer = null;
     this.nativeHandles = [];
     this.pendingSyncOps = [];
+    this._creatingRoomToken = null;
     this.initializedForUser = '';
     this.onNavigateToRoom = null;
     this.onNavigateToCall = null;
@@ -144,7 +146,11 @@ class PersistentAudioSessionManagerImpl {
 
   _persistSnapshot() {
     try {
-      if (this.state.sessionType === SESSION_TYPES.NONE || this.state.connectionState === SESSION_STATES.ENDED) {
+      if (
+        this.state.sessionType === SESSION_TYPES.NONE ||
+        this.state.connectionState === SESSION_STATES.ENDED ||
+        String(this.state.roomId || '').startsWith('creating-')
+      ) {
         window.localStorage.removeItem(ACTIVE_SESSION_PERSIST_KEY);
         return;
       }
@@ -229,7 +235,7 @@ class PersistentAudioSessionManagerImpl {
       const stillInRoom =
         data?.room?.status === 'live' &&
         Array.isArray(data.participants) &&
-        data.participants.some((p) => p.user_id === userId && p.is_connected);
+        data.participants.some((p) => p.user_id === userId);
       if (!stillInRoom) {
         window.localStorage.removeItem(ACTIVE_SESSION_PERSIST_KEY);
         audioSessionNativeBridge.endAudioSession(saved.sessionId).catch(() => {});
@@ -291,6 +297,9 @@ class PersistentAudioSessionManagerImpl {
   _syncNativeNotification() {
     if (!audioSessionNativeBridge.isSupported()) return;
     const st = this.state;
+    if (String(st.roomId || '').startsWith('creating-')) {
+      return;
+    }
     if (st.sessionType === SESSION_TYPES.NONE || st.connectionState === SESSION_STATES.ENDED) {
       if (st.nativeNotificationActive) {
         audioSessionNativeBridge.endAudioSession(st.sessionId).catch(() => {});
@@ -342,6 +351,167 @@ class PersistentAudioSessionManagerImpl {
   // =========================================================================
   // AUDIO ROOMS: JOIN, SYNC, ROLE-GATED CONTROLS, HOST LEAVE, END
   // =========================================================================
+  _detachPreviousRoomInBackground(oldRoomId) {
+    if (!oldRoomId || String(oldRoomId).startsWith('creating-')) return;
+    const isHost = this.state.myRole === 'host';
+    const others = (this.state.participants || []).filter(
+      (p) => p.user_id !== this.state.myUserId
+    );
+    if (!isHost) {
+      leaveAudioRoom(oldRoomId).catch(() => {});
+      return;
+    }
+    if (others.length === 0) {
+      endAudioRoom(oldRoomId).catch(() => {});
+      return;
+    }
+    const nextHost =
+      others.find((p) => p.role === 'admin') ||
+      others.find((p) => p.role === 'speaker') ||
+      others[0];
+    if (nextHost?.user_id) {
+      moderateRoomParticipant(oldRoomId, nextHost.user_id, 'transfer_host')
+        .then(() => leaveAudioRoom(oldRoomId))
+        .catch(() => endAudioRoom(oldRoomId).catch(() => {}));
+    } else {
+      endAudioRoom(oldRoomId).catch(() => {});
+    }
+  }
+
+  async createAndEnterRoom({
+    name,
+    visibility = 'public',
+    currentUser = null,
+    forceEndCall = false,
+  }) {
+    const cleanName = String(name || '').trim();
+    const userId = currentUser?.id;
+    if (!cleanName) throw new Error('ROOM_NAME_REQUIRED');
+    if (!userId) throw new Error('UNAUTHORIZED');
+
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
+      if (!forceEndCall) {
+        return { ok: false, requiresConfirmation: 'ACTIVE_CALL' };
+      }
+      await this.endPrivateCallSession('switched_to_room');
+    }
+
+    if (
+      (this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+        this.state.sessionType === SESSION_TYPES.PRIVATE_ROOM) &&
+      this.state.roomId
+    ) {
+      this._detachPreviousRoomInBackground(this.state.roomId);
+    }
+
+    const vis = visibility === 'private' ? 'private' : 'public';
+    const tempRoomId = `creating-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this._creatingRoomToken = tempRoomId;
+    this._teardownMediaClientsOnly();
+    this._lastRoomSig = '';
+
+    const hostParticipant = {
+      user_id: userId,
+      role: 'host',
+      is_muted: true,
+      is_speaking: false,
+      full_name: currentUser?.fullName || currentUser?.name || 'You',
+      username: currentUser?.username || 'you',
+      avatar_url: currentUser?.avatar || '',
+    };
+
+    const optimisticRoom = {
+      id: tempRoomId,
+      room_code: '',
+      name: cleanName,
+      visibility: vis,
+      host_id: userId,
+      status: 'live',
+      created_at: new Date().toISOString(),
+      host_name: hostParticipant.full_name,
+      host_username: hostParticipant.username,
+      host_avatar: hostParticipant.avatar_url,
+      participant_count: 1,
+      speakers_count: 1,
+      speakers_preview: [hostParticipant],
+    };
+
+    const startedAtMs = Date.now();
+    // 0ms instant navigation straight onto the live Clubhouse Stage
+    this._setState({
+      sessionId: `room:${tempRoomId}`,
+      sessionType: vis === 'private' ? SESSION_TYPES.PRIVATE_ROOM : SESSION_TYPES.PUBLIC_ROOM,
+      connectionState: SESSION_STATES.CONNECTING,
+      roomId: tempRoomId,
+      roomName: cleanName,
+      roomCode: '',
+      roomVisibility: vis,
+      roomData: {
+        room: optimisticRoom,
+        my_role: 'host',
+        my_muted: true,
+        participants: [hostParticipant],
+        join_requests: [],
+        speaker_requests: [],
+        my_speaker_request: null,
+      },
+      participants: [hostParticipant],
+      participantCount: 1,
+      callId: null,
+      callData: null,
+      myUserId: userId,
+      myRole: 'host',
+      micMuted: true,
+      playbackMuted: false,
+      speakerState: 'speaker',
+      startedAtMs,
+      minimized: false,
+      hostLeavePromptOpen: false,
+      errorMsg: '',
+      chatMessages: [],
+      reactions: [],
+    });
+
+    try {
+      const created = await createAudioRoom({ name: cleanName, visibility: vis });
+      if (this._creatingRoomToken !== tempRoomId || this.state.roomId !== tempRoomId) {
+        if (created?.id) {
+          endAudioRoom(created.id).catch(() => {});
+        }
+        return { ok: false, cancelled: true };
+      }
+
+      this._creatingRoomToken = null;
+      this._setupRoomRealtimeAndRtc(created.id, userId);
+      this.roomRtc?.unlockPlayback?.();
+
+      const resolvedData = created.room_state || {
+        room: created,
+        my_role: 'host',
+        my_muted: true,
+        participants: [hostParticipant],
+        join_requests: [],
+        speaker_requests: [],
+        my_speaker_request: null,
+      };
+
+      await this._activateRoomSession({
+        roomId: created.id,
+        userId,
+        initialData: resolvedData,
+        minimized: false,
+        startedAtMs,
+      });
+      return { ok: true, created };
+    } catch (err) {
+      if (this._creatingRoomToken === tempRoomId) {
+        this._creatingRoomToken = null;
+        this._finalizeRoomLocalCleanup();
+      }
+      throw err;
+    }
+  }
+
   async joinRoomSession({
     roomId,
     userId,
@@ -364,15 +534,25 @@ class PersistentAudioSessionManagerImpl {
       return { ok: true, reused: true };
     }
 
-    // Single active session policy: block joining Room B while inside Room A
+    // Switching from an existing room: auto-leave if sole participant/listener; prompt only if hosting others
     if (
       (this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
         this.state.sessionType === SESSION_TYPES.PRIVATE_ROOM) &&
       this.state.roomId !== roomId
     ) {
-      throw new Error(
-        'You are already connected to another audio room. Leave your current room to continue.'
+      const prevRoomId = this.state.roomId;
+      const others = (this.state.participants || []).filter(
+        (p) => p.user_id !== this.state.myUserId
       );
+      if (this.state.myRole === 'host' && others.length > 0 && !String(prevRoomId || '').startsWith('creating-')) {
+        throw new Error(
+          'Transfer host or end your current room before joining another room.'
+        );
+      }
+      if (this._creatingRoomToken === prevRoomId) {
+        this._creatingRoomToken = null;
+      }
+      this._detachPreviousRoomInBackground(prevRoomId);
     }
 
     // Active private call confirmation check
@@ -772,6 +952,7 @@ class PersistentAudioSessionManagerImpl {
     const roomId = this.state.roomId;
     if (
       !roomId ||
+      String(roomId).startsWith('creating-') ||
       this._roomSyncInFlight ||
       (this.state.sessionType !== SESSION_TYPES.PUBLIC_ROOM &&
         this.state.sessionType !== SESSION_TYPES.PRIVATE_ROOM)
@@ -895,17 +1076,29 @@ class PersistentAudioSessionManagerImpl {
   async leaveRoomConfirmed() {
     const roomId = this.state.roomId;
     if (!roomId) return;
+    const isTemp = String(roomId).startsWith('creating-');
+    if (this._creatingRoomToken === roomId) {
+      this._creatingRoomToken = null;
+    }
     this._setState({ connectionState: SESSION_STATES.ENDING, hostLeavePromptOpen: false });
     this._finalizeRoomLocalCleanup();
-    await leaveAudioRoom(roomId).catch(() => {});
+    if (!isTemp) {
+      await leaveAudioRoom(roomId).catch(() => {});
+    }
   }
 
   async endRoomForEveryone() {
     const roomId = this.state.roomId;
     if (!roomId) return;
+    const isTemp = String(roomId).startsWith('creating-');
+    if (this._creatingRoomToken === roomId) {
+      this._creatingRoomToken = null;
+    }
     this._setState({ connectionState: SESSION_STATES.ENDING, hostLeavePromptOpen: false });
     this._finalizeRoomLocalCleanup();
-    await endAudioRoom(roomId).catch(() => {});
+    if (!isTemp) {
+      await endAudioRoom(roomId).catch(() => {});
+    }
   }
 
   dismissHostLeavePrompt() {
@@ -913,6 +1106,7 @@ class PersistentAudioSessionManagerImpl {
   }
 
   _finalizeRoomLocalCleanup() {
+    this._creatingRoomToken = null;
     this._teardownMediaClientsOnly();
     const oldSessionId = this.state.sessionId;
     this._setState({ ...INITIAL_STATE, myUserId: this.state.myUserId });

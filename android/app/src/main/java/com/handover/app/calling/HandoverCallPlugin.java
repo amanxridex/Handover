@@ -2,8 +2,10 @@ package com.handover.app.calling;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -14,6 +16,8 @@ import android.telecom.DisconnectCause;
 import android.text.TextUtils;
 import android.util.Log;
 
+import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.JSArray;
@@ -57,13 +61,17 @@ import java.util.List;
 )
 public class HandoverCallPlugin extends Plugin {
     private static volatile HandoverCallPlugin instance;
+    private static final String PERM_FLAGS_PREFS = "handover_perm_flags_v1";
+    private long notifPromptStartedAtMs = 0L;
 
     @Override
     public void load() {
         super.load();
         instance = this;
         HandoverConnectionService.registerPhoneAccount(getContext());
-        CallNotificationManager.ensureChannels(getContext());
+        if (CallNotificationManager.hasNotificationPermission(getContext())) {
+            CallNotificationManager.ensureChannels(getContext());
+        }
         if (getActivity() != null && getActivity().getIntent() != null) {
             String initialUrl = getActivity().getIntent().getStringExtra("handoverTargetUrl");
             if (!TextUtils.isEmpty(initialUrl)) {
@@ -395,6 +403,39 @@ public class HandoverCallPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    private SharedPreferences getPermFlagPrefs(Context ctx) {
+        return ctx.getSharedPreferences(PERM_FLAGS_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private void markPermissionAsked(String key) {
+        try {
+            getPermFlagPrefs(getContext()).edit().putBoolean("asked_" + key, true).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private String resolveUiPermissionState(Context ctx, String key, boolean granted, String... manifestPerms) {
+        if (granted) return "granted";
+        if ("notifications".equals(key)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                return NotificationManagerCompat.from(ctx).areNotificationsEnabled() ? "granted" : "denied";
+            }
+            if (!NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+                    && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+                return "denied";
+            }
+        }
+        boolean asked = getPermFlagPrefs(ctx).getBoolean("asked_" + key, false);
+        Activity act = getActivity();
+        if (act != null && manifestPerms != null) {
+            for (String p : manifestPerms) {
+                if (!TextUtils.isEmpty(p) && ActivityCompat.shouldShowRequestPermissionRationale(act, p)) {
+                    return "rationale";
+                }
+            }
+        }
+        return asked ? "denied" : "prompt";
+    }
+
     private JSObject buildPermissionsSnapshot() {
         JSObject ret = new JSObject();
         Context ctx = getContext();
@@ -418,6 +459,29 @@ public class HandoverCallPlugin extends Plugin {
         }
         boolean batteryOptIgnored = isIgnoringBatteryOptimizations(ctx);
 
+        String notifState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? resolveUiPermissionState(ctx, "notifications", notifGranted, Manifest.permission.POST_NOTIFICATIONS)
+                : (notifGranted ? "granted" : "denied");
+        String micState = resolveUiPermissionState(ctx, "recordAudio", micGranted, Manifest.permission.RECORD_AUDIO);
+        String cameraState = resolveUiPermissionState(ctx, "camera", cameraGranted, Manifest.permission.CAMERA);
+        String locationState = resolveUiPermissionState(ctx, "location", locationGranted,
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION);
+        String bluetoothState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ? resolveUiPermissionState(ctx, "bluetooth", bluetoothGranted, Manifest.permission.BLUETOOTH_CONNECT)
+                : "granted";
+        String mediaState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? resolveUiPermissionState(ctx, "media", mediaGranted,
+                        Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO)
+                : resolveUiPermissionState(ctx, "media", mediaGranted, Manifest.permission.READ_EXTERNAL_STORAGE);
+
+        JSObject states = new JSObject();
+        states.put("notifications", notifState);
+        states.put("recordAudio", micState);
+        states.put("camera", cameraState);
+        states.put("location", locationState);
+        states.put("bluetooth", bluetoothState);
+        states.put("media", mediaState);
+
         ret.put("recordAudio", micGranted);
         ret.put("notifications", notifGranted);
         ret.put("camera", cameraGranted);
@@ -426,6 +490,8 @@ public class HandoverCallPlugin extends Plugin {
         ret.put("media", mediaGranted);
         ret.put("fullScreenIntent", CallNotificationManager.canUseFullScreenIntent(ctx));
         ret.put("batteryOptimization", batteryOptIgnored);
+        ret.put("canPromptNotifications", !"denied".equals(notifState));
+        ret.put("states", states);
         return ret;
     }
 
@@ -441,43 +507,51 @@ public class HandoverCallPlugin extends Plugin {
 
     private List<String> resolveMissingAliases(List<String> requestedKeys) {
         List<String> aliases = new ArrayList<>();
+        Context ctx = getContext();
         boolean askAll = requestedKeys == null || requestedKeys.isEmpty();
 
         if ((askAll || requestedKeys.contains("notifications")) &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                getPermissionState("notifications") != PermissionState.GRANTED) {
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            markPermissionAsked("notifications");
             aliases.add("notifications");
         }
         if ((askAll || requestedKeys.contains("recordAudio")) &&
-                getPermissionState("recordAudio") != PermissionState.GRANTED) {
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            markPermissionAsked("recordAudio");
             aliases.add("recordAudio");
         }
         if ((askAll || requestedKeys.contains("camera")) &&
-                getPermissionState("camera") != PermissionState.GRANTED) {
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            markPermissionAsked("camera");
             aliases.add("camera");
         }
         if (askAll || requestedKeys.contains("location")) {
             boolean hasAnyLoc =
-                    ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                    ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
             if (!hasAnyLoc) {
+                markPermissionAsked("location");
                 aliases.add("location");
             }
         }
         if ((askAll || requestedKeys.contains("bluetooth")) &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                getPermissionState("bluetooth") != PermissionState.GRANTED) {
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            markPermissionAsked("bluetooth");
             aliases.add("bluetooth");
         }
         if (askAll || requestedKeys.contains("media")) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 boolean hasMedia33 =
-                        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
-                        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+                        ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                        ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
                 if (!hasMedia33) {
+                    markPermissionAsked("media");
                     aliases.add("media33");
                 }
-            } else if (getPermissionState("mediaLegacy") != PermissionState.GRANTED) {
+            } else if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                markPermissionAsked("media");
                 aliases.add("mediaLegacy");
             }
         }
@@ -487,6 +561,50 @@ public class HandoverCallPlugin extends Plugin {
     @PluginMethod
     public void getPermissionsStatus(PluginCall call) {
         call.resolve(buildPermissionsSnapshot());
+    }
+
+    @PluginMethod
+    public void requestNotificationPermission(PluginCall call) {
+        Context ctx = getContext();
+        if (CallNotificationManager.hasNotificationPermission(ctx)) {
+            CallNotificationManager.ensureChannels(ctx);
+            com.handover.app.audio.AudioSessionNotificationManager.ensureChannels(ctx);
+            JSObject snap = buildPermissionsSnapshot();
+            snap.put("prompted", false);
+            call.resolve(snap);
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            JSObject snap = buildPermissionsSnapshot();
+            snap.put("prompted", false);
+            snap.put("osSuppressedDialog", true);
+            call.resolve(snap);
+            return;
+        }
+        markPermissionAsked("notifications");
+        notifPromptStartedAtMs = System.currentTimeMillis();
+        requestPermissionForAliases(new String[]{"notifications"}, call, "handleNotificationPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void handleNotificationPermissionCallback(PluginCall call) {
+        Context ctx = getContext();
+        boolean granted = CallNotificationManager.hasNotificationPermission(ctx);
+        if (granted) {
+            CallNotificationManager.ensureChannels(ctx);
+            com.handover.app.audio.AudioSessionNotificationManager.ensureChannels(ctx);
+        }
+        JSObject snapshot = buildPermissionsSnapshot();
+        long elapsedMs = Math.max(0L, System.currentTimeMillis() - notifPromptStartedAtMs);
+        Activity act = getActivity();
+        boolean rationale = act != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.POST_NOTIFICATIONS);
+        snapshot.put("prompted", !granted || elapsedMs >= 200L);
+        snapshot.put("osSuppressedDialog", !granted && !rationale && elapsedMs < 250L);
+        if (hasListeners("onPermissionsChanged")) {
+            notifyListeners("onPermissionsChanged", snapshot);
+        }
+        call.resolve(snapshot);
     }
 
     @PluginMethod
@@ -652,6 +770,11 @@ public class HandoverCallPlugin extends Plugin {
 
     @PermissionCallback
     private void handlePermissionsCallback(PluginCall call) {
+        Context ctx = getContext();
+        if (CallNotificationManager.hasNotificationPermission(ctx)) {
+            CallNotificationManager.ensureChannels(ctx);
+            com.handover.app.audio.AudioSessionNotificationManager.ensureChannels(ctx);
+        }
         JSObject snapshot = buildPermissionsSnapshot();
         if (hasListeners("onPermissionsChanged")) {
             notifyListeners("onPermissionsChanged", snapshot);

@@ -1245,8 +1245,8 @@ export default function SettingsScreen({
                         : !appOn
                           ? 'Disabled in App'
                           : rawState === 'denied'
-                            ? 'Denied in OS'
-                            : 'Not Granted';
+                            ? 'Blocked in OS'
+                            : 'Tap to Allow';
 
                     const badgeTone = effectiveOn
                       ? 'is-granted'

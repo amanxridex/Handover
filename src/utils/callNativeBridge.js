@@ -130,6 +130,10 @@ export const callNativeBridge = {
     );
   },
 
+  requestNotificationPermission() {
+    return safeInvoke('requestNotificationPermission', {}, { ok: true, notifications: true });
+  },
+
   getAppVersionInfo() {
     return safeInvoke('getAppVersionInfo', {}, { ok: true, versionCode: 0, versionName: 'web' });
   },

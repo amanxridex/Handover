@@ -24,7 +24,9 @@ public class HandoverAudioPlugin extends Plugin {
     public void load() {
         super.load();
         instance = this;
-        AudioSessionNotificationManager.ensureChannels(getContext());
+        if (com.handover.app.calling.CallNotificationManager.hasNotificationPermission(getContext())) {
+            AudioSessionNotificationManager.ensureChannels(getContext());
+        }
     }
 
     @Override
