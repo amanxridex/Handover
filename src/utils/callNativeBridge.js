@@ -43,6 +43,7 @@ export const callNativeBridge = {
     return safeInvoke('startOutgoingCall', {
       callId: call?.call_id || call?.id || '',
       peerId: call?.receiver_id || '',
+      expiresAt: call?.expires_at || '',
       peerName: call?.receiver_name || 'Handover Member',
       peerAvatar: call?.receiver_avatar || '',
     });

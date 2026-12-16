@@ -40,6 +40,7 @@ public class HandoverCallService extends Service {
     private static volatile boolean micTypeActive = false;
     private static volatile boolean activePhase = false;
     private PowerManager.WakeLock cpuWakeLock;
+    private final android.os.Handler timeout = new android.os.Handler(android.os.Looper.getMainLooper());
 
     public static boolean isRunning() {
         return running;
@@ -78,6 +79,7 @@ public class HandoverCallService extends Service {
     }
 
     public static void startActive(Context ctx, String callId, String peerName) {
+        if (!NativeCallStateStore.markActive(ctx, callId)) return;
         Intent intent = new Intent(ctx, HandoverCallService.class);
         intent.setAction(CMD_ACTIVE);
         intent.putExtra(EXTRA_CALL_ID, callId);
@@ -155,6 +157,11 @@ public class HandoverCallService extends Service {
         String callId = intent != null ? intent.getStringExtra(EXTRA_CALL_ID) : activeCallId;
         String peerName = intent != null ? intent.getStringExtra(EXTRA_PEER_NAME) : "Handover Voice Call";
         if (callId != null && !callId.isEmpty()) {
+            if (!NativeCallStateStore.matches(this, callId)) {
+                if (!running) stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            timeout.removeCallbacksAndMessages(null);
             activeCallId = callId;
         }
 
@@ -183,6 +190,11 @@ public class HandoverCallService extends Service {
             Notification notif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, false);
             startForegroundWithTypes(CallNotificationManager.INCOMING_NOTIFICATION_ID, notif, false, fallbackNotif);
+            if (!running) {
+                CallNotificationManager.showIncomingCallNotification(this, callId, peerName);
+                return START_NOT_STICKY;
+            }
+            scheduleRingTimeout(callId);
             try {
                 audioManagerInstance.startIncomingRingtoneAndVibration();
             } catch (Throwable ignored) {}
@@ -194,11 +206,13 @@ public class HandoverCallService extends Service {
             Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, true);
             startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
+            if (!running) return START_NOT_STICKY;
+            scheduleRingTimeout(callId);
             acquireCpuWakeLock();
             try {
                 audioManagerInstance.activateVoiceAudioSession();
             } catch (Throwable ignored) {}
-            return START_STICKY;
+            return START_NOT_STICKY;
         }
 
         if (CMD_ACTIVE.equals(action)) {
@@ -211,15 +225,27 @@ public class HandoverCallService extends Service {
                     this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
             );
             startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
+            if (!running) return START_NOT_STICKY;
             acquireCpuWakeLock();
             try {
                 audioManagerInstance.activateVoiceAudioSession();
                 HandoverConnectionService.markActive(activeCallId);
             } catch (Throwable ignored) {}
-            return START_STICKY;
+            return START_NOT_STICKY;
         }
 
         return START_NOT_STICKY;
+    }
+
+    private void scheduleRingTimeout(String callId) {
+        timeout.postDelayed(() -> {
+            if (!NativeCallStateStore.matches(this, callId) || activePhase) return;
+            org.json.JSONObject saved = NativeCallStateStore.getActiveCall(this);
+            if (saved == null || "ACTIVE".equals(saved.optString("state"))) return;
+            NativeCallStateStore.clearActiveCall(this, callId);
+            HandoverConnectionService.disconnectCall(callId, android.telecom.DisconnectCause.MISSED);
+            stopService(this);
+        }, NativeCallStateStore.remainingRingMs(this));
     }
 
     private void startForegroundWithTypes(
@@ -328,7 +354,10 @@ public class HandoverCallService extends Service {
 
     @Override
     public void onDestroy() {
+        timeout.removeCallbacksAndMessages(null);
         stopForegroundCompat();
+        audioManagerInstance = null;
+        activeCallId = "";
         super.onDestroy();
     }
 

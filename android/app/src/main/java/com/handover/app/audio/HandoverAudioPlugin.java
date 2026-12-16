@@ -113,6 +113,11 @@ public class HandoverAudioPlugin extends Plugin {
         String sessionType = call.getString("sessionType", "PUBLIC_ROOM");
         String roomId = call.getString("roomId", "");
         String callId = call.getString("callId", "");
+        if ("PRIVATE_VOICE_CALL".equals(sessionType)
+                && !com.handover.app.calling.NativeCallStateStore.matches(getContext(), callId)) {
+            call.resolve();
+            return;
+        }
         String title = call.getString("title", "Handover Audio");
         String role = call.getString("role", "listener");
         boolean canSpeak = call.getBoolean("canSpeak", false);
@@ -153,7 +158,7 @@ public class HandoverAudioPlugin extends Plugin {
             boolean isConnectedOrConnecting = "ACTIVE".equalsIgnoreCase(connectionState)
                     || "CONNECTING".equalsIgnoreCase(connectionState)
                     || "RECONNECTING".equalsIgnoreCase(connectionState);
-            boolean wantActive = "ACTIVE".equalsIgnoreCase(connectionState);
+            boolean wantActive = isConnectedOrConnecting;
             if (isConnectedOrConnecting && HandoverCallService.needsForegroundUpgrade(getContext(), wantActive)) {
                 HandoverCallService.startActive(getContext(), callId, title);
             } else {

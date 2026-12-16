@@ -212,6 +212,10 @@ export class HandoverCallController {
         return true;
       }
 
+      if (out.idempotent) {
+        sendJson(res, 200, out);
+        return true;
+      }
       this.metrics.initiatedTotal += 1;
       const call = out.call;
       this._publish(`call_user:${call.caller_id}`, 'call.initiated', {
@@ -224,9 +228,9 @@ export class HandoverCallController {
         call: { ...call, media_token: null },
         state_version: call.state_version,
       });
-      await this.pushService.dispatchIncomingCallPush(call).catch(() => {});
-
+      // Return the call ID immediately so a pending hangup can cancel it.
       sendJson(res, 200, out);
+      await this.pushService.dispatchIncomingCallPush(call).catch(() => {});
       return true;
     }
 
@@ -283,18 +287,10 @@ export class HandoverCallController {
         'select public.accept_voice_call($1, $2, $3) as res',
         [token, callId, body.deviceId ? String(body.deviceId) : null]
       );
-      let out = rows[0]?.res || { ok: false, error: 'ACCEPT_FAILED' };
-      if (!out.ok && (out.already_accepted || out.error === 'ALREADY_ACCEPTED_ON_DEVICE')) {
-        const { rows: callRows } = await this.pgPool.query(
-          'select public.get_voice_call_by_id($1, $2) as res',
-          [token, callId]
-        );
-        const existing = callRows[0]?.res;
-        if (existing?.ok && existing.call && existing.call.receiver_id === userId) {
-          out = { ok: true, idempotent: true, call: existing.call };
-        }
-      }
-      if (out.ok && out.call) {
+      // The RPC distinguishes a same-device retry from a different installation.
+      // A successful account-level lookup cannot override that decision.
+      const out = rows[0]?.res || { ok: false, error: 'ACCEPT_FAILED' };
+      if (out.ok && out.call && !out.idempotent) {
         this.metrics.acceptedTotal += 1;
         this._publish(`call_user:${out.call.caller_id}`, 'call.accepted', {
           call: { ...out.call, media_token: null },

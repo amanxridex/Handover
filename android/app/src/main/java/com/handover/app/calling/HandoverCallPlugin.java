@@ -84,7 +84,7 @@ public class HandoverCallPlugin extends Plugin {
 
     public static boolean notifyCallAccepted(String callId) {
         HandoverCallPlugin plugin = instance;
-        if (plugin == null) return false;
+        if (plugin == null || !plugin.hasListeners("onCallAccepted")) return false;
         JSObject data = new JSObject();
         data.put("callId", callId);
         plugin.notifyListeners("onCallAccepted", data);
@@ -93,7 +93,7 @@ public class HandoverCallPlugin extends Plugin {
 
     public static boolean notifyCallDeclined(String callId) {
         HandoverCallPlugin plugin = instance;
-        if (plugin == null) return false;
+        if (plugin == null || !plugin.hasListeners("onCallDeclined")) return false;
         JSObject data = new JSObject();
         data.put("callId", callId);
         plugin.notifyListeners("onCallDeclined", data);
@@ -102,7 +102,7 @@ public class HandoverCallPlugin extends Plugin {
 
     public static boolean notifyCallEnded(String callId, String reason) {
         HandoverCallPlugin plugin = instance;
-        if (plugin == null) return false;
+        if (plugin == null || !plugin.hasListeners("onCallEnded")) return false;
         JSObject data = new JSObject();
         data.put("callId", callId);
         data.put("reason", reason);
@@ -193,14 +193,14 @@ public class HandoverCallPlugin extends Plugin {
     public void startOutgoingCall(PluginCall call) {
         String callId = call.getString("callId", "");
         String peerName = call.getString("peerName", "Handover Member");
-        if (!TextUtils.isEmpty(callId)) {
-            NativeCallStateStore.markCallSeenIfNew(callId);
+        if (NativeCallStateStore.markCallSeenIfNew(callId)) {
             try {
                 JSONObject obj = new JSONObject();
                 obj.put("callId", callId);
                 obj.put("peerName", peerName);
                 obj.put("direction", "outgoing");
                 obj.put("state", "INITIATED");
+                obj.put("expiresAt", call.getString("expiresAt", ""));
                 NativeCallStateStore.saveActiveCall(getContext(), obj);
             } catch (Exception ignored) {}
             HandoverConnectionService.placeOutgoingCall(getContext(), callId, peerName);
@@ -222,6 +222,7 @@ public class HandoverCallPlugin extends Plugin {
                 obj.put("callerName", callerName);
                 obj.put("direction", "incoming");
                 obj.put("state", "RINGING");
+                obj.put("expiresAt", call.getString("expiresAt", ""));
                 NativeCallStateStore.saveActiveCall(getContext(), obj);
             } catch (Exception ignored) {}
             HandoverConnectionService.addIncomingCall(getContext(), callId, callerName);
@@ -250,9 +251,10 @@ public class HandoverCallPlugin extends Plugin {
     @PluginMethod
     public void declineCall(PluginCall call) {
         String callId = call.getString("callId", "");
+        boolean owned = NativeCallStateStore.matches(getContext(), callId);
         NativeCallStateStore.clearActiveCall(getContext(), callId);
         HandoverConnectionService.disconnectCall(callId, DisconnectCause.REJECTED);
-        HandoverCallService.stopService(getContext());
+        if (owned) HandoverCallService.stopService(getContext());
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
@@ -261,9 +263,10 @@ public class HandoverCallPlugin extends Plugin {
     @PluginMethod
     public void cancelCall(PluginCall call) {
         String callId = call.getString("callId", "");
+        boolean owned = NativeCallStateStore.matches(getContext(), callId);
         NativeCallStateStore.clearActiveCall(getContext(), callId);
         HandoverConnectionService.disconnectCall(callId, DisconnectCause.CANCELED);
-        HandoverCallService.stopService(getContext());
+        if (owned) HandoverCallService.stopService(getContext());
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
@@ -272,9 +275,10 @@ public class HandoverCallPlugin extends Plugin {
     @PluginMethod
     public void endCall(PluginCall call) {
         String callId = call.getString("callId", "");
+        boolean owned = NativeCallStateStore.matches(getContext(), callId);
         NativeCallStateStore.clearActiveCall(getContext(), callId);
         HandoverConnectionService.disconnectCall(callId, DisconnectCause.LOCAL);
-        HandoverCallService.stopService(getContext());
+        if (owned) HandoverCallService.stopService(getContext());
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);

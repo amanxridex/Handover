@@ -98,6 +98,9 @@ public class HandoverConnectionService extends ConnectionService {
         String callId = extras != null ? extras.getString("callId", "") : "";
         String callerName = extras != null ? extras.getString("callerName", "Handover Member") : "Handover Member";
 
+        if (!NativeCallStateStore.matches(this, callId)) {
+            return Connection.createFailedConnection(new DisconnectCause(DisconnectCause.CANCELED));
+        }
         HandoverConnection conn = new HandoverConnection(getApplicationContext(), callId);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -124,6 +127,9 @@ public class HandoverConnectionService extends ConnectionService {
             }
         }
 
+        if (!NativeCallStateStore.matches(this, callId)) {
+            return Connection.createFailedConnection(new DisconnectCause(DisconnectCause.CANCELED));
+        }
         HandoverConnection conn = new HandoverConnection(getApplicationContext(), callId);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -148,6 +154,7 @@ public class HandoverConnectionService extends ConnectionService {
 
         @Override
         public void onAnswer() {
+            if (!NativeCallStateStore.isRinging(appContext, callId)) return;
             try {
                 setActive();
             } catch (Throwable ignored) {}
@@ -167,7 +174,10 @@ public class HandoverConnectionService extends ConnectionService {
             } catch (Throwable ignored) {}
             ACTIVE_CONNECTIONS.remove(callId);
             NativeCallStateStore.postCallActionAsync(appContext, callId, "decline");
-            HandoverCallService.stopService(appContext);
+            if (NativeCallStateStore.matches(appContext, callId)) {
+                NativeCallStateStore.clearActiveCall(appContext, callId);
+                HandoverCallService.stopService(appContext);
+            }
             boolean delivered = HandoverCallPlugin.notifyCallDeclined(callId);
             if (!delivered) {
                 NativeCallStateStore.savePendingAction(appContext, "decline", callId);
@@ -182,7 +192,10 @@ public class HandoverConnectionService extends ConnectionService {
             } catch (Throwable ignored) {}
             ACTIVE_CONNECTIONS.remove(callId);
             NativeCallStateStore.postCallActionAsync(appContext, callId, "end");
-            HandoverCallService.stopService(appContext);
+            if (NativeCallStateStore.matches(appContext, callId)) {
+                NativeCallStateStore.clearActiveCall(appContext, callId);
+                HandoverCallService.stopService(appContext);
+            }
             HandoverCallPlugin.notifyCallEnded(callId, "telecom_disconnect");
         }
 

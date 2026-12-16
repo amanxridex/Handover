@@ -48,7 +48,9 @@ export class PrivateCallWebRtcClient {
     this.hasAnswer = false;
     this.hasOffer = false;
     this._lastOfferSdp = '';
-    this._signalChain = Promise.resolve();
+    // Offers and ICE can arrive while getUserMedia is waiting on permission.
+    // Keep a single peer with the local track attached before negotiating.
+    this._signalChain = new Promise(resolve => { this._peerReady = resolve; });
     this._reportedState = '';
     this.muted = false;
     this.destroyed = false;
@@ -76,7 +78,7 @@ export class PrivateCallWebRtcClient {
         }
         const trackEnded = this.localStream?.getAudioTracks?.().some((t) => t.readyState === 'ended');
         if (trackEnded && this.pc) {
-          this._reacquireMicTrack().catch(() => {});
+          this.switchInputDevice().catch(() => {});
         }
         if (
           this.pc &&
@@ -153,12 +155,13 @@ export class PrivateCallWebRtcClient {
     await this._initPeer(iceServers);
     if (this.destroyed) return;
 
+    this._peerReady();
     this._startVad();
     this._startStatsMonitor();
 
     if (this.isCaller) {
       await this._sendOffer();
-      this._startOfferRetryLoop();
+      if (!this.destroyed) this._startOfferRetryLoop();
     } else {
       this._sendReadySignal();
       this._startReadyBeaconLoop();
@@ -221,25 +224,6 @@ export class PrivateCallWebRtcClient {
         candidate,
       }).catch(() => {});
     }
-  }
-
-  async _reacquireMicTrack() {
-    if (!navigator.mediaDevices?.getUserMedia || !this.pc || this.destroyed) return;
-    const newStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: false,
-    });
-    const newTrack = newStream.getAudioTracks()[0];
-    if (!newTrack) return;
-    newTrack.enabled = !this.muted;
-    const sender = this.pc.getSenders().find((s) => s.track?.kind === 'audio');
-    if (sender) {
-      await sender.replaceTrack(newTrack);
-    }
-    if (this.localStream) {
-      for (const old of this.localStream.getTracks()) old.stop();
-    }
-    this.localStream = newStream;
   }
 
   async _initPeer(prefetchedIceServers = undefined) {
@@ -396,7 +380,6 @@ export class PrivateCallWebRtcClient {
       return;
     }
 
-    if (!this.pc) await this._initPeer();
     if (this.destroyed || !this.pc) return;
 
     if (msg.type === 'offer') {
@@ -475,18 +458,18 @@ export class PrivateCallWebRtcClient {
         : { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       video: false,
     });
-    const newTrack = newStream.getAudioTracks()[0];
-    if (!newTrack) return;
-    newTrack.enabled = !this.muted;
-
-    const sender = this.pc.getSenders().find((s) => s.track?.kind === 'audio');
-    if (sender) {
+    try {
+      const newTrack = newStream.getAudioTracks()[0];
+      const sender = this.pc?.getSenders().find((s) => s.track?.kind === 'audio');
+      if (this.destroyed || !sender || !newTrack) return;
+      newTrack.enabled = !this.muted;
       await sender.replaceTrack(newTrack);
+      if (this.destroyed) return;
+      this.localStream?.getTracks().forEach(track => track.stop());
+      this.localStream = newStream;
+    } finally {
+      if (this.localStream !== newStream) newStream.getTracks().forEach(track => track.stop());
     }
-    if (this.localStream) {
-      for (const old of this.localStream.getTracks()) old.stop();
-    }
-    this.localStream = newStream;
   }
 
   async setOutputDevice(deviceId) {
@@ -605,6 +588,7 @@ export class PrivateCallWebRtcClient {
 
   destroy() {
     this.destroyed = true;
+    this._peerReady();
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', this._onNetworkOnline);
     }

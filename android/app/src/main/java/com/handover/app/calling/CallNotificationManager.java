@@ -115,6 +115,7 @@ public final class CallNotificationManager {
         String safeCallId = callId == null ? "" : callId;
 
         Intent fullScreenIntent = new Intent(context, IncomingCallActivity.class);
+        fullScreenIntent.setData(android.net.Uri.fromParts("handover-call", safeCallId, null));
         fullScreenIntent.putExtra(IncomingCallActivity.EXTRA_CALL_ID, safeCallId);
         fullScreenIntent.putExtra(IncomingCallActivity.EXTRA_CALLER_NAME, safeName);
         fullScreenIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -126,19 +127,17 @@ public final class CallNotificationManager {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Intent acceptIntent = new Intent(context, CallActionReceiver.class);
+        // Notification taps must launch the Activity directly, including on cold starts.
+        Intent acceptIntent = new Intent(fullScreenIntent);
         acceptIntent.setAction(CallActionReceiver.ACTION_ACCEPT);
-        acceptIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, safeCallId);
-        acceptIntent.putExtra(CallActionReceiver.EXTRA_CALLER_NAME, safeName);
-        PendingIntent acceptPending = PendingIntent.getBroadcast(
-                context,
-                1002,
-                acceptIntent,
+        PendingIntent acceptPending = PendingIntent.getActivity(
+                context, 1002, acceptIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
         Intent declineIntent = new Intent(context, CallActionReceiver.class);
         declineIntent.setAction(CallActionReceiver.ACTION_DECLINE);
+        declineIntent.setData(android.net.Uri.fromParts("handover-call", safeCallId, null));
         declineIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, safeCallId);
         PendingIntent declinePending = PendingIntent.getBroadcast(
                 context,
@@ -157,6 +156,7 @@ public final class CallNotificationManager {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
                 .setAutoCancel(false)
+                .setTimeoutAfter(Math.max(1L, NativeCallStateStore.remainingRingMs(context)))
                 .setContentIntent(fullScreenPending);
 
         if (hasFullScreen) {
@@ -255,6 +255,7 @@ public final class CallNotificationManager {
 
         Intent hangUpIntent = new Intent(context, CallActionReceiver.class);
         hangUpIntent.setAction(CallActionReceiver.ACTION_END);
+        hangUpIntent.setData(android.net.Uri.fromParts("handover-call", callId, null));
         hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId == null ? "" : callId);
         PendingIntent hangUpPending = PendingIntent.getBroadcast(
                 context,
@@ -291,6 +292,7 @@ public final class CallNotificationManager {
 
         Intent hangUpIntent = new Intent(context, CallActionReceiver.class);
         hangUpIntent.setAction(CallActionReceiver.ACTION_END);
+        hangUpIntent.setData(android.net.Uri.fromParts("handover-call", callId, null));
         hangUpIntent.putExtra(CallActionReceiver.EXTRA_CALL_ID, callId == null ? "" : callId);
         PendingIntent hangUpPending = PendingIntent.getBroadcast(
                 context,

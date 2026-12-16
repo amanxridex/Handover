@@ -118,9 +118,10 @@ class PersistentAudioSessionManagerImpl {
     return this.state;
   }
 
-  setNavigationCallbacks({ onOpenRoom, onOpenCall, onToast } = {}) {
+  setNavigationCallbacks({ onOpenRoom, onOpenCall, onEndCall, onToast } = {}) {
     if (onOpenRoom) this.onNavigateToRoom = onOpenRoom;
     if (onOpenCall) this.onNavigateToCall = onOpenCall;
+    if (onEndCall) this.onEndCall = onEndCall;
     if (onToast) this.onToast = onToast;
   }
 
@@ -670,6 +671,10 @@ class PersistentAudioSessionManagerImpl {
       return;
     }
 
+    if (this.state.callId && this.state.callId !== callId) this.clearPrivateCallSession();
+    // An unanswered invitation must not disconnect a room.
+    if (['INITIATED', 'RINGING'].includes(call.state) && call.receiver_id === userId) return;
+
     // If switching from an active audio room into a private call, tear down room media cleanly
     if (
       this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
@@ -743,12 +748,13 @@ class PersistentAudioSessionManagerImpl {
             connectionState: SESSION_STATES.FAILED,
             errorMsg: 'Connection failed after network timeout.',
           });
-          await transitionVoiceCall(callId, 'end', 'connection_failed').catch(() => {});
+          if (this.callRtc === rtc) await this.endPrivateCallSession('connection_failed', callId);
         },
       });
       this.callRtc = rtc;
 
       rtc.start().catch(async (err) => {
+        if (this.callRtc !== rtc) return;
         const denied =
           err?.message === 'MICROPHONE_PERMISSION_DENIED' ||
           err?.message === 'Permission denied' ||
@@ -759,11 +765,8 @@ class PersistentAudioSessionManagerImpl {
             ? 'Microphone permission denied. Allow mic access in Settings to place voice calls.'
             : 'Microphone unavailable. Ending call safely.',
         });
-        await transitionVoiceCall(
-          callId,
-          'end',
-          denied ? 'mic_permission_denied' : 'connection_failed'
-        ).catch(() => {});
+        this.onToast?.(this.state.errorMsg);
+        await this.endPrivateCallSession(denied ? 'mic_permission_denied' : 'connection_failed', callId);
       });
     }
 
@@ -794,15 +797,20 @@ class PersistentAudioSessionManagerImpl {
     }
   }
 
+  clearPrivateCallSession() {
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) this._finalizeCallLocalCleanup();
+  }
+
   async endPrivateCallSession(reason = 'completed', fallbackCallId = null) {
-    const callId = this.state.callId || fallbackCallId;
+    if (fallbackCallId && this.state.callId && fallbackCallId !== this.state.callId) return;
+    const callId = fallbackCallId || this.state.callId;
     if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
       this._setState({ connectionState: SESSION_STATES.ENDING });
       this._finalizeCallLocalCleanup();
     }
     if (!callId || callId === 'pending-call') return;
+    this.onEndCall?.(callId);
     await transitionVoiceCall(callId, 'end', reason).catch(() => {});
-    callNativeBridge.endCall(callId).catch(() => {});
   }
 
   _finalizeCallLocalCleanup() {

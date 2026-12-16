@@ -65,7 +65,15 @@ public final class AudioSessionNotificationManager {
     }
 
     private static PendingIntent buildActionBroadcast(Context context, String action, int requestCode) {
+        return buildActionBroadcast(context, action, requestCode, null);
+    }
+
+    private static PendingIntent buildActionBroadcast(Context context, String action, int requestCode, String callId) {
         Intent intent = new Intent(context, AudioSessionActionReceiver.class);
+        if (!TextUtils.isEmpty(callId)) {
+            intent.setData(android.net.Uri.fromParts("handover-call", callId, null));
+            intent.putExtra("callId", callId);
+        }
         intent.setAction(action);
         return PendingIntent.getBroadcast(
                 context,
@@ -177,8 +185,8 @@ public final class AudioSessionNotificationManager {
         String summary = "Handover Voice Call · " + connLabel + " · " + micLabel;
 
         PendingIntent returnPending = buildReturnPendingIntent(context, "PRIVATE_VOICE_CALL", callId, 3101);
-        PendingIntent toggleMicPending = buildActionBroadcast(context, AudioSessionActionReceiver.ACTION_TOGGLE_MIC, 3102);
-        PendingIntent endCallPending = buildActionBroadcast(context, AudioSessionActionReceiver.ACTION_END_CALL, 3103);
+        PendingIntent toggleMicPending = buildActionBroadcast(context, AudioSessionActionReceiver.ACTION_TOGGLE_MIC, 3102, callId);
+        PendingIntent endCallPending = buildActionBroadcast(context, AudioSessionActionReceiver.ACTION_END_CALL, 3103, callId);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CallNotificationManager.CHANNEL_ONGOING_CALLS)
                 .setSmallIcon(android.R.drawable.sym_call_outgoing)
@@ -259,11 +267,10 @@ public final class AudioSessionNotificationManager {
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
-            // Only use CallStyle when HandoverCallService actually owns the foreground notification ID
-            boolean fgsRunning = HandoverCallService.isRunning();
-            Notification notif = fgsRunning
-                    ? buildOngoingCallNotification(context, callId, peerName, micMuted, connectionState, startedAtMs)
-                    : buildFallbackOngoingCallNotification(context, callId, peerName, micMuted, connectionState, startedAtMs);
+            // The service may have stopped since this update was queued. A standalone
+            // CallStyle notification can be rejected asynchronously by Android.
+            Notification notif = buildFallbackOngoingCallNotification(
+                    context, callId, peerName, micMuted, connectionState, startedAtMs);
             nm.notify(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif);
         } catch (Throwable e) {
             try {

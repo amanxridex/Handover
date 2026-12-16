@@ -59,6 +59,11 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
 
         if (TextUtils.isEmpty(eventType) || TextUtils.isEmpty(callId)) return;
 
+        if (!"call.incoming".equals(eventType)) {
+            NativeCallStateStore.markCallSeenIfNew(callId);
+            if (!NativeCallStateStore.matches(this, callId)) return;
+        }
+
         if ("call.notification.dismiss".equals(eventType)) {
             String reason = data.get("reason");
             String acceptedDeviceId = data.get("acceptedDeviceId");

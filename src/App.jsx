@@ -92,7 +92,6 @@ import {
 } from './services/settingsService';
 import { playNotificationSound, unlockAudio } from './services/soundService';
 import {
-  acceptVoiceCall,
   CALL_TERMINAL_STATES,
   cancelVoiceCall,
   declineVoiceCall,
@@ -331,7 +330,8 @@ export default function App() {
   const [callTerminalText, setCallTerminalText] = useState('');
   const [callNoticeToast, setCallNoticeToast] = useState('');
   const callTerminalTimerRef = useRef(null);
-  const cancelledPendingCallRef = useRef(false);
+  const pendingDial = useRef(null);
+  const callEngine = useRef(null);
   const [activeCommentsPostId, setActiveCommentsPostId] = useState(
     initialRouteSnap.activeCommentsPostId || null
   );
@@ -696,11 +696,11 @@ export default function App() {
   useEffect(() => {
     if (!profileId || flowStep !== 'main') return undefined;
 
-    const stopEngine = startCallEngineLifecycle({
+    const engine = startCallEngineLifecycle({
       userId: profileId,
       onStateChange: (nextCall) => {
         if (!nextCall) {
-          persistentAudioSessionManager.endPrivateCallSession('completed').catch(() => {});
+          persistentAudioSessionManager.clearPrivateCallSession();
           if (!callTerminalTimerRef.current) {
             setActiveVoiceCall((prev) => (prev?.id === 'pending-call' ? prev : null));
             setCallMinimized(false);
@@ -748,9 +748,9 @@ export default function App() {
         if (!pending?.callId) return;
         if (pending.action === 'accept') {
           unlockAudio();
-          const res = await acceptVoiceCall(pending.callId);
+          const res = await engine.answer(pending.callId);
+          if (engine !== callEngine.current) return;
           if (res?.ok && res?.call) {
-            setActiveVoiceCall(res.call);
             setCallMinimized(false);
             persistentAudioSessionManager.setMinimized(false);
           } else if (res?.call && CALL_TERMINAL_STATES.has(res.call.state)) {
@@ -761,13 +761,16 @@ export default function App() {
             showCallToast(formatCallStatusLabel(res.state || 'ENDED'));
           }
         } else if (pending.action === 'decline') {
-          await declineVoiceCall(pending.callId, 'declined_native');
+          engine.forget(pending.callId);
+          await declineVoiceCall(pending.callId, 'declined_native').catch(() => {});
         } else if (pending.action === 'end') {
+          engine.forget(pending.callId);
           await transitionVoiceCall(pending.callId, 'end', 'notification_end');
         }
       },
     });
 
+    callEngine.current = engine;
     let deepLinkHandle = null;
     if (callNativeBridge.isSupported()) {
       callNativeBridge.getPendingDeepLink().then((res) => {
@@ -782,7 +785,12 @@ export default function App() {
 
     return () => {
       deepLinkHandle?.remove?.();
-      stopEngine?.();
+      engine.stop();
+      callEngine.current = null;
+      pendingDial.current = null;
+      clearTimeout(callTerminalTimerRef.current);
+      callTerminalTimerRef.current = null;
+      persistentAudioSessionManager.clearPrivateCallSession();
     };
   }, [profileId, flowStep, showCallToast, navigateFromNotification]);
 
@@ -811,6 +819,7 @@ export default function App() {
         setCallMinimized(false);
         persistentAudioSessionManager.setMinimized(false);
       },
+      onEndCall: (id) => callEngine.current?.forget(id),
       onToast: showCallToast,
     });
     persistentAudioSessionManager.initialize(profileId).catch(() => {});
@@ -828,7 +837,12 @@ export default function App() {
 
       // Open calling UI immediately at 0ms while initiate_voice_call runs
       unlockAudio();
-      cancelledPendingCallRef.current = false;
+      if (pendingDial.current || !callEngine.current) return;
+      const engine = callEngine.current;
+      const attempt = {};
+      pendingDial.current = attempt;
+      clearTimeout(callTerminalTimerRef.current);
+      callTerminalTimerRef.current = null;
       setCallTerminalText('');
       setCallMinimized(false);
       setActiveVoiceCall({
@@ -846,17 +860,20 @@ export default function App() {
       });
 
       const res = await initiateVoiceCall({
+        isCancelled: () => pendingDial.current !== attempt,
         receiverId: peer.id,
         originType: opts.originType || 'CHAT',
         originRoomId: opts.originRoomId || null,
-      });
-
-      if (cancelledPendingCallRef.current) {
-        if (res?.ok && res?.call?.id) {
-          cancelVoiceCall(res.call.id).catch(() => {});
+      }).catch(() => ({ ok: false }));
+      const id = res?.call?.id || res?.call?.call_id;
+      if (pendingDial.current !== attempt) {
+        if (res?.ok && id && !CALL_TERMINAL_STATES.has(res.call.state)) {
+          engine.forget(id);
+          cancelVoiceCall(id).catch(() => {});
         }
         return;
       }
+      pendingDial.current = null;
 
       if (!res?.ok) {
         setActiveVoiceCall((prev) =>
@@ -889,10 +906,11 @@ export default function App() {
         return;
       }
 
-      if (res.call) {
-        setCallTerminalText('');
-        setCallMinimized(false);
-        setActiveVoiceCall(res.call);
+      if (!engine.applyCallState(res.call, 'dial')) {
+        if (id && !CALL_TERMINAL_STATES.has(res.call.state)) cancelVoiceCall(id).catch(() => {});
+        setActiveVoiceCall((prev) => prev?.id === 'pending-call' ? null : prev);
+      } else {
+        engine.syncFromServer({ force: true });
       }
     },
     [profileId, activeVoiceCall, showCallToast]
@@ -2245,6 +2263,7 @@ export default function App() {
           >
             <div className="pcall-global-overlay-host">
               <VoiceCallOverlay
+                key={activeVoiceCall.id || activeVoiceCall.call_id}
                 call={activeVoiceCall}
                 myUserId={profileId}
                 minimized={callMinimized}
@@ -2261,9 +2280,10 @@ export default function App() {
                   setActiveChatId(peerId);
                   setActiveTab('chat');
                 }}
-                onCallUpdated={(updated) => setActiveVoiceCall(updated)}
+                onAnswer={(id) => callEngine.current?.answer(id)}
                 onCallClosed={() => {
-                  cancelledPendingCallRef.current = true;
+                  if (activeVoiceCall.id === 'pending-call') pendingDial.current = null;
+                  else callEngine.current?.forget(activeVoiceCall.id || activeVoiceCall.call_id);
                   if (callTerminalTimerRef.current) {
                     clearTimeout(callTerminalTimerRef.current);
                     callTerminalTimerRef.current = null;

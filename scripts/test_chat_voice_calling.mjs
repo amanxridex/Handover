@@ -107,12 +107,19 @@ test('HandoverCallController enforces auth, busy checks, ringing ack, and WebSoc
         c.ringing_at = new Date().toISOString();
         return { rows: [{ res: { ok: true, call: { ...c } } }] };
       }
+      if (sql.includes('get_voice_call_by_id')) {
+        return { rows: [{ res: { ok: true, call: callsById.get(params[1]) } }] };
+      }
       if (sql.includes('accept_voice_call')) {
-        const [, callId] = params;
+        const [, callId, deviceId] = params;
         const c = callsById.get(callId);
         if (c.state === 'ACCEPTED') {
+          if (deviceId === c.accepted_device_id) {
+            return { rows: [{ res: { ok: true, idempotent: true, call: { ...c } } }] };
+          }
           return { rows: [{ res: { ok: false, already_accepted: true, error: 'ALREADY_ACCEPTED_ON_DEVICE' } }] };
         }
+        c.accepted_device_id = deviceId;
         c.state = 'ACCEPTED';
         c.state_version = 3;
         return { rows: [{ res: { ok: true, call: { ...c } } }] };
@@ -211,12 +218,21 @@ test('HandoverCallController enforces auth, busy checks, ringing ack, and WebSoc
     });
     assert.equal(acc1.status, 200);
 
+    const retry = await fetch(`${base}/api/calls/${initJson.call.id}/accept`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-b' },
+      body: JSON.stringify({ deviceId: 'inst-b-1' }),
+    });
+    assert.equal(retry.status, 200);
+    assert.equal((await retry.json()).idempotent, true);
+
     const acc2 = await fetch(`${base}/api/calls/${initJson.call.id}/accept`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-b' },
       body: JSON.stringify({ deviceId: 'inst-b-2' }),
     });
     assert.equal(acc2.status, 409);
+    assert.equal(published.filter(e => e.event === 'call.accepted').length, 1);
   } finally {
     server.close();
   }

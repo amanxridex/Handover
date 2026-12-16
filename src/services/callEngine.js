@@ -135,6 +135,7 @@ export async function initiateVoiceCall({
   originType = 'CHAT',
   originRoomId = null,
   idempotencyKey = null,
+  isCancelled = () => false,
 }) {
   const token = requireToken();
   const idem =
@@ -148,16 +149,12 @@ export async function initiateVoiceCall({
     token,
     body: { receiverId, originType, originRoomId, idempotencyKey: idem },
   });
-  if (apiRes) {
-    if (apiRes.ok && apiRes.call) {
-      callNativeBridge.startOutgoingCall(apiRes.call).catch(() => {});
-    }
-    return apiRes;
-  }
+  if (apiRes) return apiRes;
 
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'BACKEND_UNAVAILABLE' };
   }
+  if (isCancelled()) return { ok: false, error: 'CANCELLED' };
   const { data, error } = await supabase.rpc('initiate_voice_call', {
     p_session_token: token,
     p_receiver_id: receiverId,
@@ -168,8 +165,7 @@ export async function initiateVoiceCall({
   });
   if (error) return { ok: false, error: error.message || 'INITIATE_FAILED' };
 
-  if (data?.ok && data?.call) {
-    callNativeBridge.startOutgoingCall(data.call).catch(() => {});
+  if (!isCancelled() && !data?.idempotent && data?.ok && data?.call) {
     broadcastRealtimeEvent(`call_user:${receiverId}`, 'call.incoming', {
       call: { ...data.call, media_token: null },
       state_version: data.call.state_version,
@@ -214,36 +210,7 @@ export async function acknowledgeCallRinging(callId) {
   return data;
 }
 
-async function recoverAcceptedCallState(callId, peerName, originalRes) {
-  const errCode = originalRes?.error || '';
-  if (
-    originalRes?.already_accepted ||
-    errCode === 'ALREADY_ACCEPTED_ON_DEVICE' ||
-    errCode === 'CALL_ALREADY_RESOLVED'
-  ) {
-    const fresh = await fetchVoiceCallById(callId);
-    if (fresh) {
-      if (
-        fresh.state === 'ACCEPTED' ||
-        fresh.state === 'CONNECTING' ||
-        fresh.state === 'ACTIVE' ||
-        fresh.state === 'RECONNECTING'
-      ) {
-        callNativeBridge.acceptCall(callId, peerName || fresh.caller_name).catch(() => {});
-        return { ok: true, idempotent: true, call: fresh };
-      }
-      return {
-        ok: false,
-        error: fresh.state === 'MISSED' ? 'CALL_EXPIRED' : 'CALL_ALREADY_RESOLVED',
-        state: fresh.state,
-        call: fresh,
-      };
-    }
-  }
-  return originalRes;
-}
-
-export async function acceptVoiceCall(callId, peerName = '') {
+export async function acceptVoiceCall(callId) {
   if (!callId || callId === 'pending-call') {
     return { ok: false, error: 'INVALID_CALL_ID' };
   }
@@ -255,13 +222,7 @@ export async function acceptVoiceCall(callId, peerName = '') {
     token,
     body: { deviceId },
   });
-  if (apiRes) {
-    if (apiRes.ok) {
-      callNativeBridge.acceptCall(callId, peerName || apiRes.call?.caller_name).catch(() => {});
-      return apiRes;
-    }
-    return recoverAcceptedCallState(callId, peerName, apiRes);
-  }
+  if (apiRes) return apiRes;
 
   if (!isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'BACKEND_UNAVAILABLE' };
@@ -277,10 +238,9 @@ export async function acceptVoiceCall(callId, peerName = '') {
       call: { ...data.call, media_token: null },
       state_version: data.call.state_version,
     });
-    callNativeBridge.acceptCall(callId, peerName || data.call?.caller_name).catch(() => {});
     return data;
   }
-  return recoverAcceptedCallState(callId, peerName, data || { ok: false, error: 'ACCEPT_FAILED' });
+  return data || { ok: false, error: 'ACCEPT_FAILED' };
 }
 
 export async function declineVoiceCall(callId, reason = 'declined') {
@@ -415,18 +375,18 @@ export async function updateVoiceCallMediaState(callId, isMuted, isSpeaking = fa
 
 export async function fetchMyActiveVoiceCallState() {
   const token = getStoredSessionToken();
-  if (!token) return { incoming_call: null, outgoing_call: null, active_call: null };
+  if (!token) return null;
 
   const apiRes = await callBackendApi('/api/calls/active', { method: 'GET', token });
   if (apiRes?.ok) return apiRes;
 
   if (!isSupabaseConfigured || !supabase) {
-    return { incoming_call: null, outgoing_call: null, active_call: null };
+    return null;
   }
   const { data } = await supabase.rpc('get_my_voice_call_state', {
     p_session_token: token,
   });
-  return data?.ok ? data : { incoming_call: null, outgoing_call: null, active_call: null };
+  return data?.ok ? data : null;
 }
 
 export async function fetchVoiceCallById(callId) {
@@ -603,44 +563,82 @@ export function startCallEngineLifecycle({
   onTerminalNotice,
   onNativeIncomingAction,
 }) {
-  if (!userId) return () => {};
+  if (!userId) throw new Error('AUTHENTICATION_REQUIRED');
 
   let stopped = false;
   let hasLiveCall = false;
   let pollTimer = null;
-  let lastSeenVersionByCall = new Map();
+  let currentId = null;
+  let mediaAllowed = false;
+  const answering = new Map();
+  let revision = 0;
+  let request = 0;
+  let version = 0;
+  let expiryTimer;
+  const finished = new Set();
   let lastNotifiedIncomingId = '';
   let lastSoundPhase = '';
 
+  function forget(id, notify = true) {
+    if (!id || stopped) return;
+    finished.add(id);
+    if (finished.size > 256) finished.delete(finished.values().next().value);
+    if (id !== currentId) return;
+    revision++;
+    clearTimeout(expiryTimer);
+    currentId = null;
+    mediaAllowed = hasLiveCall = false;
+    version = 0;
+    lastSoundPhase = '';
+    stopAllCallSounds();
+    callNativeBridge.endCall(id).catch(() => {});
+    if (notify) onStateChange?.(null, 'clear');
+  }
+
   const applyCallState = (call, source = 'sync') => {
-    if (stopped || !call) return;
+    if (stopped || !call) return false;
     const callId = call.call_id || call.id;
-    if (!callId) return;
-
     const state = call.state;
-    // Ignore stale expired ringing sessions or already-finished calls during initial sync/poll
-    if (
-      (state === 'INITIATED' || state === 'RINGING') &&
-      call.expires_at &&
-      Date.parse(call.expires_at) < Date.now() - 2500
-    ) {
-      return;
-    }
-    if (
-      CALL_TERMINAL_STATES.has(state) &&
-      !lastSeenVersionByCall.has(callId) &&
-      (source === 'poll' || source === 'ws_sync')
-    ) {
-      return;
-    }
-
-    const ver = Number(call.state_version || 1);
-    const prevVer = lastSeenVersionByCall.get(callId) || 0;
-    if (ver < prevVer) return;
-    lastSeenVersionByCall.set(callId, ver);
-
     const isCaller = call.caller_id === userId;
-    hasLiveCall = !CALL_TERMINAL_STATES.has(state);
+    if (!callId || finished.has(callId) || (!isCaller && call.receiver_id !== userId)) return false;
+    const terminal = CALL_TERMINAL_STATES.has(state);
+    const ringing = state === 'INITIATED' || state === 'RINGING';
+    const local = source === 'dial' || source === 'answer';
+    if (currentId !== callId && terminal) {
+      forget(callId);
+      return false;
+    }
+    if (currentId && currentId !== callId) {
+      if (source !== 'poll') return false;
+      forget(currentId);
+    }
+    const ver = Number(call.state_version || 1);
+    if (!Number.isFinite(ver) || ver < version) return false;
+    if (ringing && Date.parse(call.expires_at) <= Date.now()) {
+      forget(callId);
+      return false;
+    }
+    // A user-wide snapshot also contains calls placed or answered on other devices.
+    if (!terminal && !local && !mediaAllowed && (isCaller || !ringing)) {
+      if (currentId === callId && !answering.has(callId)) forget(callId);
+      return false;
+    }
+    if (local) mediaAllowed = true;
+    if (!hasLiveCall && !terminal && pollTimer) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+      queueMicrotask(schedulePoll);
+    }
+    currentId = callId;
+    revision++;
+    version = ver;
+    hasLiveCall = !terminal;
+    clearTimeout(expiryTimer);
+    if (ringing && !answering.has(callId) && Number.isFinite(Date.parse(call.expires_at))) {
+      expiryTimer = setTimeout(() => forget(callId), Date.parse(call.expires_at) - Date.now());
+    }
+    if (source === 'dial' && ringing) callNativeBridge.startOutgoingCall(call).catch(() => {});
+    if (source === 'answer' && !terminal) callNativeBridge.acceptCall(callId, call.caller_name).catch(() => {});
 
     if (state === 'INITIATED' || state === 'RINGING') {
       if (isCaller) {
@@ -670,19 +668,18 @@ export function startCallEngineLifecycle({
         playCallConnectedTone();
       }
     } else if (CALL_TERMINAL_STATES.has(state)) {
+      forget(callId, false);
       if (state === 'BUSY') {
         playCallBusyTone();
       } else {
         playCallEndedTone();
       }
       lastSoundPhase = '';
-      if (callNativeBridge.isSupported()) {
-        callNativeBridge.endCall(callId).catch(() => {});
-      }
       onTerminalNotice?.(call, source);
     }
 
     onStateChange?.(call, source);
+    return true;
   };
 
   const syncFromServer = async ({ force = false } = {}) => {
@@ -690,23 +687,17 @@ export function startCallEngineLifecycle({
     if (
       !force &&
       typeof document !== 'undefined' &&
-      document.visibilityState !== 'visible'
+      !hasLiveCall && document.visibilityState !== 'visible'
     ) {
       return;
     }
-    const snap = await fetchMyActiveVoiceCallState();
-    if (stopped) return;
-    if (snap?.active_call) {
-      applyCallState(snap.active_call, 'poll');
-    } else if (snap?.outgoing_call) {
-      applyCallState(snap.outgoing_call, 'poll');
-    } else if (snap?.incoming_call) {
-      applyCallState(snap.incoming_call, 'poll');
-    } else {
-      hasLiveCall = false;
-      stopAllCallSounds();
-      onStateChange?.(null, 'poll_clear');
-    }
+    const before = revision;
+    const seq = ++request;
+    const snap = await fetchMyActiveVoiceCallState().catch(() => null);
+    if (stopped || seq !== request || revision !== before || !snap?.ok) return;
+    const next = snap.active_call || snap.outgoing_call || snap.incoming_call;
+    if (next) applyCallState(next, 'poll');
+    else if ('active_call' in snap && 'outgoing_call' in snap && 'incoming_call' in snap) forget(currentId);
   };
 
   // Sync auth context & initialize native calling subsystem
@@ -736,7 +727,7 @@ export function startCallEngineLifecycle({
     });
 
     callNativeBridge.getPendingCallAction().then((res) => {
-      if (res?.action && res?.callId) {
+      if (!stopped && res?.action && res?.callId) {
         onNativeIncomingAction?.(res);
       }
     });
@@ -769,25 +760,23 @@ export function startCallEngineLifecycle({
         if (next) {
           applyCallState(next, 'ws_sync');
         } else {
-          stopAllCallSounds();
-          onStateChange?.(null, 'ws_sync_clear');
+          // A reconnect snapshot can predate a local action. Confirm before clearing.
+          syncFromServer();
         }
         return;
       }
 
       if (evName === 'call.notification.dismiss') {
-        stopAllCallSounds();
-        if (payload?.reason !== 'accepted' && payload?.call_id && callNativeBridge.isSupported()) {
-          callNativeBridge.endCall(payload.call_id).catch(() => {});
-        }
-        syncFromServer();
+        if (payload?.call_id !== currentId) return;
+        if (payload.reason !== 'accepted') forget(currentId);
+        else syncFromServer();
         return;
       }
 
       if (payload?.call) {
         // Fetch viewer-scoped call session if media_token is needed on acceptance
         if ((evName === 'call.accepted' || evName === 'call.connected') && !payload.call.media_token) {
-          const fresh = await fetchVoiceCallById(payload.call.id || payload.call.call_id);
+          const fresh = await fetchVoiceCallById(payload.call.id || payload.call.call_id).catch(() => null);
           if (fresh) {
             applyCallState(fresh, evName);
             return;
@@ -802,6 +791,7 @@ export function startCallEngineLifecycle({
 
   // Native bridge event listeners
   const nativeHandles = [];
+  const keepHandle = (h) => stopped ? h?.remove?.() : nativeHandles.push(h);
   if (callNativeBridge.isSupported()) {
     callNativeBridge.onPushToken((ev) => {
       if (ev?.token) {
@@ -811,45 +801,28 @@ export function startCallEngineLifecycle({
           pushTokenType: ev.tokenType || (callNativeBridge.getPlatform() === 'ios' ? 'apns_voip' : 'fcm'),
         }).catch(() => {});
       }
-    }).then((h) => nativeHandles.push(h));
+    }).then(keepHandle);
 
-    callNativeBridge.onCallAccepted((ev) => {
-      if (ev?.callId) {
-        acceptVoiceCall(ev.callId).then((res) => {
-          if (res?.call) applyCallState(res.call, 'native_accept');
-        });
-      }
-    }).then((h) => nativeHandles.push(h));
-
-    callNativeBridge.onCallDeclined((ev) => {
-      if (ev?.callId) {
-        declineVoiceCall(ev.callId, 'declined_native').then((res) => {
-          if (res?.call) applyCallState(res.call, 'native_decline');
-        });
-      }
-    }).then((h) => nativeHandles.push(h));
-
-    callNativeBridge.onCallEnded((ev) => {
-      if (ev?.callId) {
-        transitionVoiceCall(ev.callId, 'end', ev.reason || 'ended_native').then((res) => {
-          if (res?.call) applyCallState(res.call, 'native_end');
-        });
-      }
-    }).then((h) => nativeHandles.push(h));
+    for (const [listener, action] of [['onCallAccepted', 'accept'], ['onCallDeclined', 'decline'], ['onCallEnded', 'end']]) {
+      callNativeBridge[listener]((ev) => {
+        if (!stopped && ev?.callId) onNativeIncomingAction?.({ ...ev, action });
+      }).then(keepHandle);
+    }
 
     callNativeBridge.onIncomingCall((ev) => {
       if (ev?.callId) {
         fetchVoiceCallById(ev.callId).then((call) => {
           if (call) applyCallState(call, 'native_incoming');
-        });
+        }).catch(() => {});
       }
-    }).then((h) => nativeHandles.push(h));
+    }).then(keepHandle);
   }
 
   const schedulePoll = () => {
-    if (stopped) return;
+    if (stopped || pollTimer) return;
     const delayMs = hasLiveCall ? 4000 : 15000;
     pollTimer = setTimeout(async () => {
+      pollTimer = null;
       await syncFromServer();
       schedulePoll();
     }, delayMs);
@@ -871,8 +844,9 @@ export function startCallEngineLifecycle({
     schedulePoll();
   });
 
-  return () => {
+  function stop() {
     stopped = true;
+    clearTimeout(expiryTimer);
     if (pollTimer) clearTimeout(pollTimer);
     if (typeof window !== 'undefined') {
       window.removeEventListener('online', onForegroundOrOnline);
@@ -883,5 +857,32 @@ export function startCallEngineLifecycle({
     unsubs.forEach((u) => u());
     nativeHandles.forEach((h) => h?.remove?.());
     stopAllCallSounds();
-  };
+  }
+
+  function answer(id) {
+    if (stopped || finished.has(id) || (currentId && currentId !== id)) {
+      return Promise.resolve({ ok: false, error: 'CALL_ALREADY_RESOLVED' });
+    }
+    if (answering.has(id)) return answering.get(id);
+    if (mediaAllowed && currentId === id) return Promise.resolve({ ok: true });
+    if (id === currentId) clearTimeout(expiryTimer);
+    revision++;
+    const pending = acceptVoiceCall(id).catch(() => ({ ok: false, error: 'ACCEPT_FAILED' })).then((res) => {
+      if (stopped || finished.has(id)) return { ok: false, error: 'CALL_ALREADY_RESOLVED' };
+      if (res?.ok && res.call) {
+        applyCallState(res.call, 'answer');
+      } else if (res?.already_accepted || ['ALREADY_ACCEPTED_ON_DEVICE', 'CALL_EXPIRED', 'CALL_ALREADY_RESOLVED'].includes(res?.error)) {
+        if (currentId !== id) callNativeBridge.endCall(id).catch(() => {});
+        forget(id);
+      } else {
+        if (currentId !== id) callNativeBridge.endCall(id).catch(() => {});
+        syncFromServer({ force: true });
+      }
+      return res;
+    }).finally(() => answering.delete(id));
+    answering.set(id, pending);
+    return pending;
+  }
+
+  return { stop, forget, answer, applyCallState, syncFromServer };
 }

@@ -100,10 +100,21 @@ public final class NativeCallStateStore {
         return SEEN_CALL_IDS.add(callId);
     }
 
-    public static void saveActiveCall(Context ctx, JSONObject callJson) {
+    public static synchronized void saveActiveCall(Context ctx, JSONObject callJson) {
         if (callJson == null) {
             prefs(ctx).edit().remove(KEY_ACTIVE_CALL).apply();
         } else {
+            if ("RINGING".equals(callJson.optString("state")) || "INITIATED".equals(callJson.optString("state"))) {
+                long deadline = System.currentTimeMillis() + 30_000L;
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    try {
+                        deadline = java.time.Instant.parse(callJson.optString("expiresAt")).toEpochMilli();
+                    } catch (Exception ignored) {}
+                }
+                try {
+                    callJson.put("deadline", deadline);
+                } catch (Exception ignored) {}
+            }
             prefs(ctx).edit().putString(KEY_ACTIVE_CALL, callJson.toString()).apply();
         }
     }
@@ -118,7 +129,37 @@ public final class NativeCallStateStore {
         }
     }
 
-    public static void clearActiveCall(Context ctx, String callId) {
+    public static boolean matches(Context ctx, String callId) {
+        JSONObject current = getActiveCall(ctx);
+        return current != null && !TextUtils.isEmpty(callId) && callId.equals(current.optString("callId"));
+    }
+
+    public static long remainingRingMs(Context ctx) {
+        JSONObject current = getActiveCall(ctx);
+        if (current == null) return 0;
+        long deadline = current.optLong("deadline", 0L);
+        return Math.max(0, deadline - System.currentTimeMillis());
+    }
+
+    public static boolean isRinging(Context ctx, String callId) {
+        JSONObject current = getActiveCall(ctx);
+        return current != null && "RINGING".equals(current.optString("state"))
+                && matches(ctx, callId) && remainingRingMs(ctx) > 0;
+    }
+
+    public static synchronized boolean markActive(Context ctx, String callId) {
+        if (!matches(ctx, callId)) return false;
+        JSONObject current = getActiveCall(ctx);
+        try {
+            current.put("state", "ACTIVE");
+            saveActiveCall(ctx, current);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static synchronized void clearActiveCall(Context ctx, String callId) {
         JSONObject current = getActiveCall(ctx);
         if (current == null || TextUtils.isEmpty(callId) || callId.equals(current.optString("callId"))) {
             prefs(ctx).edit().remove(KEY_ACTIVE_CALL).apply();

@@ -34,7 +34,10 @@ public class AudioSessionActionReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null || intent.getAction() == null) return;
         String action = intent.getAction();
+        String target = intent.getStringExtra("callId");
+        if (target != null && !NativeCallStateStore.matches(context, target)) return;
         JSONObject session = NativeAudioStateStore.getActiveSession(context);
+        if (session != null && target != null && !target.equals(session.optString("callId"))) return;
         if (session == null) {
             if (ACTION_LEAVE_ROOM.equals(action)) {
                 HandoverAudioService.stopService(context);
@@ -138,7 +141,7 @@ public class AudioSessionActionReceiver extends BroadcastReceiver {
                 NativeCallStateStore.clearActiveCall(context, callId);
                 com.handover.app.calling.HandoverCallPlugin.notifyCallEnded(callId, "notification_end");
             }
-            emitOrQueue(context, "end_call", session);
+
         }
     }
 

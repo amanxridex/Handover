@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
-  acceptVoiceCall,
   CALL_TERMINAL_STATES,
   cancelVoiceCall,
   declineVoiceCall,
@@ -38,7 +37,7 @@ export default function VoiceCallOverlay({
   terminalStatusText = '',
   onToggleMinimize,
   onReturnToChat,
-  onCallUpdated,
+  onAnswer,
   onCallClosed,
 }) {
   const persistent = usePersistentAudioSession();
@@ -51,12 +50,6 @@ export default function VoiceCallOverlay({
 
   const isRingingPhase = call.state === 'INITIATED' || call.state === 'RINGING';
   const isIncomingRinging = !isCaller && isRingingPhase;
-  const isMediaPhase =
-    call.state === 'ACCEPTED' ||
-    call.state === 'CONNECTING' ||
-    call.state === 'ACTIVE' ||
-    call.state === 'RECONNECTING';
-
   const isOwnedByManager =
     persistent.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL &&
     persistent.callId === (call.id || call.call_id);
@@ -79,14 +72,6 @@ export default function VoiceCallOverlay({
   const [errorMsg, setErrorMsg] = useState('');
 
   const isNative = callNativeBridge.isSupported();
-
-  // Hand off media ownership to PersistentAudioSessionManager (idempotent across remounts)
-  useEffect(() => {
-    if (!myUserId) return;
-    if (isMediaPhase) {
-      persistentAudioSessionManager.attachVoiceCallSession({ call, userId: myUserId });
-    }
-  }, [isMediaPhase, call, myUserId]);
 
   useEffect(() => {
     if (isOwnedByManager && persistent.errorMsg) {
@@ -163,12 +148,8 @@ export default function VoiceCallOverlay({
           })
           .catch(() => {});
       }
-      const res = await acceptVoiceCall(callId, peerName);
-      if (res?.ok && res?.call) {
-        onCallUpdated?.(res.call);
-      } else if (res?.call && CALL_TERMINAL_STATES.has(res.call.state)) {
-        onCallUpdated?.(res.call);
-      } else {
+      const res = await onAnswer(callId);
+      if (!res?.ok) {
         const msgMap = {
           HOST_TRANSFER_REQUIRED: 'Leave or transfer your hosted audio room before accepting this call.',
           CALL_EXPIRED: 'Call expired before pickup.',
@@ -282,6 +263,7 @@ export default function VoiceCallOverlay({
       <header className="pcall-topbar">
         <button
           type="button"
+          disabled={call.id === 'pending-call'}
           className="pcall-min-btn"
           onClick={() => {
             triggerLightHaptic();
@@ -312,6 +294,7 @@ export default function VoiceCallOverlay({
 
         <button
           type="button"
+          disabled={call.id === 'pending-call'}
           className="pcall-min-btn"
           onClick={() => {
             triggerLightHaptic();
