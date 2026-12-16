@@ -1,52 +1,122 @@
-import { Redis } from '@upstash/redis';
-import { createClient } from '@supabase/supabase-js';
+import { createPgSupabaseCompat } from '../../services/aws/pgSupabaseCompat.js';
 
-let cachedRedis = undefined;
-let cachedSupabase = undefined;
+let injectedPgPool = null;
+let injectedRedis = null;
+let injectedCompat = null;
+let fallbackRedis = undefined;
+let fallbackSupabase = undefined;
 
-export function getRedisClient() {
-  if (cachedRedis !== undefined) return cachedRedis;
+function createIoredisAdapter(redisClient) {
+  return {
+    async get(key) {
+      return redisClient.get(key);
+    },
+    async set(key, val, opts = {}) {
+      if (opts?.ex) {
+        return redisClient.set(key, val, 'EX', opts.ex);
+      }
+      return redisClient.set(key, val);
+    },
+    async del(...keys) {
+      if (!keys.length) return 0;
+      return redisClient.del(...keys);
+    },
+  };
+}
 
-  const url =
-    process.env.UPSTASH_REDIS_REST_URL ||
-    process.env.KV_REST_API_URL ||
-    '';
-  const token =
-    process.env.UPSTASH_REDIS_REST_TOKEN ||
-    process.env.KV_REST_API_TOKEN ||
-    '';
-
-  if (!url || !token) {
-    cachedRedis = null;
-    return null;
+// Initialize direct Postgres / Redis / fallback clients at module load so getServerSupabase() stays synchronous
+async function initDefaultInfra() {
+  if (!injectedRedis) {
+    if (process.env.REDIS_URL) {
+      try {
+        const { default: Redis } = await import('ioredis');
+        injectedRedis = new Redis(process.env.REDIS_URL);
+        fallbackRedis = createIoredisAdapter(injectedRedis);
+      } catch {
+        fallbackRedis = null;
+      }
+    } else {
+      const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
+      const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+      if (url && token) {
+        try {
+          const { Redis } = await import('@upstash/redis');
+          fallbackRedis = new Redis({ url, token });
+        } catch {
+          fallbackRedis = null;
+        }
+      } else {
+        fallbackRedis = null;
+      }
+    }
   }
 
-  cachedRedis = new Redis({ url, token });
-  return cachedRedis;
+  if (!injectedCompat) {
+    if (process.env.DATABASE_URL) {
+      try {
+        const { Pool } = await import('pg');
+        const isRemote =
+          !process.env.DATABASE_URL.includes('localhost') &&
+          !process.env.DATABASE_URL.includes('127.0.0.1') &&
+          !process.env.DATABASE_URL.includes('@postgres:');
+        injectedPgPool = new Pool({
+          connectionString: process.env.DATABASE_URL,
+          max: 12,
+          ...(isRemote ? { ssl: { rejectUnauthorized: false } } : {}),
+        });
+        injectedCompat = createPgSupabaseCompat(injectedPgPool);
+        fallbackSupabase = injectedCompat;
+        return;
+      } catch {
+        // Fall through
+      }
+    }
+
+    const sbUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+    const sbKey =
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      '';
+    if (sbUrl && sbKey) {
+      try {
+        const { createClient } = await import('@supabase/supabase-js');
+        fallbackSupabase = createClient(sbUrl, sbKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+      } catch {
+        fallbackSupabase = null;
+      }
+    } else {
+      fallbackSupabase = null;
+    }
+  }
+}
+
+await initDefaultInfra();
+
+export function setLocalInfra({ pgPool = null, redis = null } = {}) {
+  if (pgPool) {
+    injectedPgPool = pgPool;
+    injectedCompat = createPgSupabaseCompat(pgPool);
+    fallbackSupabase = injectedCompat;
+  }
+  if (redis) {
+    injectedRedis = redis;
+    fallbackRedis = createIoredisAdapter(redis);
+  }
+}
+
+export function getRawPgPool() {
+  return injectedPgPool;
+}
+
+export function getRedisClient() {
+  return fallbackRedis || null;
 }
 
 export function getServerSupabase() {
-  if (cachedSupabase !== undefined) return cachedSupabase;
-
-  const url =
-    process.env.SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    '';
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    '';
-
-  if (!url || !key) {
-    cachedSupabase = null;
-    return null;
-  }
-
-  cachedSupabase = createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  return cachedSupabase;
+  return injectedCompat || fallbackSupabase || null;
 }
 
 export async function redisGetJson(key) {

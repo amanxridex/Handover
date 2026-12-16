@@ -204,12 +204,17 @@ export class HandoverPushDeliveryService {
 
     if (res.ok) {
       this.metrics.fcmSent += 1;
+      this.logger.info?.(`[push] fcm_sent event=${stringData.eventType || 'unknown'} tokenSuffix=${String(device.push_token).slice(-8)}`);
       return { ok: true };
     }
 
     const errBody = await res.json().catch(() => ({}));
     const fcmErrCode = errBody?.error?.details?.[0]?.errorCode || errBody?.error?.status || '';
-    if (res.status === 404 || fcmErrCode === 'UNREGISTERED' || fcmErrCode === 'INVALID_ARGUMENT') {
+    const shouldRevoke = res.status === 404 || fcmErrCode === 'UNREGISTERED' || fcmErrCode === 'INVALID_ARGUMENT';
+    this.logger.warn?.(
+      `[push] fcm_error status=${res.status} code=${fcmErrCode || 'UNKNOWN'} event=${stringData.eventType || 'unknown'} tokenSuffix=${String(device.push_token).slice(-8)} revoke=${shouldRevoke}`
+    );
+    if (shouldRevoke) {
       await this._revokeDeviceToken(device.push_token);
     }
 
@@ -313,7 +318,12 @@ export class HandoverPushDeliveryService {
        limit 8`,
       [userId]
     );
-    return rows;
+    const seenTokens = new Set();
+    return rows.filter((r) => {
+      if (!r?.push_token || seenTokens.has(r.push_token)) return false;
+      seenTokens.add(r.push_token);
+      return true;
+    });
   }
 
   async _fetchCallPrivacyPrefs(userId) {

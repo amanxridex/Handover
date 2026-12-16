@@ -2,10 +2,14 @@ package com.handover.app.calling;
 
 import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
+import android.provider.Settings;
 import android.telecom.DisconnectCause;
 import android.text.TextUtils;
+import android.util.Log;
 
 import androidx.core.content.ContextCompat;
 
@@ -183,9 +187,35 @@ public class HandoverCallPlugin extends Plugin {
 
     @PluginMethod
     public void registerDevice(PluginCall call) {
+        String cachedFcm = NativeCallStateStore.getFcmToken(getContext());
+        if (!TextUtils.isEmpty(cachedFcm)) {
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("fcmToken", cachedFcm);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            if (!FirebaseApp.getApps(getContext()).isEmpty()) {
+                FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                    JSObject ret = new JSObject();
+                    ret.put("ok", true);
+                    String tok = (task.isSuccessful() && !TextUtils.isEmpty(task.getResult())) ? task.getResult() : "";
+                    if (!TextUtils.isEmpty(tok)) {
+                        NativeCallStateStore.saveFcmToken(getContext(), tok);
+                        notifyPushToken("android", "fcm", tok);
+                    }
+                    ret.put("fcmToken", tok);
+                    call.resolve(ret);
+                });
+                return;
+            }
+        } catch (Throwable e) {
+            Log.w("HandoverCall", "registerDevice getToken failed: " + e.getMessage());
+        }
         JSObject ret = new JSObject();
         ret.put("ok", true);
-        ret.put("fcmToken", NativeCallStateStore.getFcmToken(getContext()));
+        ret.put("fcmToken", "");
         call.resolve(ret);
     }
 
@@ -376,6 +406,63 @@ public class HandoverCallPlugin extends Plugin {
             return;
         }
         requestPermissionForAliases(aliases.toArray(new String[0]), call, "handlePermissionsCallback");
+    }
+
+    @PluginMethod
+    public void getAppVersionInfo(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        try {
+            PackageInfo pkg = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? pkg.getLongVersionCode() : pkg.versionCode;
+            ret.put("versionCode", code);
+            ret.put("versionName", pkg.versionName != null ? pkg.versionName : "1.0.0");
+            ret.put("packageName", pkg.packageName);
+        } catch (Throwable e) {
+            ret.put("versionCode", 0);
+            ret.put("versionName", "1.0.0");
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        JSObject ret = new JSObject();
+        if (TextUtils.isEmpty(url)) {
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("ok", true);
+        } catch (Throwable e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openFullScreenIntentSettings(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                Intent intent = new Intent(
+                        Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:" + getContext().getPackageName())
+                );
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+                ret.put("ok", true);
+                call.resolve(ret);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        ret.put("ok", false);
+        call.resolve(ret);
     }
 
     @PermissionCallback

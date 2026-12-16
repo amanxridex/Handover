@@ -1,6 +1,22 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildTimeLimitedIceServers } from '../../api/rtc/ice-servers.js';
+import { setLocalInfra } from '../../api/_lib/redisCache.js';
+import feedHandler from '../../api/feed.js';
+import chatHandler from '../../api/chat.js';
+import oversHandler from '../../api/overs.js';
+import dealsHandler from '../../api/deals.js';
+import foundersHandler from '../../api/founders.js';
+import profileHandler from '../../api/profile.js';
+import commentsHandler from '../../api/comments.js';
+import avatarHandler from '../../api/avatar.js';
+import invalidateHandler from '../../api/invalidate.js';
+import oversUploadHandler from '../../api/overs-upload.js';
+import { createPgSupabaseCompat } from '../aws/pgSupabaseCompat.js';
+import { readJsonRequestBody, runApiHandler } from '../aws/httpCompat.js';
 import { HandoverMediasoupEngine } from '../media/mediasoupEngine.js';
 import { attachHandoverSignalingServer } from '../signaling/wsServer.js';
 import { startOutboxWorker } from '../event-worker/outboxWorker.js';
@@ -8,21 +24,65 @@ import { HandoverPushDeliveryService } from '../push/pushDeliveryService.js';
 import { HandoverCallController } from '../calls/callController.js';
 import { startCallExpiryWorker } from '../calls/callExpiryWorker.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = path.resolve(__dirname, '..', '..');
+const DIST_DIR = path.join(APP_ROOT, 'dist');
+const UPLOADS_DIR = process.env.UPLOADS_DIR || '/app/uploads';
+
 const PORT = Number(process.env.PORT || 4000);
 const ALLOWED_ORIGINS = (process.env.ALLOWED_WS_ORIGINS || '')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
 
+const MIME_MAP = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.ico': 'image/x-icon',
+  '.apk': 'application/vnd.android.package-archive',
+};
+
+const API_ROUTE_MAP = {
+  '/api/feed': feedHandler,
+  '/api/chat': chatHandler,
+  '/api/overs': oversHandler,
+  '/api/deals': dealsHandler,
+  '/api/founders': foundersHandler,
+  '/api/profile': profileHandler,
+  '/api/comments': commentsHandler,
+  '/api/avatar': avatarHandler,
+  '/api/invalidate': invalidateHandler,
+  '/api/overs-upload': oversUploadHandler,
+};
+
 let pgPool = null;
-if (process.env.DATABASE_URL) {
+let pgCompat = null;
+const dbUrl = process.env.DATABASE_URL || '';
+const isLocalPostgres = Boolean(
+  dbUrl &&
+    (dbUrl.includes('localhost') ||
+      dbUrl.includes('127.0.0.1') ||
+      dbUrl.includes('@postgres:'))
+);
+if (dbUrl) {
   const { Pool } = await import('pg');
-  const isRemoteDb = !process.env.DATABASE_URL.includes('localhost') && !process.env.DATABASE_URL.includes('@postgres:');
   pgPool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 10,
-    ...(isRemoteDb ? { ssl: { rejectUnauthorized: false } } : {}),
+    connectionString: dbUrl,
+    max: 16,
+    ...(!isLocalPostgres ? { ssl: { rejectUnauthorized: false } } : {}),
   });
+  pgCompat = createPgSupabaseCompat(pgPool);
 }
 
 let redisPub = null;
@@ -33,20 +93,60 @@ if (process.env.REDIS_URL) {
   redisSub = new Redis(process.env.REDIS_URL);
 }
 
+setLocalInfra({ pgPool, redis: redisPub });
+
+try {
+  fs.mkdirSync(path.join(UPLOADS_DIR, 'overs'), { recursive: true });
+} catch {
+  // Ignore if read-only in unit checks
+}
+
 async function verifySession(token) {
   if (!token || typeof token !== 'string') return null;
+  const cacheKey = `handover:rtc:sess:${crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex')
+    .slice(0, 24)}`;
+
+  if (redisPub) {
+    try {
+      const cachedUid = await redisPub.get(cacheKey);
+      if (cachedUid) return cachedUid;
+    } catch {
+      // Continue to Postgres verification
+    }
+  }
+
   if (pgPool) {
     try {
       const { rows } = await pgPool.query(
         'select public.verify_session_token($1) as uid',
         [token]
       );
-      return rows[0]?.uid || null;
+      const uid = rows[0]?.uid || null;
+      if (uid && redisPub) {
+        redisPub.set(cacheKey, uid, 'EX', 90).catch(() => {});
+      }
+      return uid;
     } catch {
       return null;
     }
   }
   return crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
+}
+
+function sendJson(res, status, payload) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(payload));
+}
+
+function serveStaticFile(res, filePath, cacheControl = 'public, max-age=31536000, immutable') {
+  const ext = path.extname(filePath).toLowerCase();
+  const ct = MIME_MAP[ext] || 'application/octet-stream';
+  res.setHeader('Content-Type', ct);
+  res.setHeader('Cache-Control', cacheControl);
+  fs.createReadStream(filePath).pipe(res);
 }
 
 const mediaEngine = new HandoverMediasoupEngine({
@@ -67,8 +167,8 @@ const callController = new HandoverCallController({
 
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-session-token');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-session-token, x-file-ext, x-actor-id');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);
@@ -81,18 +181,17 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/health') {
     const mem = process.memoryUsage();
     const activeCalls = await callController.getConcurrentCallCount();
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        status: 'healthy',
-        rssMb: Math.round(mem.rss / 1048576),
-        wsConnections: signaling ? signaling.getMetrics().activeConnections : 0,
-        concurrentCalls: activeCalls,
-        fcmConfigured: pushService.isFcmConfigured(),
-        apnsConfigured: pushService.isApnsConfigured(),
-      })
-    );
+    sendJson(res, 200, {
+      ok: true,
+      status: 'healthy',
+      fullApi: true,
+      localPostgres: isLocalPostgres,
+      rssMb: Math.round(mem.rss / 1048576),
+      wsConnections: signaling ? signaling.getMetrics().activeConnections : 0,
+      concurrentCalls: activeCalls,
+      fcmConfigured: pushService.isFcmConfigured(),
+      apnsConfigured: pushService.isApnsConfigured(),
+    });
     return;
   }
 
@@ -143,17 +242,151 @@ const server = http.createServer(async (req, res) => {
       : String(req.headers['x-session-token'] || '').trim();
     const userId = await verifySession(token);
     if (!userId) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'UNAUTHORIZED' }));
+      sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
       return;
     }
     try {
       const ice = buildTimeLimitedIceServers({ userId });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, ...ice }));
+      sendJson(res, 200, { ok: true, ...ice });
     } catch (err) {
-      res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: err?.message || 'ICE_UNAVAILABLE' }));
+      sendJson(res, 503, { ok: false, error: err?.message || 'ICE_UNAVAILABLE' });
+    }
+    return;
+  }
+
+  // Generic self-hosted PostgreSQL RPC bridge (replaces remote Supabase REST RPC)
+  if (url.pathname.startsWith('/api/rpc/') && req.method === 'POST') {
+    if (!pgCompat) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    const fnName = url.pathname.slice('/api/rpc/'.length).replace(/\/+$/, '');
+    try {
+      const params = await readJsonRequestBody(req, 16 * 1024 * 1024);
+      const result = await pgCompat.rpc(fnName, params);
+      if (result.error) {
+        sendJson(res, 400, result);
+        return;
+      }
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 400, { data: null, error: { message: err?.message || 'RPC_BAD_REQUEST' } });
+    }
+    return;
+  }
+
+  // Direct feedback endpoint
+  if (url.pathname === '/api/feedback' && req.method === 'POST') {
+    if (!pgCompat) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const body = await readJsonRequestBody(req, 32768);
+      const { error } = await pgCompat.from('user_feedback').insert({
+        profile_id: body.profile_id || null,
+        kind: body.kind === 'support' ? 'support' : 'feedback',
+        rating: body.rating || null,
+        message: String(body.message || '').trim(),
+      });
+      sendJson(res, error ? 400 : 200, { ok: !error, error: error?.message });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || 'FEEDBACK_FAILED' });
+    }
+    return;
+  }
+
+  // Direct AWS media upload fallback for Overs videos/thumbnails
+  if (url.pathname === '/api/storage/overs' && (req.method === 'POST' || req.method === 'PUT')) {
+    try {
+      const ext = String(req.headers['x-file-ext'] || url.searchParams.get('ext') || 'mp4')
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '') || 'mp4';
+      const actor = String(req.headers['x-actor-id'] || url.searchParams.get('actorId') || 'creator')
+        .replace(/[^a-zA-Z0-9_-]/g, '') || 'creator';
+      const relKey = `${actor}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+      const absPath = path.join(UPLOADS_DIR, 'overs', relKey);
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > 120 * 1024 * 1024) {
+          sendJson(res, 413, { ok: false, error: 'FILE_TOO_LARGE' });
+          return;
+        }
+        chunks.push(chunk);
+      }
+      fs.writeFileSync(absPath, Buffer.concat(chunks));
+      const host = req.headers['x-forwarded-host'] || req.headers.host || 'rtc.playstax.xyz';
+      const proto = req.headers['x-forwarded-proto'] || 'https';
+      sendJson(res, 200, {
+        ok: true,
+        publicUrl: `${proto}://${host}/media/overs/${relKey}`,
+        persisted: true,
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'UPLOAD_FAILED' });
+    }
+    return;
+  }
+
+  // Serve self-hosted uploaded media with HTTP byte-range support
+  if (url.pathname.startsWith('/media/overs/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const fileName = path.basename(url.pathname.slice('/media/overs/'.length));
+    const absPath = path.join(UPLOADS_DIR, 'overs', fileName);
+    if (!fileName || !fs.existsSync(absPath)) {
+      sendJson(res, 404, { ok: false, error: 'MEDIA_NOT_FOUND' });
+      return;
+    }
+    const stat = fs.statSync(absPath);
+    const ext = path.extname(fileName).toLowerCase();
+    const ct = MIME_MAP[ext] || 'application/octet-stream';
+    const range = req.headers.range;
+    if (range) {
+      const m = range.match(/bytes=(\d+)-(\d*)/);
+      const start = m ? Number(m[1]) : 0;
+      const end = m && m[2] ? Math.min(stat.size - 1, Number(m[2])) : stat.size - 1;
+      if (start >= stat.size || start > end) {
+        res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+        res.end();
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': end - start + 1,
+        'Content-Type': ct,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      if (req.method === 'HEAD') {
+        res.end();
+        return;
+      }
+      fs.createReadStream(absPath, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, {
+      'Accept-Ranges': 'bytes',
+      'Content-Length': stat.size,
+      'Content-Type': ct,
+      'Cache-Control': 'public, max-age=86400',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    fs.createReadStream(absPath).pipe(res);
+    return;
+  }
+
+  const apiHandler = API_ROUTE_MAP[url.pathname];
+  if (apiHandler) {
+    try {
+      await runApiHandler(apiHandler, req, res, url);
+    } catch (err) {
+      if (!res.writableEnded) {
+        sendJson(res, 500, { ok: false, error: err?.message || 'API_ERROR' });
+      }
     }
     return;
   }
@@ -162,13 +395,32 @@ const server = http.createServer(async (req, res) => {
     const handled = await callController.handleRequest(req, res, url);
     if (handled) return;
   } catch (err) {
-    res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: false, error: err?.message || 'INTERNAL_ERROR' }));
+    sendJson(res, 500, { ok: false, error: err?.message || 'INTERNAL_ERROR' });
     return;
   }
 
-  res.writeHead(404, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ ok: false, error: 'NOT_FOUND' }));
+  // Serve built SPA static bundle & /version.json directly from AWS when dist exists
+  if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/') && fs.existsSync(DIST_DIR)) {
+    const cleanRel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+    const candidate = cleanRel ? path.resolve(DIST_DIR, cleanRel) : path.join(DIST_DIR, 'index.html');
+    const isInsideDist = candidate.startsWith(DIST_DIR);
+    if (isInsideDist && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const noCache = cleanRel === 'index.html' || cleanRel === 'version.json' || cleanRel === 'sw.js' || cleanRel === '';
+      serveStaticFile(
+        res,
+        candidate,
+        noCache ? 'no-cache, no-store, must-revalidate' : 'public, max-age=31536000, immutable'
+      );
+      return;
+    }
+    const indexPath = path.join(DIST_DIR, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      serveStaticFile(res, indexPath, 'no-cache, no-store, must-revalidate');
+      return;
+    }
+  }
+
+  sendJson(res, 404, { ok: false, error: 'NOT_FOUND' });
 });
 
 signaling = attachHandoverSignalingServer({
@@ -201,7 +453,7 @@ const callExpiryWorker = startCallExpiryWorker({
 });
 
 server.listen(PORT, () => {
-  console.log(`Handover Self-Hosted RTC & Signaling Server listening on :${PORT}`);
+  console.log(`Handover Self-Hosted RTC, API & Web Server listening on :${PORT} (localPg=${isLocalPostgres})`);
 });
 
 function shutdown() {

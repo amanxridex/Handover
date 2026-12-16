@@ -1,4 +1,9 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  getAwsApiOrigin,
+  isAwsFullApiActive,
+  isSupabaseConfigured,
+  supabase,
+} from '../lib/supabase';
 import {
   invalidateCachePrefix,
   invalidateServerRedisTags,
@@ -398,6 +403,24 @@ export async function updateProfileDetailsInDb(
 
 export async function submitUserFeedback({ profileId, kind, rating, message }) {
   if (!message?.trim()) return { ok: false, error: 'Please write a message' };
+  if (isAwsFullApiActive()) {
+    try {
+      const res = await fetch(`${getAwsApiOrigin()}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profile_id: profileId || null,
+          kind: kind === 'support' ? 'support' : 'feedback',
+          rating: rating || null,
+          message: message.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      return { ok: Boolean(res.ok && json.ok), error: json.error };
+    } catch {
+      return { ok: false, error: 'Network error' };
+    }
+  }
   if (!isSupabaseConfigured || !supabase) {
     return { ok: true, localOnly: true };
   }

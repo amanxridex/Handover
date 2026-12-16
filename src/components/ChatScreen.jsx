@@ -11,7 +11,10 @@ import {
   preloadDirectThreadsMessages,
   sendDirectMessage,
 } from '../services/chatService';
-import { invalidateCachePrefix } from '../services/clientCache';
+import {
+  invalidateCachePrefix,
+  setCachedValue,
+} from '../services/clientCache';
 import { subscribeRealtimeChannel } from '../services/realtimeService';
 import { playNotificationSound } from '../services/soundService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
@@ -110,117 +113,148 @@ export default function ChatScreen({
   const [flyingIds, setFlyingIds] = useState(() => new Set());
   const [isLaunching, setIsLaunching] = useState(false);
 
-  const mergeServerWithLocalMessages = (localMsgs = [], serverMsgs = []) => {
-    const serverIds = new Set(serverMsgs.map((m) => m.id));
-    const unresolvedLocal = (localMsgs || []).filter(
-      (m) => (m.pending || m.failed) && !serverIds.has(m.id)
-    );
-    return unresolvedLocal.length > 0
-      ? [...serverMsgs, ...unresolvedLocal]
-      : serverMsgs;
-  };
+  const activePeerRef = useRef(activePeer);
+  activePeerRef.current = activePeer;
+  const activeThreadIdRef = useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
 
-  const refreshThreads = useCallback(
-    async ({ force = false } = {}) => {
-      const dbThreads = await fetchMyDirectThreads({ force });
-      setLoadingThreads(false);
-      if (!Array.isArray(dbThreads)) return;
-
-      setChats((prev) => {
-        const prevById = new Map(prev.map((p) => [p.id, p]));
-        const dbIds = new Set(dbThreads.map((t) => t.id));
-        const normalizedDb = dbThreads.map((t) => {
-          const existing = prevById.get(t.id);
-          const cachedThread = !existing?.messages?.length
-            ? getCachedDirectMessages(t.id)
-            : null;
-          return {
-            ...t,
-            avatar: t.avatar || avatarDefault,
-            messages: existing?.messages?.length
-              ? existing.messages
-              : cachedThread?.messages || [],
-          };
-        });
-
-        preloadDirectThreadsMessages(dbThreads, 6);
-
-        // Keep unsent activePeer at top if user just navigated via "Message" button
-        const unsentPeer =
-          activePeer?.id && !dbIds.has(activePeer.id)
-            ? prevById.get(activePeer.id) || {
-                id: activePeer.id,
-                shortName:
-                  (activePeer.fullName || activePeer.name || 'Member').split(' ')[0],
-                name: activePeer.fullName || activePeer.name || 'Handover Member',
-                username: activePeer.username || '',
-                time: 'New chat',
-                avatar: activePeer.avatar || avatarDefault,
-                preview: 'Start a conversation',
-                isDbThread: true,
-                messages: [],
-              }
-            : null;
-
-        return unsentPeer ? [unsentPeer, ...normalizedDb] : normalizedDb;
+  const mergeServerWithLocalMessages = useCallback((localMsgs = [], serverMsgs = []) => {
+    const safeServer = Array.isArray(serverMsgs) ? serverMsgs : [];
+    const safeLocal = Array.isArray(localMsgs) ? localMsgs : [];
+    const nowMs = Date.now();
+    const serverIds = new Set(safeServer.map((m) => m.id));
+    const recentUnmatched = safeLocal.filter((m) => {
+      if (!m || serverIds.has(m.id)) return false;
+      const isTransient = Boolean(m.pending || m.failed);
+      const localTs = m.createdAt ? Date.parse(m.createdAt) : (m.localTs || 0);
+      const isVeryRecent = localTs > 0 && nowMs - localTs < 120000;
+      if (!isTransient && !isVeryRecent) return false;
+      // Avoid duplicate bubble when server returns the persisted DB row for a recent WS/optimistic message
+      const dupByContent = safeServer.some((sm) => {
+        if (sm.from !== m.from || sm.text !== m.text) return false;
+        const smTs = sm.createdAt ? Date.parse(sm.createdAt) : nowMs;
+        return Math.abs(smTs - (localTs || nowMs)) < 45000;
       });
-    },
-    [activePeer]
-  );
+      return !dupByContent;
+    });
+    if (recentUnmatched.length === 0) return safeServer;
+    const combined = [...safeServer, ...recentUnmatched];
+    combined.sort((a, b) => {
+      const ta = a.createdAt ? Date.parse(a.createdAt) : (a.localTs || 0);
+      const tb = b.createdAt ? Date.parse(b.createdAt) : (b.localTs || 0);
+      return ta - tb;
+    });
+    return combined;
+  }, []);
 
-  const loadActiveMessages = useCallback(
-    async ({ force = false } = {}) => {
-      if (!activeThreadId || !isUuid(activeThreadId)) return;
-      const res = await fetchDirectMessages(activeThreadId, { force });
-      if (!res) return;
+  const refreshThreads = useCallback(async ({ force = false } = {}) => {
+    const dbThreads = await fetchMyDirectThreads({ force });
+    setLoadingThreads(false);
+    if (!Array.isArray(dbThreads)) return;
 
-      setChats((prev) => {
-        const exists = prev.some((c) => c.id === activeThreadId);
-        const peerName =
-          res.peer?.name ||
-          activePeer?.fullName ||
-          activePeer?.name ||
-          'Handover Member';
-        const lastMsg =
-          res.messages.length > 0
-            ? res.messages[res.messages.length - 1]
-            : null;
+    const openThreadId = activeThreadIdRef.current;
+    const peerHint = activePeerRef.current;
 
-        if (!exists) {
+    setChats((prev) => {
+      const prevById = new Map(prev.map((p) => [p.id, p]));
+      const dbIds = new Set(dbThreads.map((t) => t.id));
+      const normalizedDb = dbThreads.map((t) => {
+        const existing = prevById.get(t.id);
+        const cachedThread = getCachedDirectMessages(t.id);
+        const mergedMessages = existing?.messages?.length
+          ? mergeServerWithLocalMessages(existing.messages, cachedThread?.messages || [])
+          : cachedThread?.messages || [];
+        return {
+          ...t,
+          avatar: t.avatar || avatarDefault,
+          messages: mergedMessages,
+        };
+      });
+
+      preloadDirectThreadsMessages(dbThreads, 6);
+
+      // Always preserve an open thread in state even if activePeer wasn't passed or DB poll lagged
+      if (openThreadId && isUuid(openThreadId) && !dbIds.has(openThreadId)) {
+        const preserved = prevById.get(openThreadId);
+        if (preserved) {
+          return [preserved, ...normalizedDb];
+        }
+        if (peerHint?.id === openThreadId) {
           return [
             {
-              id: activeThreadId,
-              shortName: peerName.split(' ')[0] || peerName,
-              name: peerName,
-              username: res.peer?.username || activePeer?.username || '',
-              avatar: res.peer?.avatar || activePeer?.avatar || avatarDefault,
-              time: lastMsg?.time || 'New chat',
-              preview: lastMsg?.text || 'Start a conversation',
+              id: peerHint.id,
+              shortName:
+                (peerHint.fullName || peerHint.name || 'Member').split(' ')[0],
+              name: peerHint.fullName || peerHint.name || 'Handover Member',
+              username: peerHint.username || '',
+              time: 'New chat',
+              avatar: peerHint.avatar || avatarDefault,
+              preview: 'Start a conversation',
               isDbThread: true,
-              messages: res.messages,
+              messages: [],
             },
-            ...prev,
+            ...normalizedDb,
           ];
         }
+      }
 
-        return prev.map((c) =>
-          c.id === activeThreadId
-            ? {
-                ...c,
-                name: res.peer?.name || c.name,
-                shortName: res.peer?.shortName || c.shortName,
-                username: res.peer?.username || c.username || '',
-                avatar: res.peer?.avatar || c.avatar || avatarDefault,
-                preview: lastMsg?.text || c.preview,
-                time: lastMsg?.time || c.time,
-                messages: mergeServerWithLocalMessages(c.messages, res.messages),
-              }
-            : c
-        );
+      return normalizedDb;
+    });
+  }, [mergeServerWithLocalMessages]);
+
+  const loadActiveMessages = useCallback(async ({ force = false } = {}) => {
+    const targetId = activeThreadIdRef.current;
+    const peerHint = activePeerRef.current;
+    if (!targetId || !isUuid(targetId)) return;
+    const res = await fetchDirectMessages(targetId, { force });
+    if (!res) return;
+
+    setChats((prev) => {
+      const exists = prev.some((c) => c.id === targetId);
+      const peerName =
+        res.peer?.name ||
+        peerHint?.fullName ||
+        peerHint?.name ||
+        'Handover Member';
+      const lastMsg =
+        res.messages.length > 0
+          ? res.messages[res.messages.length - 1]
+          : null;
+
+      if (!exists) {
+        return [
+          {
+            id: targetId,
+            shortName: peerName.split(' ')[0] || peerName,
+            name: peerName,
+            username: res.peer?.username || peerHint?.username || '',
+            avatar: res.peer?.avatar || peerHint?.avatar || avatarDefault,
+            time: lastMsg?.time || 'New chat',
+            preview: lastMsg?.text || 'Start a conversation',
+            isDbThread: true,
+            messages: res.messages,
+          },
+          ...prev,
+        ];
+      }
+
+      return prev.map((c) => {
+        if (c.id !== targetId) return c;
+        const merged = mergeServerWithLocalMessages(c.messages, res.messages);
+        const mergedLast = merged.length > 0 ? merged[merged.length - 1] : null;
+        return {
+          ...c,
+          name: res.peer?.name || c.name,
+          shortName: res.peer?.shortName || c.shortName,
+          username: res.peer?.username || c.username || '',
+          avatar: res.peer?.avatar || c.avatar || avatarDefault,
+          preview: mergedLast?.text || c.preview,
+          time: mergedLast?.time || c.time,
+          messages: merged,
+        };
       });
-    },
-    [activeThreadId, activePeer]
-  );
+    });
+  }, [mergeServerWithLocalMessages]);
 
   // Initial load + DB sync when user switches or peer opens
   useEffect(() => {
@@ -283,11 +317,14 @@ export default function ChatScreen({
         return;
       }
 
+      const nowIso = payload.createdAt || new Date().toISOString();
       const incomingMsg = {
         id: payload.id,
         from: 'them',
         text: payload.text,
-        time: formatMessageTime(payload.createdAt),
+        createdAt: nowIso,
+        localTs: Date.now(),
+        time: formatMessageTime(nowIso),
         isIncoming: true,
       };
 
@@ -299,20 +336,22 @@ export default function ChatScreen({
         senderKnown = existsThread;
         if (!existsThread) {
           const senderName = payload.senderName || 'Handover Member';
-          return [
-            {
-              id: payload.senderId,
-              shortName: senderName.split(' ')[0] || senderName,
-              name: senderName,
-              username: '',
-              avatar: payload.senderAvatar || avatarDefault,
-              time: 'Just Now',
-              preview: payload.text,
-              isDbThread: true,
-              messages: [incomingMsg],
-            },
-            ...prev,
-          ];
+          const newThread = {
+            id: payload.senderId,
+            shortName: senderName.split(' ')[0] || senderName,
+            name: senderName,
+            username: '',
+            avatar: payload.senderAvatar || avatarDefault,
+            time: 'Just Now',
+            preview: payload.text,
+            isDbThread: true,
+            messages: [incomingMsg],
+          };
+          setCachedValue(`chat:thread:${payload.senderId}`, {
+            peer: newThread,
+            messages: [incomingMsg],
+          });
+          return [newThread, ...prev];
         }
 
         const mapped = prev.map((c) => {
@@ -326,18 +365,27 @@ export default function ChatScreen({
             c.messages.some((m) => m.id === payload.clientTempId)
           ) {
             isNewMessage = false;
-            return {
-              ...c,
-              messages: c.messages.map((m) =>
-                m.id === payload.clientTempId ? { ...m, id: payload.id } : m
-              ),
-            };
+            const replaced = c.messages.map((m) =>
+              m.id === payload.clientTempId
+                ? { ...m, id: payload.id, createdAt: nowIso }
+                : m
+            );
+            setCachedValue(`chat:thread:${payload.senderId}`, {
+              peer: c,
+              messages: replaced,
+            });
+            return { ...c, messages: replaced };
           }
+          const nextMsgs = [...c.messages, incomingMsg];
+          setCachedValue(`chat:thread:${payload.senderId}`, {
+            peer: c,
+            messages: nextMsgs,
+          });
           return {
             ...c,
             time: 'Just Now',
             preview: payload.text,
-            messages: [...c.messages, incomingMsg],
+            messages: nextMsgs,
           };
         });
         const updatedTarget = mapped.find((c) => c.id === payload.senderId);
@@ -498,6 +546,8 @@ export default function ChatScreen({
                   clientKey: tempId,
                   from: 'me',
                   text,
+                  createdAt: new Date().toISOString(),
+                  localTs: Date.now(),
                   time: nowTime,
                   pending: true,
                   failed: false,

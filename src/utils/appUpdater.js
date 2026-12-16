@@ -6,9 +6,16 @@ let reloadScheduled = false;
 
 async function forceCleanReload() {
   if (reloadScheduled) return true;
-  // Never interrupt an active call or live audio room for an OTA reload
+  // Never interrupt an active call, live audio room, or active chat composer for a web OTA reload
   const activeType = persistentAudioSessionManager.getState()?.sessionType;
   if (activeType && activeType !== SESSION_TYPES.NONE) {
+    return false;
+  }
+  if (typeof window !== 'undefined' && window.location?.pathname?.startsWith('/chat/')) {
+    return false;
+  }
+  const activeTag = typeof document !== 'undefined' ? document.activeElement?.tagName : '';
+  if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
     return false;
   }
   reloadScheduled = true;
@@ -82,4 +89,29 @@ export async function checkAndApplyAppUpdate() {
   }
 
   return false;
+}
+
+export async function checkNativeApkOtaUpdate(currentVersionCode = 0) {
+  if (typeof window === 'undefined' || !isNativePlatform()) return null;
+  try {
+    const res = await fetch(`/version.json?t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: { 'Cache-Control': 'no-cache' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const latestCode = Number(data?.latestApkVersionCode || 0);
+    const localCode = Number(currentVersionCode || 0);
+    if (latestCode > 0 && localCode > 0 && latestCode > localCode && data?.apkUrl) {
+      return {
+        updateAvailable: true,
+        latestVersionCode: latestCode,
+        latestVersionName: String(data.latestApkVersionName || ''),
+        apkUrl: String(data.apkUrl),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

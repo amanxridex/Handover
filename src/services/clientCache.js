@@ -1,3 +1,5 @@
+import { resolveAwsEndpointUrl } from '../lib/supabase';
+
 const memoryCache = new Map();
 const inFlightRequests = new Map();
 
@@ -139,7 +141,8 @@ export async function fetchRedisEndpoint(
 
   try {
     const sep = path.includes('?') ? '&' : '?';
-    const url = force ? `${path}${sep}refresh=1` : path;
+    const rawPath = force ? `${path}${sep}refresh=1` : path;
+    const url = resolveAwsEndpointUrl(rawPath);
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
       cache: force ? 'no-store' : 'default',
@@ -170,7 +173,7 @@ export function invalidateServerRedisTags(tags = []) {
 
   try {
     Promise.resolve(
-      fetch('/api/invalidate', {
+      fetch(resolveAwsEndpointUrl('/api/invalidate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tags }),

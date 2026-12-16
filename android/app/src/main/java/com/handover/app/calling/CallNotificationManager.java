@@ -24,7 +24,7 @@ import com.handover.app.R;
  * permission fallback, ongoing call fallback notifications, and message/activity channels.
  */
 public final class CallNotificationManager {
-    public static final String CHANNEL_INCOMING_CALLS = "handover_incoming_calls_v1";
+    public static final String CHANNEL_INCOMING_CALLS = "handover_incoming_calls_v2";
     public static final String CHANNEL_ONGOING_CALLS = "handover_ongoing_calls_v1";
     public static final String CHANNEL_MESSAGES = "handover_messages_v1";
     public static final int INCOMING_NOTIFICATION_ID = 44001;
@@ -48,6 +48,7 @@ public final class CallNotificationManager {
                 incoming.setDescription("High-priority incoming Handover voice calls");
                 incoming.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 incoming.enableVibration(true);
+                incoming.setBypassDnd(true);
                 incoming.setSound(
                         ringUri,
                         new AudioAttributes.Builder()
@@ -157,13 +158,10 @@ public final class CallNotificationManager {
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setTimeoutAfter(Math.max(1L, NativeCallStateStore.remainingRingMs(context)))
-                .setContentIntent(fullScreenPending);
+                .setContentIntent(fullScreenPending)
+                .setFullScreenIntent(fullScreenPending, true);
 
-        if (hasFullScreen) {
-            builder.setFullScreenIntent(fullScreenPending, true);
-        }
-
-        if (preferCallStyle && hasFullScreen) {
+        if (preferCallStyle) {
             try {
                 Person caller = new Person.Builder().setName(safeName).setImportant(true).build();
                 builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, declinePending, acceptPending));

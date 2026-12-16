@@ -1,5 +1,5 @@
-# Lightweight Production Stack for AWS Lightsail (2 GB RAM / 2 vCPUs / Ubuntu 24.04)
-# Connects to existing Supabase PostgreSQL & Auth (no separate Postgres container)
+# Self-Hosted Production Stack for AWS Lightsail (2 GB RAM / 2 vCPUs / Ubuntu 24.04)
+# Runs PostgreSQL 16 + Redis 7 + Coturn + Handover API/Web/RTC Server + Nginx completely on AWS
 
 x-logging: &default-logging
   driver: json-file
@@ -8,6 +8,37 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-handover}
+      POSTGRES_USER: ${POSTGRES_USER:-handover}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-handover_local_pass}
+      PGPORT: 5432
+    command:
+      - postgres
+      - -c
+      - listen_addresses=127.0.0.1
+      - -c
+      - max_connections=45
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - effective_cache_size=256MB
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    mem_limit: 256m
+    logging: *default-logging
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER:-handover} -d ${POSTGRES_DB:-handover}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -16,7 +47,7 @@ services:
     volumes:
       - ./infrastructure/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - redis_data:/data
-    mem_limit: 192m
+    mem_limit: 160m
     logging: *default-logging
     healthcheck:
       test: ['CMD', 'redis-cli', '-h', '127.0.0.1', '-a', '${REDIS_PASSWORD}', 'ping']
@@ -36,7 +67,7 @@ services:
       - ./infrastructure/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
       - /etc/letsencrypt/live/${RTC_DOMAIN}:/etc/coturn/certs:ro
       - /etc/letsencrypt/archive:/etc/letsencrypt/archive:ro
-    mem_limit: 256m
+    mem_limit: 192m
     logging: *default-logging
 
   rtc-server:
@@ -46,14 +77,17 @@ services:
     restart: unless-stopped
     network_mode: host
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     environment:
       NODE_ENV: production
-      NODE_OPTIONS: "--max-old-space-size=640"
+      NODE_OPTIONS: "--max-old-space-size=512"
       PORT: 4000
-      DATABASE_URL: ${SUPABASE_DATABASE_URL}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-handover}:${POSTGRES_PASSWORD:-handover_local_pass}@127.0.0.1:5432/${POSTGRES_DB:-handover}}
       REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379
+      UPLOADS_DIR: /app/uploads
       TURN_SHARED_SECRET: ${TURN_SHARED_SECRET}
       STUN_DOMAIN: ${STUN_DOMAIN}
       TURN_DOMAIN: ${TURN_DOMAIN}
@@ -67,6 +101,11 @@ services:
       CALL_RING_TIMEOUT_SECONDS: ${CALL_RING_TIMEOUT_SECONDS:-30}
       CALL_RECONNECT_TIMEOUT_SECONDS: ${CALL_RECONNECT_TIMEOUT_SECONDS:-25}
       MAX_CONCURRENT_PRIVATE_CALLS: ${MAX_CONCURRENT_PRIVATE_CALLS:-50}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       APNS_TEAM_ID: ${APNS_TEAM_ID:-}
@@ -76,6 +115,7 @@ services:
       APNS_ENVIRONMENT: ${APNS_ENVIRONMENT:-production}
     volumes:
       - ./secrets:/app/secrets:ro
+      - uploads_data:/app/uploads
     mem_limit: 768m
     logging: *default-logging
     healthcheck:
@@ -95,8 +135,10 @@ services:
       - /etc/letsencrypt/live/${RTC_DOMAIN}:/etc/letsencrypt/live/rtc:ro
       - /etc/letsencrypt/archive:/etc/letsencrypt/archive:ro
       - /var/www/certbot:/var/www/certbot:ro
-    mem_limit: 128m
+    mem_limit: 96m
     logging: *default-logging
 
 volumes:
+  pg_data:
   redis_data:
+  uploads_data:

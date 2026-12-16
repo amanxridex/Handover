@@ -58,7 +58,7 @@ export function getRtcApiBase() {
 
 async function callBackendApi(
   path,
-  { method = 'GET', body = undefined, token, timeoutMs = 7500 } = {}
+  { method = 'GET', body = undefined, token, timeoutMs = 12000 } = {}
 ) {
   const base = getRtcApiBase();
   const url = base ? `${base}${path}` : null;
@@ -424,10 +424,16 @@ export async function fetchVoiceCallHistory({ filter = 'all', limit = 30, offset
   return Array.isArray(data?.items) ? data.items : [];
 }
 
-export async function registerDevicePushToken({ platform, pushToken, pushTokenType, appVersion = '1.0', notificationsEnabled = true }) {
+let lastRegisteredPushKey = '';
+
+export async function registerDevicePushToken({ platform, pushToken, pushTokenType, appVersion = '1.0.2', notificationsEnabled = true }) {
   const token = getStoredSessionToken();
   if (!token || !pushToken) return { ok: false };
   const installationId = getInstallationId();
+  const dedupKey = `${installationId}:${platform}:${pushTokenType}:${pushToken}`;
+  if (lastRegisteredPushKey === dedupKey) {
+    return { ok: true, deduplicated: true };
+  }
 
   const apiRes = await callBackendApi('/api/devices/register', {
     method: 'POST',
@@ -441,7 +447,10 @@ export async function registerDevicePushToken({ platform, pushToken, pushTokenTy
       notificationsEnabled,
     },
   });
-  if (apiRes) return apiRes;
+  if (apiRes) {
+    if (apiRes.ok) lastRegisteredPushKey = dedupKey;
+    return apiRes;
+  }
 
   if (!isSupabaseConfigured || !supabase) return { ok: false };
   const { data } = await supabase.rpc('register_user_device', {
@@ -453,6 +462,7 @@ export async function registerDevicePushToken({ platform, pushToken, pushTokenTy
     p_app_version: appVersion,
     p_notifications_enabled: notificationsEnabled,
   });
+  if (data?.ok) lastRegisteredPushKey = dedupKey;
   return data || { ok: false };
 }
 
@@ -614,7 +624,11 @@ export function startCallEngineLifecycle({
     }
     const ver = Number(call.state_version || 1);
     if (!Number.isFinite(ver) || ver < version) return false;
-    if (ringing && Date.parse(call.expires_at) <= Date.now()) {
+    const rawRemainingMs = Number(call.remaining_ms);
+    const computedRemainingMs = Number.isFinite(rawRemainingMs)
+      ? rawRemainingMs
+      : Date.parse(call.expires_at) - Date.now();
+    if (ringing && Number.isFinite(computedRemainingMs) && computedRemainingMs <= 0) {
       forget(callId);
       return false;
     }
@@ -634,8 +648,8 @@ export function startCallEngineLifecycle({
     version = ver;
     hasLiveCall = !terminal;
     clearTimeout(expiryTimer);
-    if (ringing && !answering.has(callId) && Number.isFinite(Date.parse(call.expires_at))) {
-      expiryTimer = setTimeout(() => forget(callId), Date.parse(call.expires_at) - Date.now());
+    if (ringing && !answering.has(callId) && Number.isFinite(computedRemainingMs)) {
+      expiryTimer = setTimeout(() => forget(callId), Math.max(0, computedRemainingMs));
     }
     if (source === 'dial' && ringing) callNativeBridge.startOutgoingCall(call).catch(() => {});
     if (source === 'answer' && !terminal) callNativeBridge.acceptCall(callId, call.caller_name).catch(() => {});

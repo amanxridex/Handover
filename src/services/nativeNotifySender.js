@@ -1,4 +1,4 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isAwsFullApiActive, isSupabaseConfigured, supabase } from '../lib/supabase';
 
 const PROMPT_STATE_KEY = 'handover_notif_prompt_v1';
 const SESSION_TOKEN_KEY = 'handover_session_token_v1';
@@ -356,23 +356,25 @@ export function sendPriorityPushToRecipient({
   const safeUrl = String(url || '/notifications');
   const safeTag = String(tag || `handover-${Date.now()}`);
 
-  try {
-    Promise.resolve(
-      supabase.functions.invoke('send-push', {
-        body: {
-          sessionToken,
-          recipientId,
-          kind,
-          title: safeTitle,
-          body: safeBody,
-          url: safeUrl,
-          tag: safeTag,
-          icon: safeIcon,
-        },
-      })
-    ).catch(() => {});
-  } catch {
-    // Non-blocking background push
+  if (!isAwsFullApiActive() && supabase?.functions) {
+    try {
+      Promise.resolve(
+        supabase.functions.invoke('send-push', {
+          body: {
+            sessionToken,
+            recipientId,
+            kind,
+            title: safeTitle,
+            body: safeBody,
+            url: safeUrl,
+            tag: safeTag,
+            icon: safeIcon,
+          },
+        })
+      ).catch(() => {});
+    } catch {
+      // Non-blocking background push
+    }
   }
 
   // Native Android FCM relay via AWS Lightsail push service for closed-app DM/activity alerts

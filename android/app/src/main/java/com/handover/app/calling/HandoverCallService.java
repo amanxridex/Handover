@@ -35,6 +35,8 @@ public class HandoverCallService extends Service {
     public static final String EXTRA_MUTED = "muted";
 
     private static volatile NativeAudioManager audioManagerInstance;
+    private static volatile NativeAudioManager fallbackRingAudio;
+    private static final android.os.Handler FALLBACK_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
     private static volatile String activeCallId = "";
     private static volatile boolean running = false;
     private static volatile boolean micTypeActive = false;
@@ -110,10 +112,36 @@ public class HandoverCallService extends Service {
         }
     }
 
+    private static void startFallbackIncomingRing(Context ctx, String callId) {
+        Context app = ctx.getApplicationContext();
+        stopFallbackIncomingRing();
+        try {
+            fallbackRingAudio = new NativeAudioManager(app);
+            fallbackRingAudio.startIncomingRingtoneAndVibration();
+            long delayMs = Math.max(5000L, NativeCallStateStore.remainingRingMs(app));
+            FALLBACK_HANDLER.postDelayed(() -> {
+                if (!activePhase && NativeCallStateStore.matches(app, callId)) {
+                    stopFallbackIncomingRing();
+                }
+            }, delayMs);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void stopFallbackIncomingRing() {
+        FALLBACK_HANDLER.removeCallbacksAndMessages(null);
+        if (fallbackRingAudio != null) {
+            try {
+                fallbackRingAudio.stopRingtoneAndVibration();
+            } catch (Throwable ignored) {}
+            fallbackRingAudio = null;
+        }
+    }
+
     public static void stopService(Context ctx) {
         running = false;
         micTypeActive = false;
         activePhase = false;
+        stopFallbackIncomingRing();
         CallNotificationManager.dismissAllCallNotifications(ctx);
         if (audioManagerInstance != null) {
             try {
@@ -135,11 +163,13 @@ public class HandoverCallService extends Service {
         } catch (Throwable e) {
             running = false;
             if (CMD_INCOMING.equals(intent.getAction())) {
+                String callId = intent.getStringExtra(EXTRA_CALL_ID);
                 CallNotificationManager.showIncomingCallNotification(
                         ctx,
-                        intent.getStringExtra(EXTRA_CALL_ID),
+                        callId,
                         intent.getStringExtra(EXTRA_PEER_NAME)
                 );
+                startFallbackIncomingRing(ctx, callId);
             }
         }
     }
@@ -192,8 +222,10 @@ public class HandoverCallService extends Service {
             startForegroundWithTypes(CallNotificationManager.INCOMING_NOTIFICATION_ID, notif, false, fallbackNotif);
             if (!running) {
                 CallNotificationManager.showIncomingCallNotification(this, callId, peerName);
+                startFallbackIncomingRing(this, callId);
                 return START_NOT_STICKY;
             }
+            stopFallbackIncomingRing();
             scheduleRingTimeout(callId);
             try {
                 audioManagerInstance.startIncomingRingtoneAndVibration();
@@ -203,6 +235,7 @@ public class HandoverCallService extends Service {
 
         if (CMD_OUTGOING.equals(action)) {
             activePhase = false;
+            stopFallbackIncomingRing();
             Notification notif = CallNotificationManager.buildOngoingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildFallbackOngoingCallNotification(this, activeCallId, peerName, true);
             startForegroundWithTypes(CallNotificationManager.ONGOING_NOTIFICATION_ID, notif, true, fallbackNotif);
@@ -217,6 +250,7 @@ public class HandoverCallService extends Service {
 
         if (CMD_ACTIVE.equals(action)) {
             activePhase = true;
+            stopFallbackIncomingRing();
             CallNotificationManager.dismissIncomingNotification(this);
             Notification notif = AudioSessionNotificationManager.buildOngoingCallNotification(
                     this, activeCallId, peerName, false, "ACTIVE", System.currentTimeMillis()
@@ -336,6 +370,7 @@ public class HandoverCallService extends Service {
         running = false;
         micTypeActive = false;
         activePhase = false;
+        stopFallbackIncomingRing();
         releaseCpuWakeLock();
         if (audioManagerInstance != null) {
             try {

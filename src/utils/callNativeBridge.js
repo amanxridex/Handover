@@ -117,6 +117,18 @@ export const callNativeBridge = {
     return safeInvoke('requestCallPermissions', {}, { ok: true });
   },
 
+  getAppVersionInfo() {
+    return safeInvoke('getAppVersionInfo', {}, { ok: true, versionCode: 0, versionName: 'web' });
+  },
+
+  openExternalUrl(url) {
+    return safeInvoke('openExternalUrl', { url: String(url || '') }, { ok: false });
+  },
+
+  openFullScreenIntentSettings() {
+    return safeInvoke('openFullScreenIntentSettings', {}, { ok: false });
+  },
+
   addListener(eventName, callback) {
     if (!isNative() || typeof callback !== 'function') {
       return Promise.resolve({ remove: () => {} });

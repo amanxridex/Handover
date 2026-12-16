@@ -1,4 +1,4 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured, resolveAwsEndpointUrl, supabase } from '../lib/supabase';
 import {
   fetchRedisEndpoint,
   getCachedValue,
@@ -134,7 +134,7 @@ export async function fetchMyLikedOvers(overIds = [], profileId = null) {
 
 async function tryUploadToR2(file, actorId) {
   try {
-    const presignRes = await fetch('/api/overs-upload', {
+    const presignRes = await fetch(resolveAwsEndpointUrl('/api/overs-upload'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -167,8 +167,32 @@ export async function uploadOverMedia(file, actorId = 'guest') {
   const r2Result = await tryUploadToR2(file, actorId);
   if (r2Result) return r2Result;
 
+  // Direct AWS Lightsail persistent media upload
+  if (typeof window !== 'undefined' && import.meta.env.PROD) {
+    try {
+      const ext = (file.name?.split('.').pop() || (file.type?.startsWith('video/') ? 'mp4' : 'jpg')).toLowerCase();
+      const uploadRes = await fetch(resolveAwsEndpointUrl('/api/storage/overs'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'x-file-ext': ext,
+          'x-actor-id': String(actorId || 'creator'),
+        },
+        body: file,
+      });
+      if (uploadRes.ok) {
+        const upJson = await uploadRes.json().catch(() => null);
+        if (upJson?.ok && upJson.publicUrl) {
+          return { publicUrl: upJson.publicUrl, persisted: true };
+        }
+      }
+    } catch {
+      // Fall back to storage below
+    }
+  }
+
   const fallbackUrl = URL.createObjectURL(file);
-  if (!isSupabaseConfigured || !supabase) {
+  if (!isSupabaseConfigured || !supabase || !supabase.storage) {
     return { publicUrl: fallbackUrl, persisted: false };
   }
 

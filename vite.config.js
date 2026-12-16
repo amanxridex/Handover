@@ -21,7 +21,18 @@ function handoverPwaPlugin() {
 
       fs.writeFileSync(
         path.join(outDir, 'version.json'),
-        JSON.stringify({ version: BUILD_VERSION }, null, 2),
+        JSON.stringify(
+          {
+            version: BUILD_VERSION,
+            webVersion: BUILD_VERSION,
+            latestApkVersionCode: 3,
+            latestApkVersionName: '1.0.2',
+            minApkVersionCode: 3,
+            apkUrl: 'https://playstax.xyz/Handover.apk',
+          },
+          null,
+          2
+        ),
         'utf8'
       );
 

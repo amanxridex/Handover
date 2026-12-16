@@ -193,11 +193,15 @@ export class HandoverCallController {
       const originRoomId = body.originRoomId && UUID_RE.test(String(body.originRoomId)) ? String(body.originRoomId) : null;
       const idempotencyKey = body.idempotencyKey ? String(body.idempotencyKey) : null;
 
+      const startedAt = Date.now();
       const { rows } = await this.pgPool.query(
         'select public.initiate_voice_call($1, $2, $3, $4, $5, $6) as res',
         [token, receiverId, originType, originRoomId, this.ringTimeoutSeconds, idempotencyKey]
       );
       const out = rows[0]?.res || { ok: false, error: 'INITIATE_FAILED' };
+      console.info(
+        `[calls] initiate caller=${userId} receiver=${receiverId} ok=${Boolean(out.ok)} err=${out.error || 'none'} callId=${out.call?.id || 'none'} ms=${Date.now() - startedAt}`
+      );
 
       if (!out.ok) {
         if (out.error === 'USER_BUSY') {

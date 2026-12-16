@@ -101,6 +101,7 @@ import {
   transitionVoiceCall,
   unregisterDeviceOnLogout,
 } from './services/callEngine';
+import { checkNativeApkOtaUpdate } from './utils/appUpdater';
 import { triggerLightHaptic } from './utils/nativeBridge';
 
 const TABS = [
@@ -329,6 +330,7 @@ export default function App() {
   const [callMinimized, setCallMinimized] = useState(false);
   const [callTerminalText, setCallTerminalText] = useState('');
   const [callNoticeToast, setCallNoticeToast] = useState('');
+  const [apkOtaUpdate, setApkOtaUpdate] = useState(null);
   const callTerminalTimerRef = useRef(null);
   const pendingDial = useRef(null);
   const callEngine = useRef(null);
@@ -823,6 +825,15 @@ export default function App() {
       onToast: showCallToast,
     });
     persistentAudioSessionManager.initialize(profileId).catch(() => {});
+    if (callNativeBridge.isSupported()) {
+      callNativeBridge.getAppVersionInfo().then((info) => {
+        if (info?.versionCode) {
+          checkNativeApkOtaUpdate(info.versionCode).then((upd) => {
+            if (upd?.updateAvailable) setApkOtaUpdate(upd);
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+    }
     return undefined;
   }, [profileId, flowStep, showCallToast]);
 
@@ -2296,6 +2307,75 @@ export default function App() {
               />
             </div>
           </ErrorBoundary>
+        )}
+
+        {apkOtaUpdate && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              bottom: 78,
+              left: 14,
+              right: 14,
+              zIndex: 998,
+              background: '#0b2875',
+              color: '#fff',
+              borderRadius: 16,
+              padding: '10px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              boxShadow: '0 10px 26px rgba(0,0,0,0.38)',
+              border: '1px solid rgba(255,255,255,0.18)',
+            }}
+          >
+            <div style={{ fontSize: 13, lineHeight: 1.3 }}>
+              <strong style={{ display: 'block' }}>
+                Handover {apkOtaUpdate.latestVersionName} Update Ready
+              </strong>
+              <span style={{ opacity: 0.85, fontSize: 12 }}>
+                Install for incoming call ring &amp; stability fixes
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  callNativeBridge.openExternalUrl(apkOtaUpdate.apkUrl).catch(() => {
+                    window.open(apkOtaUpdate.apkUrl, '_blank', 'noopener,noreferrer');
+                  });
+                }}
+                style={{
+                  background: '#ffffff',
+                  color: '#0052FF',
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '7px 14px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Update
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss update banner"
+                onClick={() => setApkOtaUpdate(null)}
+                style={{
+                  background: 'transparent',
+                  color: 'rgba(255,255,255,0.75)',
+                  border: 'none',
+                  fontSize: 16,
+                  padding: '2px 4px',
+                  cursor: 'pointer',
+                }}
+              >
+                ×
+              </button>
+            </div>
+          </div>
         )}
 
         {callNoticeToast && (

@@ -3,6 +3,7 @@ package com.handover.app.calling;
 import android.content.Intent;
 import android.telecom.DisconnectCause;
 import android.text.TextUtils;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 
@@ -109,9 +110,11 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
         }
 
         if ("call.incoming".equals(eventType)) {
-            // Never ring an expired call after delayed push delivery
+            Log.i("HandoverFCM", "Incoming call FCM received callId=" + callId);
+            // Allow 15s clock skew tolerance against server UTC before skipping old call push
             long expiresAtMs = parseIsoToEpochMs(data.get("expiresAt"));
-            if (expiresAtMs > 0 && System.currentTimeMillis() >= expiresAtMs) {
+            if (expiresAtMs > 0 && System.currentTimeMillis() > expiresAtMs + 15_000L) {
+                Log.w("HandoverFCM", "Skipping expired incoming callId=" + callId);
                 return;
             }
 

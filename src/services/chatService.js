@@ -1,4 +1,8 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  isSupabaseConfigured,
+  resolveAwsEndpointUrl,
+  supabase,
+} from '../lib/supabase';
 import {
   getCachedValue,
   invalidateCachePrefix,
@@ -104,7 +108,7 @@ function mapDirectMessagesPayload(data) {
   return { peer, messages };
 }
 
-async function fetchChatApi(path, token, { force = false, timeoutMs = 3500 } = {}) {
+async function fetchChatApi(path, token, { force = false, timeoutMs = 6000 } = {}) {
   if (!import.meta.env.PROD || typeof window === 'undefined' || !token) {
     return null;
   }
@@ -115,7 +119,8 @@ async function fetchChatApi(path, token, { force = false, timeoutMs = 3500 } = {
     : null;
   try {
     const sep = path.includes('?') ? '&' : '?';
-    const url = force ? `${path}${sep}refresh=1` : path;
+    const rawPath = force ? `${path}${sep}refresh=1` : path;
+    const url = resolveAwsEndpointUrl(rawPath);
     const res = await fetch(url, {
       headers: {
         Accept: 'application/json',
@@ -160,33 +165,33 @@ export function preloadDirectThreadsMessages(threads, maxCount = 6) {
 export async function fetchMyDirectThreads({ force = false } = {}) {
   const token = getStoredSessionToken();
   if (!token || !isSupabaseConfigured || !supabase) {
-    return [];
+    return null;
   }
 
-  return withSwrCache(
-    'chat:threads',
-    async () => {
-      const apiRows = await fetchChatApi('/api/chat?mode=threads', token, {
-        force,
-      });
-      if (Array.isArray(apiRows)) {
-        return apiRows.map(mapThreadRow);
-      }
+  try {
+    return await withSwrCache(
+      'chat:threads',
+      async () => {
+        const apiRows = await fetchChatApi('/api/chat?mode=threads', token, {
+          force,
+        });
+        if (Array.isArray(apiRows)) {
+          return apiRows.map(mapThreadRow);
+        }
 
-      try {
         const { data, error } = await supabase.rpc('get_my_direct_threads', {
           p_session_token: token,
         });
         if (error || !Array.isArray(data)) {
-          return [];
+          throw new Error(error?.message || 'THREADS_FETCH_FAILED');
         }
         return data.map(mapThreadRow);
-      } catch {
-        return [];
-      }
-    },
-    { ttlMs: 12000, force }
-  );
+      },
+      { ttlMs: 10000, force }
+    );
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchDirectMessages(peerId, { force = false } = {}) {
@@ -251,7 +256,7 @@ async function attemptSendMessage(token, recipientId, cleanText) {
   // Fallback to serverless API endpoint
   if (import.meta.env.PROD && typeof window !== 'undefined') {
     try {
-      const res = await fetch('/api/chat', {
+      const res = await fetch(resolveAwsEndpointUrl('/api/chat'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -365,8 +370,17 @@ export async function sendDirectMessage(recipientId, text) {
       }
     }
 
-    // Invalidate local and server caches asynchronously
-    invalidateCachePrefix(`chat:thread:${recipientId}`);
+    // Keep local thread cache hot and invalidate server cache cleanly
+    const existingCached = getCachedDirectMessages(recipientId);
+    if (existingCached) {
+      const nextMsgs = Array.isArray(existingCached.messages)
+        ? [...existingCached.messages.filter((m) => m.id !== savedMsg.id), savedMsg]
+        : [savedMsg];
+      setCachedValue(`chat:thread:${recipientId}`, {
+        ...existingCached,
+        messages: nextMsgs,
+      });
+    }
     invalidateCachePrefix('chat:threads');
     if (senderId) {
       invalidateServerRedisTags([`chat:${senderId}:${recipientId}`]);
