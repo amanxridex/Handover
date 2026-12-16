@@ -7,7 +7,7 @@ import {
 const OVERS_CACHE_KEY = 'handover:overs:feed:v1';
 
 const OVERS_SLIM_COLUMNS =
-  'id, author_id, author_name, author_username, author_role, media_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at';
+  'id, author_id, author_name, author_username, author_role, media_url, thumbnail_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at';
 
 function mapCompactOverRow(row) {
   const avatarUrl = row.author_id

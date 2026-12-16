@@ -10727,6 +10727,23 @@ button,
   border-radius: 6px;
 }
 
+.ig-over-thumb-clickable {
+  cursor: pointer;
+}
+
+.ig-over-thumb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ig-over-thumb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .ig-over-caption-input {
   flex: 1;
   min-width: 0;

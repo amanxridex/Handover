@@ -559,7 +559,7 @@ export default function OversScreen({
                           else delete videoRefs.current[item.id];
                         }}
                         src={withFirstFrameHint(item.videoUrl)}
-                        poster={DARK_VIDEO_POSTER}
+                        poster={item.thumbnailUrl || DARK_VIDEO_POSTER}
                         className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
                         loop
                         autoPlay={isActiveSlide && !isPaused}
@@ -579,6 +579,14 @@ export default function OversScreen({
                             el.play().catch(() => {});
                           }
                         }}
+                      />
+                    ) : item.thumbnailUrl ? (
+                      <img
+                        src={item.thumbnailUrl}
+                        alt={item.caption || 'Over thumbnail'}
+                        loading="lazy"
+                        decoding="async"
+                        className="overs-media-img"
                       />
                     ) : (
                       <div className="overs-slide-placeholder" aria-hidden="true" />

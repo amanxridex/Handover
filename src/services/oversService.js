@@ -13,7 +13,7 @@ const UUID_RE =
 
 // Never select author_avatar_url in bulk feed queries: rows can hold multi-MB base64 blobs
 const OVERS_SLIM_COLUMNS =
-  'id, author_id, author_name, author_username, author_role, media_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at';
+  'id, author_id, author_name, author_username, author_role, media_url, thumbnail_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at';
 
 function isUuid(value) {
   return UUID_RE.test(String(value || ''));
@@ -52,6 +52,7 @@ function mapOverRow(row) {
     avatar: resolveOverAvatar(row),
     videoUrl: isVideo ? row.media_url : undefined,
     media: isVideo ? undefined : row.media_url,
+    thumbnailUrl: row.thumbnail_url || (!isVideo ? row.media_url : '') || '',
     caption: row.caption || '',
     tag: row.tag || row.audio_label || 'Handover · Over',
     audioLabel: row.audio_label || 'Original audio',
@@ -252,6 +253,7 @@ export async function publishOverRecord({
   authorAvatarUrl,
   authorRole,
   mediaUrl,
+  thumbnailUrl = null,
   mediaType = 'video',
   caption = '',
   tag = '',
@@ -263,6 +265,7 @@ export async function publishOverRecord({
     validAuthorId && authorAvatarUrl && authorAvatarUrl.length > 2048
       ? null
       : authorAvatarUrl || null;
+  const resolvedThumbnail = thumbnailUrl || (mediaType === 'image' ? mediaUrl : null);
 
   const localItem = {
     id: `over-${Date.now()}`,
@@ -273,6 +276,7 @@ export async function publishOverRecord({
     avatar: authorAvatarUrl || '',
     videoUrl: mediaType === 'video' ? mediaUrl : undefined,
     media: mediaType === 'image' ? mediaUrl : undefined,
+    thumbnailUrl: resolvedThumbnail || '',
     caption: caption.trim(),
     tag: tag.trim() || audioLabel,
     audioLabel,
@@ -293,6 +297,7 @@ export async function publishOverRecord({
       author_avatar_url: safeStoredAvatar,
       author_role: authorRole || 'creator',
       media_url: mediaUrl,
+      thumbnail_url: resolvedThumbnail,
       media_type: mediaType,
       caption: caption.trim(),
       tag: tag.trim() || audioLabel,

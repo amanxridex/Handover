@@ -1,7 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { BackTriangleIcon, CloseXIcon } from './Icons';
 import { publishOverRecord, uploadOverMedia } from '../services/oversService';
 import { getStoredSettings } from '../services/settingsService';
+import {
+  createBrandedRandomCoverFile,
+  extractRandomVideoThumbnail,
+  prepareCustomThumbnailFile,
+} from '../utils/overThumbnail';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 
 const AUDIO_PRESETS = [
@@ -22,15 +27,103 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
   const [tag, setTag] = useState('');
   const [audioLabel, setAudioLabel] = useState(AUDIO_PRESETS[0]);
   const [shareToFeed, setShareToFeed] = useState(true);
+  const [thumbFile, setThumbFile] = useState(null);
+  const [thumbPreviewUrl, setThumbPreviewUrl] = useState('');
+  const [thumbSource, setThumbSource] = useState('auto'); // 'random-frame' | 'random-cover' | 'custom' | 'auto'
+  const [extractingThumb, setExtractingThumb] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [error, setError] = useState('');
   const fileInputRef = useRef(null);
+  const thumbInputRef = useRef(null);
+  const lastFrameTimeRef = useRef(null);
+  const thumbJobSeqRef = useRef(0);
+  const thumbPromiseRef = useRef(null);
+  const previewUrlRef = useRef('');
+  const thumbPreviewUrlRef = useRef('');
+
+  const replaceThumbPreview = (nextUrl) => {
+    const prev = thumbPreviewUrlRef.current;
+    if (prev && prev.startsWith('blob:') && prev !== nextUrl && prev !== previewUrlRef.current) {
+      URL.revokeObjectURL(prev);
+    }
+    thumbPreviewUrlRef.current = nextUrl || '';
+    setThumbPreviewUrl(nextUrl || '');
+  };
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrlRef.current);
+      }
+      if (
+        thumbPreviewUrlRef.current?.startsWith('blob:') &&
+        thumbPreviewUrlRef.current !== previewUrlRef.current
+      ) {
+        URL.revokeObjectURL(thumbPreviewUrlRef.current);
+      }
+    };
+  }, []);
+
+  const fetchRandomThumbnail = (
+    targetVideoFile = mediaFile,
+    targetIsVideo = isVideo,
+    options = {}
+  ) => {
+    const jobSeq = ++thumbJobSeqRef.current;
+    setExtractingThumb(true);
+    const job = (async () => {
+      try {
+        let picked = null;
+        if (targetIsVideo && targetVideoFile) {
+          picked = await extractRandomVideoThumbnail(targetVideoFile, {
+            excludeTimeSec: options.excludePrev ? lastFrameTimeRef.current : null,
+          });
+        }
+        if (!picked) {
+          picked = await createBrandedRandomCoverFile({
+            label: caption.trim() || tag.trim() || 'Handover Over',
+          });
+        }
+        if (thumbJobSeqRef.current !== jobSeq) {
+          if (picked?.previewUrl?.startsWith('blob:')) {
+            URL.revokeObjectURL(picked.previewUrl);
+          }
+          return null;
+        }
+        if (picked?.file) {
+          lastFrameTimeRef.current = Number.isFinite(picked.timeSec) ? picked.timeSec : null;
+          if (Number.isFinite(picked.durationSeconds) && picked.durationSeconds > 0) {
+            setDurationSeconds(picked.durationSeconds);
+          }
+          setThumbFile(picked.file);
+          replaceThumbPreview(picked.previewUrl);
+          setThumbSource(picked.source || 'random-frame');
+          return picked.file;
+        }
+        return null;
+      } finally {
+        if (thumbJobSeqRef.current === jobSeq) {
+          setExtractingThumb(false);
+          if (thumbPromiseRef.current === job) {
+            thumbPromiseRef.current = null;
+          }
+        }
+      }
+    })();
+    thumbPromiseRef.current = job;
+    return job;
+  };
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setError('');
     const nextUrl = URL.createObjectURL(file);
+    if (previewUrlRef.current?.startsWith('blob:') && previewUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    previewUrlRef.current = nextUrl;
+
     const videoFlag =
       file.type.startsWith('video/') ||
       /\.(mp4|mov|webm|m4v|avi|mkv)$/i.test(file.name || '');
@@ -38,7 +131,50 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
     setPreviewUrl(nextUrl);
     setIsVideo(videoFlag);
     setDurationSeconds(15);
+    lastFrameTimeRef.current = null;
+
+    if (videoFlag) {
+      setThumbFile(null);
+      replaceThumbPreview('');
+      setThumbSource('auto');
+      fetchRandomThumbnail(file, true, { excludePrev: false }).catch(() => {});
+    } else {
+      thumbJobSeqRef.current += 1;
+      setExtractingThumb(false);
+      setThumbFile(null);
+      replaceThumbPreview(nextUrl);
+      setThumbSource('auto');
+    }
     e.target.value = '';
+  };
+
+  const handleCustomThumbChange = async (e) => {
+    const imgFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!imgFile) return;
+    triggerLightHaptic();
+    const jobSeq = ++thumbJobSeqRef.current;
+    setExtractingThumb(true);
+    try {
+      const prepared = await prepareCustomThumbnailFile(imgFile);
+      if (thumbJobSeqRef.current !== jobSeq) {
+        if (prepared?.previewUrl?.startsWith('blob:')) {
+          URL.revokeObjectURL(prepared.previewUrl);
+        }
+        return;
+      }
+      if (prepared?.file) {
+        setThumbFile(prepared.file);
+        replaceThumbPreview(prepared.previewUrl);
+        setThumbSource('custom');
+      }
+    } catch {
+      setError('Could not load selected thumbnail image.');
+    } finally {
+      if (thumbJobSeqRef.current === jobSeq) {
+        setExtractingThumb(false);
+      }
+    }
   };
 
   const handlePublish = async (e) => {
@@ -50,10 +186,20 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
     setPublishing(true);
     setError('');
     try {
-      const { publicUrl } = await uploadOverMedia(
-        mediaFile,
-        currentUser?.id || currentUser?.username || 'creator'
-      );
+      const actorKey = currentUser?.id || currentUser?.username || 'creator';
+      let activeThumbFile = thumbFile;
+      if (!activeThumbFile && isVideo) {
+        activeThumbFile = await (
+          thumbPromiseRef.current ||
+          fetchRandomThumbnail(mediaFile, true, { excludePrev: false })
+        ).catch(() => null);
+      }
+      const [{ publicUrl }, thumbUpload] = await Promise.all([
+        uploadOverMedia(mediaFile, actorKey),
+        activeThumbFile
+          ? uploadOverMedia(activeThumbFile, `${actorKey}-thumb`).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       const created = await publishOverRecord({
         authorId: currentUser?.id || null,
         authorName: currentUser?.fullName || currentUser?.name || 'Creator',
@@ -61,6 +207,7 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
         authorAvatarUrl: currentUser?.avatar || '',
         authorRole: currentUser?.role || 'creator',
         mediaUrl: publicUrl,
+        thumbnailUrl: thumbUpload?.publicUrl || (!isVideo ? publicUrl : null),
         mediaType: isVideo ? 'video' : 'image',
         caption,
         tag,
@@ -83,6 +230,14 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
         type="file"
         accept="video/*,video/mp4,video/quicktime,video/webm,image/*"
         onChange={handleFileChange}
+        className="ig-over-sr-input"
+      />
+      <input
+        id="ig-over-thumb-input"
+        ref={thumbInputRef}
+        type="file"
+        accept="image/*,image/jpeg,image/png,image/webp"
+        onChange={handleCustomThumbChange}
         className="ig-over-sr-input"
       />
 
@@ -222,8 +377,19 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
 
           <div className="ig-over-details-scroll">
             <div className="ig-over-compose-row">
-              <div className="ig-over-thumb-box">
-                {isVideo ? (
+              <label
+                htmlFor="ig-over-thumb-input"
+                className="ig-over-thumb-box ig-over-thumb-clickable"
+                title="Tap to upload custom thumbnail"
+                onClick={() => triggerLightHaptic()}
+              >
+                {thumbPreviewUrl ? (
+                  <img
+                    src={thumbPreviewUrl}
+                    alt="Over cover thumbnail"
+                    className="ig-over-thumb-media"
+                  />
+                ) : isVideo ? (
                   <video
                     src={previewUrl}
                     className="ig-over-thumb-media"
@@ -238,9 +404,15 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
                   />
                 )}
                 <span className="ig-over-thumb-badge">
-                  {isVideo ? `${durationSeconds}s` : 'CLIP'}
+                  {extractingThumb
+                    ? '...'
+                    : thumbSource === 'custom'
+                      ? 'Custom'
+                      : isVideo
+                        ? `${durationSeconds}s`
+                        : 'CLIP'}
                 </span>
-              </div>
+              </label>
               <textarea
                 className="ig-over-caption-input"
                 rows={4}
@@ -251,6 +423,56 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
             </div>
 
             <div className="ig-over-options-list">
+              <div className="ig-over-option-block">
+                <div className="ig-over-thumb-head">
+                  <span className="ig-over-option-label">Cover Thumbnail</span>
+                  <span className="ig-over-option-sub">
+                    {extractingThumb
+                      ? 'Fetching random frame...'
+                      : thumbSource === 'custom'
+                        ? 'Custom image selected'
+                        : thumbSource === 'random-frame'
+                          ? 'Auto random video frame'
+                          : thumbSource === 'random-cover'
+                            ? 'Random cover generated'
+                            : 'Default clip preview'}
+                  </span>
+                </div>
+                <div className="ig-over-thumb-actions">
+                  <button
+                    type="button"
+                    className={`ig-over-audio-pill ${thumbSource !== 'custom' && thumbFile ? 'active' : ''}`}
+                    disabled={extractingThumb}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      fetchRandomThumbnail(mediaFile, isVideo, { excludePrev: true });
+                    }}
+                  >
+                    {extractingThumb ? 'Fetching...' : 'Random Thumbnail'}
+                  </button>
+                  <label
+                    htmlFor="ig-over-thumb-input"
+                    className={`ig-over-audio-pill ${thumbSource === 'custom' ? 'active' : ''}`}
+                    onClick={() => triggerLightHaptic()}
+                  >
+                    Upload Custom
+                  </label>
+                  {!isVideo && thumbSource !== 'auto' && previewUrl && (
+                    <button
+                      type="button"
+                      className="ig-over-audio-pill"
+                      onClick={() => {
+                        triggerLightHaptic();
+                        setThumbFile(null);
+                        replaceThumbPreview(previewUrl);
+                        setThumbSource('auto');
+                      }}
+                    >
+                      Use Photo
+                    </button>
+                  )}
+                </div>
+              </div>
               <label className="ig-over-option-row">
                 <span className="ig-over-option-label">Tag / Topic</span>
                 <input
