@@ -16,6 +16,10 @@ import avatarHandler from '../../api/avatar.js';
 import invalidateHandler from '../../api/invalidate.js';
 import oversUploadHandler, { uploadBufferToR2IfConfigured } from '../../api/overs-upload.js';
 import { createPgSupabaseCompat } from '../aws/pgSupabaseCompat.js';
+import {
+  executeAdminAction,
+  fetchAdminDashboardData,
+} from '../aws/adminDashboardService.js';
 import { readJsonRequestBody, runApiHandler } from '../aws/httpCompat.js';
 import { HandoverMediasoupEngine } from '../media/mediasoupEngine.js';
 import { attachHandoverSignalingServer } from '../signaling/wsServer.js';
@@ -520,6 +524,63 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     fs.createReadStream(absPath).pipe(res);
+    return;
+  }
+
+  if (url.pathname === '/api/adminyash') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      if (req.method === 'POST') {
+        const body = await readJsonRequestBody(req, 32768);
+        const result = await executeAdminAction({ pgPool, signaling, body });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (req.method === 'GET') {
+        const mem = process.memoryUsage();
+        const sigMetrics = signaling
+          ? signaling.getMetrics()
+          : { activeConnections: 0, activeTopics: 0, eventsBroadcasted: 0, rateLimitedDrops: 0 };
+        const medMetrics = mediaEngine.getMetrics();
+        const callMetrics = callController.getMetrics();
+        const pushMetrics = pushService.getMetrics();
+        const activeCalls = await callController.getConcurrentCallCount();
+        const data = await fetchAdminDashboardData({
+          pgPool,
+          redis: redisPub,
+          searchQuery: url.searchParams.get('q') || '',
+          roleFilter: url.searchParams.get('role') || 'all',
+          runtime: {
+            serverUptimeSec: Math.round(process.uptime()),
+            nodeVersion: process.version,
+            rssMb: Math.round(mem.rss / 1048576),
+            heapUsedMb: Math.round(mem.heapUsed / 1048576),
+            heapTotalMb: Math.round(mem.heapTotal / 1048576),
+            wsConnections: sigMetrics.activeConnections,
+            wsTopics: sigMetrics.activeTopics,
+            wsEventsTotal: sigMetrics.eventsBroadcasted,
+            wsRateLimitedDrops: sigMetrics.rateLimitedDrops,
+            mediasoupActive: Boolean(medMetrics.workerActive),
+            mediasoupRouters: medMetrics.activeRouters,
+            concurrentCalls: activeCalls,
+            callMetrics,
+            pushMetrics: {
+              fcmConfigured: pushService.isFcmConfigured(),
+              apnsConfigured: pushService.isApnsConfigured(),
+              ...pushMetrics,
+            },
+          },
+        });
+        sendJson(res, 200, data);
+        return;
+      }
+      sendJson(res, 405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || 'ADMIN_API_FAILED' });
+    }
     return;
   }
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -6,7 +6,13 @@ import './styles/app.css';
 import { checkAndApplyAppUpdate } from './utils/appUpdater';
 import { initNativeShell, isNativePlatform } from './utils/nativeBridge';
 
-initNativeShell();
+const AdminDashboard = React.lazy(() => import('./components/AdminDashboard'));
+const isAdminRoute =
+  typeof window !== 'undefined' && /^\/adminyash(?:\/|$)/i.test(window.location.pathname || '');
+
+if (!isAdminRoute) {
+  initNativeShell();
+}
 
 // Guarantee unmistakable instant visual press feedback on every tap (even ultra-fast taps)
 if (typeof document !== 'undefined') {
@@ -38,6 +44,7 @@ if (typeof document !== 'undefined') {
 }
 
 if (
+  !isAdminRoute &&
   import.meta.env.PROD &&
   isNativePlatform() &&
   typeof window !== 'undefined' &&
@@ -53,7 +60,7 @@ if (
   }, 5 * 60 * 1000);
 }
 
-if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativePlatform()) {
+if (!isAdminRoute && 'serviceWorker' in navigator && import.meta.env.PROD && !isNativePlatform()) {
   window.addEventListener('load', () => {
     let refreshing = false;
 
@@ -101,7 +108,19 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativePlatform())
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <App />
+      {isAdminRoute ? (
+        <Suspense
+          fallback={
+            <div style={{ minHeight: '100%', background: '#070a12', color: '#e2e8f0', padding: 24, fontFamily: 'sans-serif' }}>
+              Loading Admin Console...
+            </div>
+          }
+        >
+          <AdminDashboard />
+        </Suspense>
+      ) : (
+        <App />
+      )}
     </ErrorBoundary>
   </React.StrictMode>
 );

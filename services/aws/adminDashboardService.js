@@ -1,0 +1,586 @@
+import { redisDeleteKeys } from '../../api/_lib/redisCache.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function num(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export async function fetchAdminDashboardData({
+  pgPool,
+  redis = null,
+  searchQuery = '',
+  roleFilter = 'all',
+  runtime = {},
+} = {}) {
+  if (!pgPool) {
+    throw new Error('DB_UNAVAILABLE');
+  }
+
+  const q = String(searchQuery || '').trim();
+  const qPattern = `%${q}%`;
+  const cleanRole = String(roleFilter || 'all').trim().toLowerCase();
+
+  const [
+    summaryRes,
+    seriesRes,
+    rolesRes,
+    platformsRes,
+    callStatesRes,
+    sectorsRes,
+    usersRes,
+    roomsRes,
+    callsRes,
+    postsRes,
+    oversRes,
+    dealsRes,
+    appsRes,
+    feedbackRes,
+    dbMetaRes,
+  ] = await Promise.all([
+    pgPool.query(`
+      SELECT
+        (SELECT count(*) FROM public.profiles)::int AS total_users,
+        (SELECT count(*) FROM public.profiles WHERE onboarding_completed = true)::int AS onboarded_users,
+        (SELECT count(*) FROM public.profiles WHERE role = 'founder')::int AS founders_count,
+        (SELECT count(*) FROM public.profiles WHERE role = 'creator')::int AS creators_count,
+        (SELECT count(*) FROM public.profiles WHERE onboarding_completed = false)::int AS incomplete_users,
+        (SELECT count(*) FROM public.profiles WHERE created_at >= now() - interval '24 hours')::int AS new_users_24h,
+        (SELECT count(*) FROM public.profiles WHERE created_at >= now() - interval '7 days')::int AS new_users_7d,
+        (SELECT count(distinct uid) FROM (
+          SELECT user_id AS uid FROM public.user_devices WHERE last_seen_at >= now() - interval '24 hours'
+          UNION ALL
+          SELECT author_id AS uid FROM public.posts WHERE created_at >= now() - interval '24 hours' AND author_id IS NOT NULL
+          UNION ALL
+          SELECT sender_id AS uid FROM public.direct_messages WHERE created_at >= now() - interval '24 hours'
+          UNION ALL
+          SELECT user_id AS uid FROM public.audio_room_participants WHERE joined_at >= now() - interval '24 hours'
+          UNION ALL
+          SELECT caller_id AS uid FROM public.call_sessions WHERE created_at >= now() - interval '24 hours'
+        ) active_u)::int AS dau_24h,
+        (SELECT count(*) FROM public.user_sessions WHERE revoked = false AND expires_at > now())::int AS active_sessions_count,
+        (SELECT count(*) FROM public.user_devices WHERE revoked_at IS NULL)::int AS registered_devices,
+        (SELECT count(*) FROM public.push_subscriptions)::int AS push_subscriptions_count,
+
+        (SELECT count(*) FROM public.posts WHERE coalesce(is_deleted, false) = false)::int AS total_posts,
+        (SELECT count(*) FROM public.posts WHERE coalesce(is_deleted, false) = false AND created_at >= now() - interval '24 hours')::int AS posts_24h,
+        (SELECT count(*) FROM public.post_comments)::int AS total_comments,
+        (SELECT count(*) FROM public.post_likes)::int AS total_post_likes,
+
+        (SELECT count(*) FROM public.overs)::int AS total_overs,
+        (SELECT count(*) FROM public.overs WHERE created_at >= now() - interval '24 hours')::int AS overs_24h,
+        (SELECT count(*) FROM public.over_likes)::int AS total_over_likes,
+        (SELECT count(*) FROM public.over_comments)::int AS total_over_comments,
+
+        (SELECT count(*) FROM public.follows)::int AS total_follows,
+        (SELECT count(*) FROM public.notifications)::int AS total_notifications,
+        (SELECT count(*) FROM public.notifications WHERE is_read = false)::int AS unread_notifications,
+
+        (SELECT count(*) FROM public.direct_messages)::int AS total_dms,
+        (SELECT count(*) FROM public.direct_messages WHERE created_at >= now() - interval '24 hours')::int AS dms_24h,
+        (SELECT count(*) FROM public.message_receipts WHERE status = 'read' OR read_at IS NOT NULL)::int AS dms_read,
+        (SELECT count(*) FROM public.message_receipts WHERE status IN ('delivered', 'read') OR delivered_at IS NOT NULL)::int AS dms_delivered,
+
+        (SELECT count(*) FROM public.audio_rooms WHERE status = 'live')::int AS live_rooms_count,
+        (SELECT count(*) FROM public.audio_rooms)::int AS total_rooms,
+        (SELECT count(*) FROM public.audio_rooms WHERE created_at >= now() - interval '24 hours')::int AS rooms_24h,
+        (SELECT count(*) FROM public.audio_room_participants WHERE is_connected = true)::int AS connected_room_users_now,
+        (SELECT count(*) FROM public.audio_room_participants)::int AS total_room_joins,
+        (SELECT count(*) FROM public.audio_room_speaker_requests WHERE status = 'pending' AND expires_at > now())::int AS pending_speaker_requests,
+
+        (SELECT count(*) FROM public.call_sessions WHERE state IN ('INITIATED', 'RINGING', 'ACCEPTED', 'CONNECTING', 'ACTIVE', 'RECONNECTING'))::int AS active_calls_now,
+        (SELECT count(*) FROM public.call_sessions)::int AS total_call_sessions,
+        (SELECT count(*) FROM public.call_sessions WHERE created_at >= now() - interval '24 hours')::int AS calls_24h,
+        (SELECT count(*) FROM public.call_sessions WHERE connected_at IS NOT NULL)::int AS connected_calls_count,
+        (SELECT count(*) FROM public.call_sessions WHERE state = 'MISSED')::int AS missed_calls_count,
+        (SELECT count(*) FROM public.call_sessions WHERE state = 'DECLINED')::int AS declined_calls_count,
+        (SELECT coalesce(round(avg(extract(epoch from (coalesce(ended_at, now()) - connected_at)))), 0)::int
+         FROM public.call_sessions WHERE connected_at IS NOT NULL) AS avg_call_duration_sec,
+        (SELECT coalesce(round(sum(extract(epoch from (coalesce(ended_at, now()) - connected_at))) / 60.0), 0)::int
+         FROM public.call_sessions WHERE connected_at IS NOT NULL) AS total_call_minutes,
+
+        (SELECT count(*) FROM public.brand_deals)::int AS total_deals,
+        (SELECT count(*) FROM public.brand_deals WHERE is_active = true)::int AS active_deals,
+        (SELECT count(*) FROM public.brand_deal_applications)::int AS total_deal_applications,
+        (SELECT count(*) FROM public.brand_deal_applications WHERE status = 'pending')::int AS pending_deal_applications,
+
+        (SELECT count(*) FROM public.user_feedback)::int AS total_feedback,
+        (SELECT coalesce(round(avg(rating)::numeric, 2), 0)::float8 FROM public.user_feedback WHERE rating IS NOT NULL) AS avg_feedback_rating,
+        (SELECT count(*) FROM public.event_outbox WHERE status = 'pending')::int AS outbox_pending,
+        (SELECT count(*) FROM public.event_outbox WHERE status = 'failed')::int AS outbox_failed
+    `),
+
+    pgPool.query(`
+      WITH days AS (
+        SELECT generate_series(
+          date_trunc('day', now() AT TIME ZONE 'UTC') - interval '13 days',
+          date_trunc('day', now() AT TIME ZONE 'UTC'),
+          interval '1 day'
+        )::date AS day
+      )
+      SELECT
+        to_char(d.day, 'YYYY-MM-DD') AS day,
+        to_char(d.day, 'Mon DD') AS label,
+        coalesce((SELECT count(*) FROM public.profiles p WHERE (p.created_at AT TIME ZONE 'UTC')::date = d.day), 0)::int AS users,
+        coalesce((SELECT count(*) FROM public.posts po WHERE coalesce(po.is_deleted, false) = false AND (po.created_at AT TIME ZONE 'UTC')::date = d.day), 0)::int AS posts,
+        coalesce((SELECT count(*) FROM public.overs ov WHERE (ov.created_at AT TIME ZONE 'UTC')::date = d.day), 0)::int AS overs,
+        coalesce((SELECT count(*) FROM public.direct_messages dm WHERE (dm.created_at AT TIME ZONE 'UTC')::date = d.day), 0)::int AS messages,
+        coalesce((SELECT count(*) FROM public.audio_rooms r WHERE (r.created_at AT TIME ZONE 'UTC')::date = d.day), 0)::int AS rooms,
+        coalesce((SELECT count(*) FROM public.call_sessions cs WHERE (cs.created_at AT TIME ZONE 'UTC')::date = d.day), 0)::int AS calls
+      FROM days d
+      ORDER BY d.day ASC
+    `),
+
+    pgPool.query(`
+      SELECT coalesce(nullif(lower(trim(role)), ''), 'incomplete') AS name, count(*)::int AS value
+      FROM public.profiles
+      GROUP BY 1
+      ORDER BY value DESC
+    `),
+
+    pgPool.query(`
+      SELECT
+        coalesce(nullif(lower(trim(platform)), ''), 'unknown') AS platform,
+        coalesce(nullif(trim(app_version), ''), 'web') AS app_version,
+        count(*)::int AS devices
+      FROM public.user_devices
+      WHERE revoked_at IS NULL
+      GROUP BY 1, 2
+      ORDER BY devices DESC
+      LIMIT 12
+    `),
+
+    pgPool.query(`
+      SELECT state AS name, count(*)::int AS value
+      FROM public.call_sessions
+      GROUP BY state
+      ORDER BY value DESC
+    `),
+
+    pgPool.query(`
+      SELECT coalesce(nullif(trim(sector), ''), 'Unspecified') AS name, count(*)::int AS value
+      FROM public.profiles
+      WHERE role = 'founder'
+      GROUP BY 1
+      ORDER BY value DESC
+      LIMIT 8
+    `),
+
+    pgPool.query(
+      `
+      SELECT
+        p.id,
+        p.full_name,
+        p.username,
+        p.role,
+        p.phone,
+        p.company_name,
+        p.sector,
+        p.instagram_handle,
+        p.onboarding_completed,
+        p.created_at,
+        (p.avatar_url IS NOT NULL AND length(p.avatar_url) > 0) AS has_avatar,
+        coalesce((SELECT count(*) FROM public.follows f WHERE f.following_id = p.id), 0)::int AS followers_count,
+        coalesce((SELECT count(*) FROM public.follows f WHERE f.follower_id = p.id), 0)::int AS following_count,
+        coalesce((SELECT count(*) FROM public.posts po WHERE po.author_id = p.id AND coalesce(po.is_deleted, false) = false), 0)::int AS posts_count,
+        coalesce((SELECT count(*) FROM public.overs ov WHERE ov.author_id = p.id), 0)::int AS overs_count,
+        dev.platform AS latest_platform,
+        dev.app_version AS latest_app_version,
+        dev.last_seen_at AS last_seen_at,
+        dev.notifications_enabled AS push_enabled
+      FROM public.profiles p
+      LEFT JOIN LATERAL (
+        SELECT platform, app_version, last_seen_at, notifications_enabled
+        FROM public.user_devices ud
+        WHERE ud.user_id = p.id AND ud.revoked_at IS NULL
+        ORDER BY ud.last_seen_at DESC NULLS LAST, ud.created_at DESC
+        LIMIT 1
+      ) dev ON true
+      WHERE (
+        $1 = ''
+        OR coalesce(p.full_name, '') ILIKE $2
+        OR coalesce(p.username, '') ILIKE $2
+        OR coalesce(p.phone, '') ILIKE $2
+        OR coalesce(p.company_name, '') ILIKE $2
+        OR coalesce(p.sector, '') ILIKE $2
+      )
+      AND (
+        $3 = 'all'
+        OR ($3 = 'founder' AND p.role = 'founder')
+        OR ($3 = 'creator' AND p.role = 'creator')
+        OR ($3 = 'incomplete' AND coalesce(p.onboarding_completed, false) = false)
+      )
+      ORDER BY p.created_at DESC
+      LIMIT 150
+      `,
+      [q, qPattern, cleanRole]
+    ),
+
+    pgPool.query(
+      `
+      SELECT
+        r.id,
+        r.room_code,
+        r.name,
+        r.visibility,
+        r.status,
+        r.host_id,
+        h.username AS host_username,
+        h.full_name AS host_name,
+        r.created_at,
+        r.ended_at,
+        coalesce((SELECT count(*) FROM public.audio_room_participants arp WHERE arp.room_id = r.id AND arp.is_connected = true), 0)::int AS connected_count,
+        coalesce((SELECT count(*) FROM public.audio_room_participants arp WHERE arp.room_id = r.id AND arp.is_connected = true AND arp.role IN ('host', 'admin', 'speaker')), 0)::int AS speakers_count,
+        coalesce((SELECT count(*) FROM public.audio_room_participants arp WHERE arp.room_id = r.id), 0)::int AS total_joined
+      FROM public.audio_rooms r
+      LEFT JOIN public.profiles h ON h.id = r.host_id
+      WHERE (
+        $1 = ''
+        OR coalesce(r.name, '') ILIKE $2
+        OR coalesce(r.room_code::text, '') ILIKE $2
+        OR coalesce(h.username, '') ILIKE $2
+      )
+      ORDER BY CASE WHEN r.status = 'live' THEN 0 ELSE 1 END, r.created_at DESC
+      LIMIT 60
+      `,
+      [q, qPattern]
+    ),
+
+    pgPool.query(`
+      SELECT
+        cs.id,
+        cs.state,
+        cs.origin_type,
+        cs.end_reason,
+        cs.created_at,
+        cs.connected_at,
+        cs.ended_at,
+        CASE
+          WHEN cs.connected_at IS NOT NULL THEN greatest(0, round(extract(epoch from (coalesce(cs.ended_at, now()) - cs.connected_at))))::int
+          ELSE 0
+        END AS duration_seconds,
+        c.username AS caller_username,
+        c.full_name AS caller_name,
+        r.username AS receiver_username,
+        r.full_name AS receiver_name
+      FROM public.call_sessions cs
+      LEFT JOIN public.profiles c ON c.id = cs.caller_id
+      LEFT JOIN public.profiles r ON r.id = cs.receiver_id
+      ORDER BY cs.created_at DESC
+      LIMIT 40
+    `),
+
+    pgPool.query(`
+      SELECT
+        p.id,
+        p.author_id,
+        coalesce(pr.username, p.author_username) AS author_username,
+        coalesce(pr.full_name, p.author_name) AS author_name,
+        p.headline,
+        p.category,
+        coalesce(p.likes_count, 0)::int AS likes_count,
+        coalesce((SELECT count(*) FROM public.post_comments pc WHERE pc.post_id = p.id), 0)::int AS comments_count,
+        (p.image_url IS NOT NULL AND length(p.image_url) > 0) AS has_image,
+        p.created_at
+      FROM public.posts p
+      LEFT JOIN public.profiles pr ON pr.id = p.author_id
+      WHERE coalesce(p.is_deleted, false) = false
+      ORDER BY p.created_at DESC
+      LIMIT 40
+    `),
+
+    pgPool.query(`
+      SELECT
+        o.id,
+        o.author_id,
+        coalesce(pr.username, o.author_username) AS author_username,
+        coalesce(pr.full_name, o.author_name) AS author_name,
+        o.caption,
+        o.tag,
+        o.media_type,
+        CASE
+          WHEN o.media_url LIKE 'http%' OR o.media_url LIKE '/%' THEN o.media_url
+          ELSE ''
+        END AS media_url,
+        coalesce(o.duration_seconds, 0)::float8 AS duration_seconds,
+        coalesce(o.likes_count, 0)::int AS likes_count,
+        coalesce(o.comments_count, 0)::int AS comments_count,
+        o.created_at
+      FROM public.overs o
+      LEFT JOIN public.profiles pr ON pr.id = o.author_id
+      ORDER BY o.created_at DESC
+      LIMIT 40
+    `),
+
+    pgPool.query(`
+      SELECT
+        d.id,
+        d.brand_name,
+        d.category,
+        d.payment_amount,
+        d.headline,
+        d.is_active,
+        d.created_at,
+        coalesce((SELECT count(*) FROM public.brand_deal_applications a WHERE a.deal_id = d.id), 0)::int AS applications_count
+      FROM public.brand_deals d
+      ORDER BY d.is_active DESC, d.created_at DESC
+      LIMIT 40
+    `),
+
+    pgPool.query(`
+      SELECT
+        a.id,
+        a.deal_id,
+        a.status,
+        a.payment_amount,
+        a.created_at,
+        d.brand_name,
+        d.headline,
+        p.username AS applicant_username,
+        p.full_name AS applicant_name
+      FROM public.brand_deal_applications a
+      LEFT JOIN public.brand_deals d ON d.id = a.deal_id
+      LEFT JOIN public.profiles p ON p.id = a.profile_id
+      ORDER BY a.created_at DESC
+      LIMIT 30
+    `),
+
+    pgPool.query(`
+      SELECT
+        f.id,
+        f.kind,
+        f.rating,
+        f.message,
+        f.created_at,
+        p.username,
+        p.full_name
+      FROM public.user_feedback f
+      LEFT JOIN public.profiles p ON p.id = f.profile_id
+      ORDER BY f.created_at DESC
+      LIMIT 30
+    `),
+
+    pgPool.query(`
+      SELECT
+        current_setting('server_version') AS pg_version,
+        pg_database_size(current_database())::bigint AS db_size_bytes,
+        pg_size_pretty(pg_database_size(current_database())) AS db_size_pretty,
+        (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database())::int AS active_connections
+    `),
+  ]);
+
+  const s = summaryRes.rows[0] || {};
+  const db = dbMetaRes.rows[0] || {};
+  const totalDms = num(s.total_dms);
+  const dmsRead = num(s.dms_read);
+
+  let redisKeyCount = null;
+  if (redis) {
+    try {
+      if (typeof redis.dbsize === 'function') {
+        redisKeyCount = await redis.dbsize();
+      }
+    } catch {
+      redisKeyCount = null;
+    }
+  }
+
+  return {
+    ok: true,
+    generatedAt: new Date().toISOString(),
+    locked: false,
+    overview: {
+      totalUsers: num(s.total_users),
+      onboardedUsers: num(s.onboarded_users),
+      foundersCount: num(s.founders_count),
+      creatorsCount: num(s.creators_count),
+      incompleteUsers: num(s.incomplete_users),
+      newUsers24h: num(s.new_users_24h),
+      newUsers7d: num(s.new_users_7d),
+      dau24h: num(s.dau_24h),
+      activeSessionsCount: num(s.active_sessions_count),
+      registeredDevices: num(s.registered_devices),
+      pushSubscriptionsCount: num(s.push_subscriptions_count),
+
+      totalPosts: num(s.total_posts),
+      posts24h: num(s.posts_24h),
+      totalComments: num(s.total_comments),
+      totalPostLikes: num(s.total_post_likes),
+
+      totalOvers: num(s.total_overs),
+      overs24h: num(s.overs_24h),
+      totalOverLikes: num(s.total_over_likes),
+      totalOverComments: num(s.total_over_comments),
+
+      totalFollows: num(s.total_follows),
+      totalNotifications: num(s.total_notifications),
+      unreadNotifications: num(s.unread_notifications),
+
+      totalDms,
+      dms24h: num(s.dms_24h),
+      dmsRead,
+      dmsDelivered: num(s.dms_delivered),
+      dmReadRatePct: totalDms > 0 ? Math.min(100, Math.round((dmsRead / totalDms) * 1000) / 10) : 0,
+
+      liveRoomsCount: num(s.live_rooms_count),
+      totalRooms: num(s.total_rooms),
+      rooms24h: num(s.rooms_24h),
+      connectedRoomUsersNow: num(s.connected_room_users_now),
+      totalRoomJoins: num(s.total_room_joins),
+      pendingSpeakerRequests: num(s.pending_speaker_requests),
+
+      activeCallsNow: num(s.active_calls_now),
+      totalCallSessions: num(s.total_call_sessions),
+      calls24h: num(s.calls_24h),
+      connectedCallsCount: num(s.connected_calls_count),
+      missedCallsCount: num(s.missed_calls_count),
+      declinedCallsCount: num(s.declined_calls_count),
+      avgCallDurationSec: num(s.avg_call_duration_sec),
+      totalCallMinutes: num(s.total_call_minutes),
+
+      totalDeals: num(s.total_deals),
+      activeDeals: num(s.active_deals),
+      totalDealApplications: num(s.total_deal_applications),
+      pendingDealApplications: num(s.pending_deal_applications),
+
+      totalFeedback: num(s.total_feedback),
+      avgFeedbackRating: num(s.avg_feedback_rating),
+      outboxPending: num(s.outbox_pending),
+      outboxFailed: num(s.outbox_failed),
+    },
+    timeseries14d: seriesRes.rows,
+    breakdowns: {
+      roles: rolesRes.rows,
+      platforms: platformsRes.rows,
+      callOutcomes: callStatesRes.rows,
+      topSectors: sectorsRes.rows,
+    },
+    users: usersRes.rows.map((u) => ({
+      ...u,
+      avatar_url: u.has_avatar ? `/api/avatar?id=${u.id}&kind=avatar` : '',
+    })),
+    rooms: roomsRes.rows,
+    calls: callsRes.rows,
+    posts: postsRes.rows,
+    overs: oversRes.rows,
+    deals: dealsRes.rows,
+    dealApplications: appsRes.rows,
+    feedback: feedbackRes.rows,
+    infra: {
+      postgresVersion: db.pg_version || '',
+      dbSizeBytes: num(db.db_size_bytes),
+      dbSizePretty: db.db_size_pretty || '',
+      dbConnections: num(db.active_connections),
+      redisConnected: Boolean(redis),
+      redisKeys: redisKeyCount,
+      r2Configured: Boolean(process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY),
+      r2Bucket: process.env.R2_BUCKET || 'overs',
+      r2PublicUrl: process.env.R2_PUBLIC_URL || '',
+      ...runtime,
+    },
+  };
+}
+
+export async function executeAdminAction({
+  pgPool,
+  signaling = null,
+  body = {},
+} = {}) {
+  if (!pgPool) {
+    throw new Error('DB_UNAVAILABLE');
+  }
+  const action = String(body?.action || '').trim();
+
+  if (action === 'end_room') {
+    const roomId = String(body?.roomId || '').trim();
+    if (!UUID_RE.test(roomId)) {
+      throw new Error('INVALID_ROOM_ID');
+    }
+    await pgPool.query(
+      `UPDATE public.audio_rooms SET status = 'ended', ended_at = coalesce(ended_at, now()) WHERE id = $1`,
+      [roomId]
+    );
+    await pgPool.query(
+      `UPDATE public.audio_room_participants
+       SET is_connected = false, is_muted = true, is_speaking = false, left_at = coalesce(left_at, now())
+       WHERE room_id = $1 AND is_connected = true`,
+      [roomId]
+    );
+    await pgPool.query(
+      `UPDATE public.audio_room_join_requests SET status = 'cancelled', resolved_at = coalesce(resolved_at, now()) WHERE room_id = $1 AND status = 'pending'`,
+      [roomId]
+    );
+    await pgPool.query(
+      `UPDATE public.audio_room_speaker_requests SET status = 'cancelled', resolved_at = coalesce(resolved_at, now()) WHERE room_id = $1 AND status = 'pending'`,
+      [roomId]
+    );
+    await redisDeleteKeys('handover:rooms:public:v1');
+    signaling?.publishEvent?.(`audio_room:${roomId}`, 'room_sync', {
+      type: 'room_ended',
+      roomId,
+    });
+    signaling?.publishEvent?.('rooms_lobby', 'lobby_sync', {
+      type: 'room_ended',
+      roomId,
+    });
+    return { ok: true, action, roomId };
+  }
+
+  if (action === 'end_all_live_rooms') {
+    const { rows } = await pgPool.query(
+      `UPDATE public.audio_rooms
+       SET status = 'ended', ended_at = coalesce(ended_at, now())
+       WHERE status = 'live'
+       RETURNING id`
+    );
+    await pgPool.query(
+      `UPDATE public.audio_room_participants
+       SET is_connected = false, is_muted = true, is_speaking = false, left_at = coalesce(left_at, now())
+       WHERE is_connected = true`
+    );
+    await pgPool.query(
+      `UPDATE public.audio_room_join_requests SET status = 'cancelled', resolved_at = coalesce(resolved_at, now()) WHERE status = 'pending'`
+    );
+    await pgPool.query(
+      `UPDATE public.audio_room_speaker_requests SET status = 'cancelled', resolved_at = coalesce(resolved_at, now()) WHERE status = 'pending'`
+    );
+    await redisDeleteKeys('handover:rooms:public:v1');
+    for (const row of rows) {
+      signaling?.publishEvent?.(`audio_room:${row.id}`, 'room_sync', {
+        type: 'room_ended',
+        roomId: row.id,
+      });
+    }
+    signaling?.publishEvent?.('rooms_lobby', 'lobby_sync', { type: 'room_ended' });
+    return { ok: true, action, endedCount: rows.length };
+  }
+
+  if (action === 'soft_delete_post') {
+    const postId = String(body?.postId || '').trim();
+    if (!UUID_RE.test(postId)) {
+      throw new Error('INVALID_POST_ID');
+    }
+    await pgPool.query(`UPDATE public.posts SET is_deleted = true WHERE id = $1`, [postId]);
+    await redisDeleteKeys('handover:feed:posts:v2', 'handover:feed:posts:v1');
+    return { ok: true, action, postId };
+  }
+
+  if (action === 'flush_redis_cache') {
+    const deleted = await redisDeleteKeys(
+      'handover:feed:posts:v2',
+      'handover:feed:posts:v1',
+      'handover:overs:feed:v1',
+      'handover:overs:feed:v1:15',
+      'handover:overs:feed:v1:20',
+      'handover:deals:active:v1',
+      'handover:founders:directory:v2',
+      'handover:founders:directory:v1',
+      'handover:creators:directory:v1',
+      'handover:rooms:public:v1'
+    );
+    return { ok: true, action, deleted };
+  }
+
+  throw new Error('UNSUPPORTED_ADMIN_ACTION');
+}
