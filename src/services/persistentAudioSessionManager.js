@@ -92,6 +92,9 @@ class PersistentAudioSessionManagerImpl {
     this.nativeHandles = [];
     this.pendingSyncOps = [];
     this._creatingRoomToken = null;
+    this._joiningRoomToken = null;
+    this._joiningRoomId = null;
+    this._joiningPromise = null;
     this.initializedForUser = '';
     this.onNavigateToRoom = null;
     this.onNavigateToCall = null;
@@ -406,8 +409,8 @@ class PersistentAudioSessionManagerImpl {
 
     const vis = visibility === 'private' ? 'private' : 'public';
     const tempRoomId = `creating-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    this._creatingRoomToken = tempRoomId;
     this._teardownMediaClientsOnly();
+    this._creatingRoomToken = tempRoomId;
     this._lastRoomSig = '';
 
     const hostParticipant = {
@@ -534,6 +537,11 @@ class PersistentAudioSessionManagerImpl {
       return { ok: true, reused: true };
     }
 
+    // Deduplicate concurrent joins for the exact same room (e.g. WS push + poll fallback)
+    if (this._joiningRoomId === roomId && this._joiningPromise) {
+      return this._joiningPromise;
+    }
+
     // Switching from an existing room: auto-leave if sole participant/listener; prompt only if hosting others
     if (
       (this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
@@ -564,105 +572,124 @@ class PersistentAudioSessionManagerImpl {
     }
 
     this._teardownMediaClientsOnly();
+    const joinToken = `join-${roomId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this._joiningRoomToken = joinToken;
+    this._joiningRoomId = roomId;
+    this._creatingRoomToken = null;
     this._lastRoomSig = '';
 
-    const seedState = preloadedRoomState || null;
-    const optimisticParticipants = Array.isArray(seedState?.participants)
-      ? seedState.participants
-      : [];
-    if (!seedState && roomPreview && (roomPreview.visibility !== 'private' || roomPreview.host_id === userId)) {
-      if (roomPreview.host_id) {
-        optimisticParticipants.push({
-          user_id: roomPreview.host_id,
-          role: 'host',
-          is_muted: true,
-          is_speaking: false,
-          full_name: roomPreview.host_name || 'Host',
-          username: roomPreview.host_username || 'host',
-          avatar_url: roomPreview.host_avatar || '',
-        });
+    const runJoin = (async () => {
+      const seedState = preloadedRoomState || null;
+      const optimisticParticipants = Array.isArray(seedState?.participants)
+        ? seedState.participants
+        : [];
+      if (!seedState && roomPreview && (roomPreview.visibility !== 'private' || roomPreview.host_id === userId)) {
+        if (roomPreview.host_id) {
+          optimisticParticipants.push({
+            user_id: roomPreview.host_id,
+            role: 'host',
+            is_muted: true,
+            is_speaking: false,
+            full_name: roomPreview.host_name || 'Host',
+            username: roomPreview.host_username || 'host',
+            avatar_url: roomPreview.host_avatar || '',
+          });
+        }
+        if (userId !== roomPreview.host_id) {
+          optimisticParticipants.push({
+            user_id: userId,
+            role: 'listener',
+            is_muted: true,
+            is_speaking: false,
+            full_name: currentUser?.fullName || 'You',
+            username: currentUser?.username || 'you',
+            avatar_url: currentUser?.avatar || '',
+          });
+        }
       }
-      if (userId !== roomPreview.host_id) {
-        optimisticParticipants.push({
-          user_id: userId,
-          role: 'listener',
-          is_muted: true,
-          is_speaking: false,
-          full_name: currentUser?.fullName || 'You',
-          username: currentUser?.username || 'you',
-          avatar_url: currentUser?.avatar || '',
-        });
-      }
-    }
 
-    const previewRoom = seedState?.room || roomPreview;
-    const previewType =
-      previewRoom?.visibility === 'private'
-        ? SESSION_TYPES.PRIVATE_ROOM
-        : SESSION_TYPES.PUBLIC_ROOM;
-    const initialRole =
-      seedState?.my_role || (previewRoom?.host_id === userId ? 'host' : 'listener');
+      const previewRoom = seedState?.room || roomPreview;
+      const previewType =
+        previewRoom?.visibility === 'private'
+          ? SESSION_TYPES.PRIVATE_ROOM
+          : SESSION_TYPES.PUBLIC_ROOM;
+      const initialRole =
+        seedState?.my_role || (previewRoom?.host_id === userId ? 'host' : 'listener');
 
-    // Subscribe to WebRTC & room WebSocket BEFORE hitting joinAudioRoom so 0 offers are missed
-    this._setupRoomRealtimeAndRtc(roomId, userId);
-    this.roomRtc?.unlockPlayback?.();
+      // Subscribe to WebRTC & room WebSocket BEFORE hitting joinAudioRoom so 0 offers are missed
+      this._setupRoomRealtimeAndRtc(roomId, userId);
+      this.roomRtc?.unlockPlayback?.();
 
-    if (previewRoom && (previewRoom.visibility !== 'private' || previewRoom.host_id === userId || seedState)) {
-      this._setState({
-        sessionId: `room:${roomId}`,
-        sessionType: previewType,
-        connectionState: seedState ? SESSION_STATES.ACTIVE : SESSION_STATES.CONNECTING,
-        roomId,
-        roomName: previewRoom.name || 'Audio Room',
-        roomCode: previewRoom.room_code || '',
-        roomVisibility: previewRoom.visibility || 'public',
-        roomData: seedState || {
-          room: previewRoom,
-          my_role: initialRole,
-          my_muted: true,
+      if (previewRoom && (previewRoom.visibility !== 'private' || previewRoom.host_id === userId || seedState)) {
+        this._setState({
+          sessionId: `room:${roomId}`,
+          sessionType: previewType,
+          connectionState: seedState ? SESSION_STATES.ACTIVE : SESSION_STATES.CONNECTING,
+          roomId,
+          roomName: previewRoom.name || 'Audio Room',
+          roomCode: previewRoom.room_code || '',
+          roomVisibility: previewRoom.visibility || 'public',
+          roomData: seedState || {
+            room: previewRoom,
+            my_role: initialRole,
+            my_muted: true,
+            participants: optimisticParticipants,
+            join_requests: [],
+            speaker_requests: [],
+            my_speaker_request: null,
+          },
           participants: optimisticParticipants,
-          join_requests: [],
-          speaker_requests: [],
-          my_speaker_request: null,
-        },
-        participants: optimisticParticipants,
-        participantCount: optimisticParticipants.length || previewRoom.participant_count || 1,
-        callId: null,
-        callData: null,
-        myUserId: userId,
-        myRole: initialRole,
-        micMuted: true,
-        playbackMuted: false,
-        speakerState: 'speaker',
-        startedAtMs: Date.now(),
-        minimized: false,
-        hostLeavePromptOpen: false,
-        errorMsg: '',
-        chatMessages: [],
-        reactions: [],
-      });
-    }
+          participantCount: optimisticParticipants.length || previewRoom.participant_count || 1,
+          callId: null,
+          callData: null,
+          myUserId: userId,
+          myRole: initialRole,
+          micMuted: true,
+          playbackMuted: false,
+          speakerState: 'speaker',
+          startedAtMs: Date.now(),
+          minimized: false,
+          hostLeavePromptOpen: false,
+          errorMsg: '',
+          chatMessages: [],
+          reactions: [],
+        });
+      }
 
-    try {
-      let data = seedState;
-      if (!data) {
-        const joinRes = await joinAudioRoom(roomId);
-        data = joinRes?.room_state || (await getAudioRoomState(roomId));
+      try {
+        let data = seedState;
+        if (!data) {
+          const joinRes = await joinAudioRoom(roomId);
+          data = joinRes?.room_state || (await getAudioRoomState(roomId));
+        }
+        // Only abort if this join was superseded or cancelled via cleanup/leave/create.
+        // Do NOT abort simply because previewRoom was omitted (e.g. private join_accepted push).
+        if (this._joiningRoomToken !== joinToken) {
+          return { ok: false, cancelled: true };
+        }
+        await this._activateRoomSession({
+          roomId,
+          userId,
+          initialData: data,
+          minimized: false,
+        });
+        return { ok: true };
+      } catch (err) {
+        if (this._joiningRoomToken === joinToken) {
+          this._finalizeRoomLocalCleanup();
+        }
+        throw err;
+      } finally {
+        if (this._joiningRoomToken === joinToken) {
+          this._joiningRoomToken = null;
+          this._joiningRoomId = null;
+          this._joiningPromise = null;
+        }
       }
-      if (this.state.sessionType === SESSION_TYPES.NONE && !previewRoom) {
-        return { ok: false };
-      }
-      await this._activateRoomSession({
-        roomId,
-        userId,
-        initialData: data,
-        minimized: false,
-      });
-      return { ok: true };
-    } catch (err) {
-      this._finalizeRoomLocalCleanup();
-      throw err;
-    }
+    })();
+
+    this._joiningPromise = runJoin;
+    return runJoin;
   }
 
   _setupRoomRealtimeAndRtc(roomId, userId) {
@@ -1107,6 +1134,9 @@ class PersistentAudioSessionManagerImpl {
 
   _finalizeRoomLocalCleanup() {
     this._creatingRoomToken = null;
+    this._joiningRoomToken = null;
+    this._joiningRoomId = null;
+    this._joiningPromise = null;
     this._teardownMediaClientsOnly();
     const oldSessionId = this.state.sessionId;
     this._setState({ ...INITIAL_STATE, myUserId: this.state.myUserId });
@@ -1404,6 +1434,9 @@ class PersistentAudioSessionManagerImpl {
   }
 
   _teardownMediaClientsOnly() {
+    this._joiningRoomToken = null;
+    this._joiningRoomId = null;
+    this._joiningPromise = null;
     if (this.roomPollTimer) {
       clearInterval(this.roomPollTimer);
       this.roomPollTimer = null;

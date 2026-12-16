@@ -12,6 +12,7 @@ import {
 } from '../services/privateCallsService';
 import {
   getCachedPublicAudioRooms,
+  getMyAudioRoomNotifications,
   listPublicAudioRooms,
   moderateRoomParticipant,
   requestPrivateRoomJoin,
@@ -77,7 +78,9 @@ export default function RoomsScreen({
   const [createError, setCreateError] = useState('');
 
   // Private room gate & active-call switch confirm
-  const [privateGate, setPrivateGate] = useState(null); // { room, status: 'idle'|'pending'|'denied' }
+  const [privateGate, setPrivateGate] = useState(null); // { room, status: 'idle'|'pending'|'denied', requestedAtMs? }
+  const privateGateRef = useRef(null);
+  privateGateRef.current = privateGate;
   const [switchCallConfirmRoom, setSwitchCallConfirmRoom] = useState(null);
 
   // Persistent Audio Room session (owned globally so navigation keeps live audio running)
@@ -181,27 +184,96 @@ export default function RoomsScreen({
     };
   }, [searchQuery]);
 
+  const enterApprovedPrivateRoom = useCallback(
+    async (roomId, roomPreview = null) => {
+      if (!roomId || !currentUser?.id) return;
+      setPrivateGate(null);
+      try {
+        const res = await persistentAudioSessionManager.joinRoomSession({
+          roomId,
+          userId: currentUser.id,
+          roomPreview,
+          currentUser,
+        });
+        if (res?.requiresConfirmation === 'ACTIVE_CALL') {
+          setSwitchCallConfirmRoom(roomPreview || { id: roomId, visibility: 'private' });
+        }
+      } catch (err) {
+        showToast(err?.message || 'Unable to join room.');
+      }
+    },
+    [currentUser, showToast]
+  );
+
   // Real-time notifications for private room join approvals
   useEffect(() => {
     if (!currentUser?.id) return undefined;
     return subscribeUserRoomNotifications(currentUser.id, (notif) => {
       if (notif?.message) showToast(notif.message);
       if (notif?.type === 'join_accepted' && notif.roomId) {
-        setPrivateGate(null);
-        persistentAudioSessionManager
-          .joinRoomSession({
-            roomId: notif.roomId,
-            userId: currentUser.id,
-            currentUser,
-          })
-          .catch((err) => showToast(err?.message || 'Unable to join room.'));
+        const preview =
+          privateGateRef.current?.room?.id === notif.roomId ? privateGateRef.current.room : null;
+        enterApprovedPrivateRoom(notif.roomId, preview);
       } else if (notif?.type === 'join_denied') {
         setPrivateGate((prev) => (prev ? { ...prev, status: 'denied' } : prev));
       } else if (notif?.type === 'room_ended' || notif?.type === 'remove_participant') {
         refreshPublicRooms({ force: true });
       }
     });
-  }, [currentUser, showToast, refreshPublicRooms]);
+  }, [currentUser, showToast, refreshPublicRooms, enterApprovedPrivateRoom]);
+
+  // Safety-net fallback poll while waiting in privateGate so a dropped WebSocket frame still auto-enters the guest
+  const pendingPrivateRoomId =
+    privateGate?.status === 'pending' ? privateGate?.room?.id || '' : '';
+  const pendingPrivateRequestedAt = privateGate?.requestedAtMs || 0;
+  useEffect(() => {
+    if (!pendingPrivateRoomId || !currentUser?.id) return undefined;
+    let cancelled = false;
+    let checking = false;
+
+    const checkApproval = async () => {
+      if (cancelled || checking) return;
+      checking = true;
+      try {
+        const notifs = await getMyAudioRoomNotifications();
+        if (cancelled || !Array.isArray(notifs)) return;
+        const minTs = pendingPrivateRequestedAt ? pendingPrivateRequestedAt - 30000 : 0;
+        const match = notifs.find(
+          (n) =>
+            n?.room_id === pendingPrivateRoomId &&
+            (n?.type === 'join_accepted' || n?.type === 'join_denied') &&
+            (!n?.created_at || Date.parse(n.created_at) >= minTs)
+        );
+        if (!match) return;
+        if (match.type === 'join_accepted') {
+          if (match.message) showToast(match.message);
+          const preview =
+            privateGateRef.current?.room?.id === pendingPrivateRoomId
+              ? privateGateRef.current.room
+              : null;
+          enterApprovedPrivateRoom(pendingPrivateRoomId, preview);
+        } else if (match.type === 'join_denied') {
+          setPrivateGate((prev) => (prev ? { ...prev, status: 'denied' } : prev));
+        }
+      } catch {
+        // Ignore transient poll errors; next tick retries
+      } finally {
+        checking = false;
+      }
+    };
+
+    const timer = setInterval(checkApproval, 2200);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    pendingPrivateRoomId,
+    pendingPrivateRequestedAt,
+    currentUser?.id,
+    showToast,
+    enterApprovedPrivateRoom,
+  ]);
 
   // Clear local optimistic hand-raise when authoritative state changes or user joins/leaves stage
   useEffect(() => {
@@ -336,10 +408,6 @@ export default function RoomsScreen({
     if (room.status === 'ended') {
       showToast('This room has ended.');
       refreshPublicRooms({ force: true });
-      return;
-    }
-    if (room.visibility === 'private' && room.host_id !== currentUser?.id) {
-      setPrivateGate({ room, status: 'idle' });
       return;
     }
     setJoiningRoomId(room.id);
@@ -1481,12 +1549,18 @@ export default function RoomsScreen({
                 onClick={async () => {
                   triggerLightHaptic();
                   try {
-                    await requestPrivateRoomJoin(
+                    const reqRes = await requestPrivateRoomJoin(
                       privateGate.room.id,
                       [privateGate.room.host_id],
                       currentUser?.username
                     );
-                    setPrivateGate((prev) => (prev ? { ...prev, status: 'pending' } : prev));
+                    if (reqRes?.status === 'accepted') {
+                      await enterApprovedPrivateRoom(privateGate.room.id, privateGate.room);
+                      return;
+                    }
+                    setPrivateGate((prev) =>
+                      prev ? { ...prev, status: 'pending', requestedAtMs: Date.now() } : prev
+                    );
                   } catch (err) {
                     showToast(err?.message || 'Could not send join request.');
                   }
