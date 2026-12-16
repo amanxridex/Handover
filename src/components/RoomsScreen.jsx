@@ -383,27 +383,29 @@ export default function RoomsScreen({
       setRoomName('');
       setRoomVisibility('public');
       setCreateOpen(false);
-      setLivePublicRooms((prev) => [
-        {
-          ...created,
-          host_name: currentUser?.fullName || currentUser?.name || 'You',
-          host_username: currentUser?.username || 'you',
-          host_avatar: currentUser?.avatar || '',
-          participant_count: 1,
-          speakers_count: 1,
-          speakers_preview: [
-            {
-              user_id: currentUser?.id,
-              role: 'host',
-              is_muted: true,
-              full_name: currentUser?.fullName || currentUser?.name || 'You',
-              username: currentUser?.username || 'you',
-              avatar_url: currentUser?.avatar || '',
-            },
-          ],
-        },
-        ...prev.filter((r) => r.id !== created.id),
-      ]);
+      if (roomVisibility !== 'private') {
+        setLivePublicRooms((prev) => [
+          {
+            ...created,
+            host_name: currentUser?.fullName || currentUser?.name || 'You',
+            host_username: currentUser?.username || 'you',
+            host_avatar: currentUser?.avatar || '',
+            participant_count: 1,
+            speakers_count: 1,
+            speakers_preview: [
+              {
+                user_id: currentUser?.id,
+                role: 'host',
+                is_muted: true,
+                full_name: currentUser?.fullName || currentUser?.name || 'You',
+                username: currentUser?.username || 'you',
+                avatar_url: currentUser?.avatar || '',
+              },
+            ],
+          },
+          ...prev.filter((r) => r.id !== created.id),
+        ]);
+      }
       // Single-roundtrip enter using preloaded room_state from create_audio_room
       await persistentAudioSessionManager.joinRoomSession({
         roomId: created.id,

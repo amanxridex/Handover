@@ -2187,6 +2187,13 @@ export default function App() {
             tabs={TABS}
             activeTab={activeTab}
             onSelectTab={handleTabSelect}
+            onOpenProfile={(username) => {
+              if (!username) return;
+              setTransitionMode('push');
+              setViewedUserObj(null);
+              setViewedUsername(username);
+              setActiveTab('search');
+            }}
           />
         ) : activeTab === 'search' && viewedUsername ? (
           <ProfileScreen

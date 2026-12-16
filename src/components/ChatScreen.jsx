@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
   canonicalChatTopic,
@@ -13,9 +13,14 @@ import {
   sortThreadsByLatest,
 } from '../services/chatService';
 import { setCachedValue } from '../services/clientCache';
-import { subscribeRealtimeChannel } from '../services/realtimeService';
+import {
+  broadcastRealtimeEvent,
+  isRealtimeConnected,
+  subscribeRealtimeChannel,
+} from '../services/realtimeService';
 import { playNotificationSound } from '../services/soundService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
+import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import BottomNav from './BottomNav';
 import {
   BackChevronIcon,
@@ -121,6 +126,16 @@ export default function ChatScreen({
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
   const [unreadWhileScrolledUp, setUnreadWhileScrolledUp] = useState(0);
   const [isLaunching, setIsLaunching] = useState(false);
+  const [loadingThreadId, setLoadingThreadId] = useState(null);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [peerSeenAt, setPeerSeenAt] = useState(0);
+  const [refreshingInbox, setRefreshingInbox] = useState(false);
+  const [inboxPullDistance, setInboxPullDistance] = useState(0);
+  const inboxScrollRef = useRef(null);
+  const inboxPullStartYRef = useRef(null);
+  const inboxPullHapticRef = useRef(false);
+  const lastTypingEmitRef = useRef(0);
+  const peerTypingTimerRef = useRef(null);
 
   const activePeerRef = useRef(activePeer);
   activePeerRef.current = activePeer;
@@ -184,7 +199,7 @@ export default function ChatScreen({
     const openThreadId = activeThreadIdRef.current;
     const peerHint = activePeerRef.current;
 
-    setChats((prev) => {
+      setChats((prev) => {
       const prevById = new Map(prev.map((p) => [p.id, p]));
       const dbIds = new Set(dbThreads.map((t) => t.id));
       const normalizedDb = dbThreads.map((t) => {
@@ -222,8 +237,6 @@ export default function ChatScreen({
         };
       });
 
-      preloadDirectThreadsMessages(dbThreads, 6);
-
       // Always preserve an open thread in state even if activePeer wasn't passed or DB poll lagged
       let nextList = normalizedDb;
       if (openThreadId && isUuid(openThreadId) && !dbIds.has(openThreadId)) {
@@ -255,67 +268,76 @@ export default function ChatScreen({
       persistThreadsInboxCache(sorted);
       return sorted;
     });
+    preloadDirectThreadsMessages(dbThreads, 12);
   }, [currentUserId, mergeServerWithLocalMessages, persistThreadsInboxCache]);
 
   const loadActiveMessages = useCallback(async ({ force = false } = {}) => {
     const targetId = activeThreadIdRef.current;
     const peerHint = activePeerRef.current;
     if (!targetId || !isUuid(targetId)) return;
-    const res = await fetchDirectMessages(targetId, { force });
-    if (!res) return;
+    const hasCachedMsgs = Boolean(getCachedDirectMessages(targetId)?.messages?.length);
+    if (!hasCachedMsgs) {
+      setLoadingThreadId(targetId);
+    }
+    try {
+      const res = await fetchDirectMessages(targetId, { force });
+      if (!res) return;
 
-    setChats((prev) => {
-      const exists = prev.some((c) => c.id === targetId);
-      const peerName =
-        res.peer?.name ||
-        peerHint?.fullName ||
-        peerHint?.name ||
-        'Handover Member';
-      const lastMsg =
-        res.messages.length > 0
-          ? res.messages[res.messages.length - 1]
-          : null;
+      setChats((prev) => {
+        const exists = prev.some((c) => c.id === targetId);
+        const peerName =
+          res.peer?.name ||
+          peerHint?.fullName ||
+          peerHint?.name ||
+          'Handover Member';
+        const lastMsg =
+          res.messages.length > 0
+            ? res.messages[res.messages.length - 1]
+            : null;
 
-      let nextList;
-      if (!exists) {
-        nextList = [
-          {
-            id: targetId,
-            shortName: peerName.split(' ')[0] || peerName,
-            name: peerName,
-            username: res.peer?.username || peerHint?.username || '',
-            avatar: res.peer?.avatar || peerHint?.avatar || avatarDefault,
-            time: lastMsg?.time || 'New chat',
-            lastAt: lastMsg?.createdAt || null,
-            preview: lastMsg?.text || 'Start a conversation',
-            isDbThread: true,
-            unreadCount: 0,
-            messages: res.messages,
-          },
-          ...prev,
-        ];
-      } else {
-        nextList = prev.map((c) => {
-          if (c.id !== targetId) return c;
-          const merged = mergeServerWithLocalMessages(c.messages, res.messages);
-          const mergedLast = merged.length > 0 ? merged[merged.length - 1] : null;
-          const nextLastAt = mergedLast?.createdAt || c.lastAt || null;
-          return {
-            ...c,
-            name: res.peer?.name || c.name,
-            shortName: res.peer?.shortName || c.shortName,
-            username: res.peer?.username || c.username || '',
-            avatar: res.peer?.avatar || c.avatar || avatarDefault,
-            preview: mergedLast?.text || c.preview,
-            time: mergedLast?.time || c.time,
-            lastAt: nextLastAt,
-            unreadCount: 0,
-            messages: merged,
-          };
-        });
-      }
-      return sortThreadsByLatest(nextList);
-    });
+        let nextList;
+        if (!exists) {
+          nextList = [
+            {
+              id: targetId,
+              shortName: peerName.split(' ')[0] || peerName,
+              name: peerName,
+              username: res.peer?.username || peerHint?.username || '',
+              avatar: res.peer?.avatar || peerHint?.avatar || avatarDefault,
+              time: lastMsg?.time || 'New chat',
+              lastAt: lastMsg?.createdAt || null,
+              preview: lastMsg?.text || 'Start a conversation',
+              isDbThread: true,
+              unreadCount: 0,
+              messages: res.messages,
+            },
+            ...prev,
+          ];
+        } else {
+          nextList = prev.map((c) => {
+            if (c.id !== targetId) return c;
+            const merged = mergeServerWithLocalMessages(c.messages, res.messages);
+            const mergedLast = merged.length > 0 ? merged[merged.length - 1] : null;
+            const nextLastAt = mergedLast?.createdAt || c.lastAt || null;
+            return {
+              ...c,
+              name: res.peer?.name || c.name,
+              shortName: res.peer?.shortName || c.shortName,
+              username: res.peer?.username || c.username || '',
+              avatar: res.peer?.avatar || c.avatar || avatarDefault,
+              preview: mergedLast?.text || c.preview,
+              time: mergedLast?.time || c.time,
+              lastAt: nextLastAt,
+              unreadCount: 0,
+              messages: merged,
+            };
+          });
+        }
+        return sortThreadsByLatest(nextList);
+      });
+    } finally {
+      setLoadingThreadId((curr) => (curr === targetId ? null : curr));
+    }
   }, [mergeServerWithLocalMessages]);
 
   // Initial load + DB sync when user switches or peer opens
@@ -465,6 +487,16 @@ export default function ChatScreen({
       });
 
       if (isNewMessage) {
+        if (payload.senderId === activeThreadIdRef.current) {
+          setPeerTyping(false);
+          const pairTopic = canonicalChatTopic(currentUserId, payload.senderId);
+          if (pairTopic) {
+            broadcastRealtimeEvent(pairTopic, 'read_ack', {
+              readerId: currentUserId,
+              ts: Date.now(),
+            });
+          }
+        }
         setIncomingAnimIds((prev) => new Set(prev).add(payload.id));
         setTimeout(() => {
           setIncomingAnimIds((prev) => {
@@ -490,22 +522,81 @@ export default function ChatScreen({
     const unsubscribePair = pairTopic
       ? subscribeRealtimeChannel(pairTopic, 'new_dm', syncForced)
       : () => {};
+    const unsubscribeTyping = pairTopic
+      ? subscribeRealtimeChannel(pairTopic, 'typing', (payload) => {
+          if (!payload?.senderId || payload.senderId === currentUserId) return;
+          const active = Boolean(payload.isTyping);
+          setPeerTyping(active);
+          if (peerTypingTimerRef.current) clearTimeout(peerTypingTimerRef.current);
+          if (active) {
+            peerTypingTimerRef.current = setTimeout(() => setPeerTyping(false), 3000);
+          }
+        })
+      : () => {};
+    const unsubscribeReadAck = pairTopic
+      ? subscribeRealtimeChannel(pairTopic, 'read_ack', (payload) => {
+          if (!payload?.readerId || payload.readerId === currentUserId) return;
+          setPeerSeenAt(Number(payload.ts || Date.now()));
+        })
+      : () => {};
 
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-        return;
-      }
-      refreshThreads({ force: true });
-      if (activeThreadId && isUuid(activeThreadId)) {
-        loadActiveMessages({ force: true });
-      }
-    }, 15000);
+    let pollTimer = null;
+    const scheduleBackupSync = () => {
+      const interval = isRealtimeConnected() ? 30000 : 6000;
+      pollTimer = setTimeout(() => {
+        if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+          refreshThreads({ force: true });
+          if (activeThreadId && isUuid(activeThreadId)) {
+            loadActiveMessages({ force: true });
+          }
+        }
+        scheduleBackupSync();
+      }, interval);
+    };
+    scheduleBackupSync();
+
     return () => {
       unsubscribe();
       unsubscribePair();
-      clearInterval(timer);
+      unsubscribeTyping();
+      unsubscribeReadAck();
+      if (pollTimer) clearTimeout(pollTimer);
+      if (peerTypingTimerRef.current) clearTimeout(peerTypingTimerRef.current);
     };
   }, [currentUserId, activeThreadId, refreshThreads, loadActiveMessages, persistThreadsInboxCache]);
+
+  const activeThread = useMemo(() => {
+    const found = chats.find((c) => c.id === activeThreadId);
+    const cachedMsgs =
+      activeThreadId && isUuid(activeThreadId)
+        ? getCachedDirectMessages(activeThreadId)
+        : null;
+    if (found) {
+      if ((!found.messages || found.messages.length === 0) && cachedMsgs?.messages?.length > 0) {
+        return { ...found, messages: cachedMsgs.messages };
+      }
+      return found;
+    }
+    if (activeThreadId && isUuid(activeThreadId)) {
+      const peerName =
+        cachedMsgs?.peer?.name ||
+        activePeer?.fullName ||
+        activePeer?.name ||
+        'Conversation';
+      return {
+        id: activeThreadId,
+        shortName: peerName.split(' ')[0] || peerName,
+        name: peerName,
+        username: cachedMsgs?.peer?.username || activePeer?.username || '',
+        avatar: cachedMsgs?.peer?.avatar || activePeer?.avatar || avatarDefault,
+        time: '',
+        preview: '',
+        isDbThread: true,
+        messages: cachedMsgs?.messages || [],
+      };
+    }
+    return null;
+  }, [chats, activeThreadId, activePeer]);
 
   const filteredChats = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -517,44 +608,35 @@ export default function ChatScreen({
     );
   }, [chats, query]);
 
-  const activeThread = useMemo(() => {
-    const found = chats.find((c) => c.id === activeThreadId);
-    if (found) return found;
-    if (activeThreadId && isUuid(activeThreadId)) {
-      const peerName =
-        activePeer?.fullName || activePeer?.name || 'Loading conversation';
-      return {
-        id: activeThreadId,
-        shortName: peerName.split(' ')[0] || peerName,
-        name: peerName,
-        username: activePeer?.username || '',
-        avatar: activePeer?.avatar || avatarDefault,
-        time: '',
-        preview: '',
-        isDbThread: true,
-        messages: [],
-      };
-    }
-    return null;
-  }, [chats, activeThreadId, activePeer]);
-
   const activeMessages = activeThread?.messages || [];
   const activeMsgsLen = activeMessages.length;
   const activeLastMsg = activeMsgsLen > 0 ? activeMessages[activeMsgsLen - 1] : null;
   const activeLastMsgKey = activeLastMsg ? (activeLastMsg.clientKey || activeLastMsg.id || '') : '';
 
-  // Clear unread indicator when opening a thread
+  // Reset typing / emit read ack when opening a thread
   useEffect(() => {
+    setPeerTyping(false);
+    setPeerSeenAt(0);
     if (!activeThreadId) return;
     setChats((prev) =>
       prev.some((c) => c.id === activeThreadId && c.unreadCount)
         ? prev.map((c) => (c.id === activeThreadId ? { ...c, unreadCount: 0 } : c))
         : prev
     );
-  }, [activeThreadId]);
+    const pairTopic =
+      currentUserId && isUuid(activeThreadId)
+        ? canonicalChatTopic(currentUserId, activeThreadId)
+        : '';
+    if (pairTopic) {
+      broadcastRealtimeEvent(pairTopic, 'read_ack', {
+        readerId: currentUserId,
+        ts: Date.now(),
+      });
+    }
+  }, [activeThreadId, currentUserId]);
 
-  // WhatsApp-style smart bottom pinning: instant on open, sticky only when near bottom or sending
-  useEffect(() => {
+  // Pre-paint WhatsApp-style bottom snap on thread open + smooth auto-scroll on new messages
+  useLayoutEffect(() => {
     const el = messagesContainerRef.current;
     if (!activeThreadId) {
       prevThreadIdRef.current = null;
@@ -701,6 +783,16 @@ export default function ChatScreen({
     const tempId = `me-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const targetId = activeThread.id;
     setDraft('');
+    lastTypingEmitRef.current = 0;
+    if (currentUserId && isUuid(targetId)) {
+      const pairTopic = canonicalChatTopic(currentUserId, targetId);
+      if (pairTopic) {
+        broadcastRealtimeEvent(pairTopic, 'typing', {
+          senderId: currentUserId,
+          isTyping: false,
+        });
+      }
+    }
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
     setUnreadWhileScrolledUp(0);
@@ -774,15 +866,25 @@ export default function ChatScreen({
     await deliverMessage(targetId, msg.id, msg.text);
   };
 
+  const threadSwipeHandlers = useHorizontalSwipe({
+    disabled: !activeThread,
+    onSwipeRight: () => {
+      triggerLightHaptic();
+      onCloseThread?.();
+    },
+  });
+
   if (activeThread) {
     const nameParts = activeThread.name.split(' ');
     const firstName = nameParts[0] || activeThread.name;
     const restName = nameParts.slice(1).join(' ');
+    const isLoadingMsgs = loadingThreadId === activeThread.id && activeThread.messages.length === 0;
 
     return (
       <section
         className="chat-thread-screen screen-stage-view is-push"
         aria-label={`Chat with ${activeThread.name}`}
+        {...threadSwipeHandlers}
       >
         {/* Orange Rounded Conversation Container */}
         <div className="chat-thread-surface">
@@ -808,7 +910,11 @@ export default function ChatScreen({
 
               <div className="chat-thread-title">
                 <span className="chat-thread-first">{firstName}</span>
-                {restName && <span className="chat-thread-last">{restName}</span>}
+                {peerTyping ? (
+                  <span className="chat-thread-typing">typing...</span>
+                ) : (
+                  restName && <span className="chat-thread-last">{restName}</span>
+                )}
               </div>
             </div>
 
@@ -859,7 +965,13 @@ export default function ChatScreen({
             {activeThread.messages.length > 0 && (
               <div className="chat-thread-spacer" aria-hidden="true" />
             )}
-            {activeThread.messages.length === 0 && (
+            {isLoadingMsgs ? (
+              <div className="chat-thread-loading">
+                <div className="chat-msg-skel is-left" />
+                <div className="chat-msg-skel is-right" />
+                <div className="chat-msg-skel is-left is-sm" />
+              </div>
+            ) : activeThread.messages.length === 0 ? (
               <div className="profile-empty-state" style={{ marginTop: 48 }}>
                 <span className="profile-empty-title" style={{ color: '#fff' }}>
                   Say hi to {activeThread.shortName}
@@ -868,7 +980,7 @@ export default function ChatScreen({
                   Messages you send here are saved and delivered in real time.
                 </p>
               </div>
-            )}
+            ) : null}
             {activeThread.messages.map((msg) => {
               if (msg.kind === 'call') {
                 const isMissed =
@@ -933,6 +1045,21 @@ export default function ChatScreen({
                   <span className="chat-bubble-text">{msg.text}</span>
                   <span className="chat-bubble-time">
                     {msg.failed ? 'Not sent · Tap to retry' : msg.time}
+                    {msg.from === 'me' && !msg.failed && (
+                      <span
+                        className={`chat-bubble-tick ${
+                          peerSeenAt &&
+                          (!msg.createdAt || Date.parse(msg.createdAt) <= peerSeenAt)
+                            ? 'is-seen'
+                            : msg.pending
+                              ? 'is-pending'
+                              : 'is-sent'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {msg.pending ? ' ✓' : ' ✓✓'}
+                      </span>
+                    )}
                   </span>
                 </div>
               );
@@ -966,7 +1093,21 @@ export default function ChatScreen({
               className="chat-thread-input"
               placeholder="Your Message..."
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setDraft(nextVal);
+                if (currentUserId && isUuid(activeThread.id)) {
+                  const pairTopic = canonicalChatTopic(currentUserId, activeThread.id);
+                  const nowMs = Date.now();
+                  if (pairTopic && (nowMs - lastTypingEmitRef.current > 1400 || !nextVal.trim())) {
+                    lastTypingEmitRef.current = nowMs;
+                    broadcastRealtimeEvent(pairTopic, 'typing', {
+                      senderId: currentUserId,
+                      isTyping: Boolean(nextVal.trim()),
+                    });
+                  }
+                }
+              }}
             />
             <button
               type="submit"
@@ -991,11 +1132,82 @@ export default function ChatScreen({
     );
   }
 
+  const CHAT_PULL_THRESHOLD = 58;
+  const triggerInboxRefresh = async () => {
+    if (refreshingInbox) return;
+    setRefreshingInbox(true);
+    setInboxPullDistance(54);
+    try {
+      await Promise.all([
+        refreshThreads({ force: true }),
+        new Promise((r) => setTimeout(r, 380)),
+      ]);
+    } finally {
+      setRefreshingInbox(false);
+      setInboxPullDistance(0);
+    }
+  };
+
   return (
     <section className="chat-screen" aria-label="Chats">
-      <div className="chat-scroll">
+      <div
+        ref={inboxScrollRef}
+        className="chat-scroll"
+        onTouchStart={(e) => {
+          const scroller = inboxScrollRef.current;
+          if (!scroller || scroller.scrollTop > 2 || refreshingInbox) {
+            inboxPullStartYRef.current = null;
+            return;
+          }
+          if (e.touches?.[0]) {
+            inboxPullStartYRef.current = e.touches[0].clientY;
+            inboxPullHapticRef.current = false;
+          }
+        }}
+        onTouchMove={(e) => {
+          if (inboxPullStartYRef.current === null || refreshingInbox) return;
+          const scroller = inboxScrollRef.current;
+          if (!scroller || scroller.scrollTop > 2) {
+            inboxPullStartYRef.current = null;
+            setInboxPullDistance(0);
+            return;
+          }
+          const dy = (e.touches?.[0]?.clientY || 0) - inboxPullStartYRef.current;
+          if (dy <= 0) {
+            setInboxPullDistance(0);
+            return;
+          }
+          const damped = Math.min(82, Math.round(dy * 0.45));
+          setInboxPullDistance(damped);
+          if (damped >= CHAT_PULL_THRESHOLD && !inboxPullHapticRef.current) {
+            inboxPullHapticRef.current = true;
+            triggerLightHaptic();
+          }
+        }}
+        onTouchEnd={() => {
+          if (inboxPullStartYRef.current === null) return;
+          inboxPullStartYRef.current = null;
+          if (inboxPullDistance >= CHAT_PULL_THRESHOLD) {
+            triggerInboxRefresh();
+          } else {
+            setInboxPullDistance(0);
+          }
+        }}
+        onTouchCancel={() => {
+          inboxPullStartYRef.current = null;
+          setInboxPullDistance(0);
+        }}
+      >
+        {(inboxPullDistance > 0 || refreshingInbox) && (
+          <div className="chat-ptr-pill" role="status">
+            {refreshingInbox ? 'Refreshing chats...' : inboxPullDistance >= CHAT_PULL_THRESHOLD ? 'Release to refresh' : 'Pull to refresh'}
+          </div>
+        )}
         {/* Top Warm Amber-Orange Card */}
-        <div className="chat-hero-card">
+        <div
+          className="chat-hero-card"
+          style={inboxPullDistance > 0 ? { transform: `translateY(${Math.round(inboxPullDistance * 0.45)}px)` } : undefined}
+        >
           <div className="chat-search-row">
             <label className="chat-search-pill" aria-label="Search chats">
               <ChatSearchIcon />
@@ -1006,6 +1218,20 @@ export default function ChatScreen({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
+              {query && (
+                <button
+                  type="button"
+                  className="chat-search-clear"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    triggerLightHaptic();
+                    setQuery('');
+                  }}
+                  aria-label="Clear chat search"
+                >
+                  ✕
+                </button>
+              )}
             </label>
 
             {onOpenCallsHistory && (

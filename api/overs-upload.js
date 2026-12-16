@@ -12,7 +12,7 @@ function sha256Hex(data) {
   return crypto.createHash('sha256').update(data, 'utf8').digest('hex');
 }
 
-function createPresignedPutUrl({
+export function createPresignedPutUrl({
   accountId,
   bucket,
   key,
@@ -117,4 +117,49 @@ export default async function handler(req, res) {
       error: err?.message || 'PRESIGN_FAILED',
     });
   }
+}
+
+export async function uploadBufferToR2IfConfigured({
+  buffer,
+  contentType = 'application/octet-stream',
+  actorId = 'creator',
+  ext = 'mp4',
+}) {
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
+  if (!accessKeyId || !secretAccessKey || !buffer?.length) {
+    return null;
+  }
+
+  const safeExt = String(ext || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp4';
+  const safeActor = String(actorId || 'creator').replace(/[^a-zA-Z0-9_-]/g, '') || 'creator';
+  const key = `${safeActor}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${safeExt}`;
+  const accountId = process.env.R2_ACCOUNT_ID || DEFAULT_ACCOUNT_ID;
+  const bucket = process.env.R2_BUCKET || DEFAULT_BUCKET;
+  const publicBase = (process.env.R2_PUBLIC_URL || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
+
+  const uploadUrl = createPresignedPutUrl({
+    accountId,
+    bucket,
+    key,
+    accessKeyId,
+    secretAccessKey,
+  });
+
+  const putRes = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': contentType || 'application/octet-stream',
+    },
+    body: buffer,
+  });
+  if (!putRes.ok) {
+    throw new Error(`R2_PUT_FAILED_${putRes.status}`);
+  }
+  return {
+    ok: true,
+    key,
+    publicUrl: `${publicBase}/${key}`,
+    persisted: true,
+  };
 }

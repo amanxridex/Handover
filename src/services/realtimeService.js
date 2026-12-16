@@ -10,6 +10,10 @@ let reconnectAttempt = 0;
 let reconnectTimer = null;
 let heartbeatTimer = null;
 
+export function isRealtimeConnected() {
+  return Boolean(socket && socketReady && socket.readyState === WebSocket.OPEN);
+}
+
 export function sanitizeRealtimeAvatar(avatar, profileId = '') {
   const val = String(avatar || '');
   if (val.startsWith('/api/avatar') || /^https?:\/\//i.test(val)) {

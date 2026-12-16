@@ -44,6 +44,7 @@ function mapOverRow(row) {
   const isVideo = row.media_type !== 'image';
   return {
     id: row.id,
+    authorId: row.author_id || '',
     feedType: 'for-you',
     username: row.author_username || 'creator',
     displayName: row.author_name || 'Creator',
@@ -60,6 +61,27 @@ function mapOverRow(row) {
     comments: [],
     createdAt: row.created_at,
   };
+}
+
+export async function fetchMyFollowingIds(profileId) {
+  if (!isSupabaseConfigured || !supabase || !isUuid(profileId)) return new Set();
+  return withSwrCache(
+    `follows:ids:${profileId}`,
+    async () => {
+      try {
+        const { data, error } = await supabase
+          .from('follows')
+          .select('following_id')
+          .eq('follower_id', profileId)
+          .limit(200);
+        if (error || !Array.isArray(data)) return [];
+        return data.map((r) => r.following_id).filter(Boolean);
+      } catch {
+        return [];
+      }
+    },
+    { ttlMs: 30000 }
+  ).then((arr) => new Set(Array.isArray(arr) ? arr : []));
 }
 
 export function getCachedOversFeed() {

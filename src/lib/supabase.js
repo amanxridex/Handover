@@ -128,6 +128,143 @@ async function callAwsRpc(fnName, params = {}) {
   return json;
 }
 
+function createAwsQueryBuilder(table) {
+  const state = {
+    table,
+    mode: 'select',
+    selectCols: '*',
+    returnSelect: null,
+    countExact: false,
+    headOnly: false,
+    filters: [],
+    orders: [],
+    limitVal: null,
+    rangeFrom: null,
+    rangeTo: null,
+    singleMode: null,
+    rows: null,
+    patch: null,
+    onConflict: '',
+  };
+
+  const builder = {
+    select(cols = '*', opts = {}) {
+      if (state.mode === 'insert' || state.mode === 'upsert' || state.mode === 'update' || state.mode === 'delete') {
+        state.returnSelect = cols;
+      } else {
+        state.mode = 'select';
+        state.selectCols = cols;
+        if (opts?.count === 'exact') state.countExact = true;
+        if (opts?.head) state.headOnly = true;
+      }
+      return builder;
+    },
+    insert(rows) {
+      state.mode = 'insert';
+      state.rows = rows;
+      return builder;
+    },
+    upsert(rows, opts = {}) {
+      state.mode = 'upsert';
+      state.rows = rows;
+      state.onConflict = String(opts?.onConflict || '');
+      return builder;
+    },
+    update(patch) {
+      state.mode = 'update';
+      state.patch = patch;
+      return builder;
+    },
+    delete() {
+      state.mode = 'delete';
+      return builder;
+    },
+    eq(col, val) {
+      state.filters.push({ op: '=', col, val });
+      return builder;
+    },
+    neq(col, val) {
+      state.filters.push({ op: '<>', col, val });
+      return builder;
+    },
+    lt(col, val) {
+      state.filters.push({ op: '<', col, val });
+      return builder;
+    },
+    gt(col, val) {
+      state.filters.push({ op: '>', col, val });
+      return builder;
+    },
+    gte(col, val) {
+      state.filters.push({ op: '>=', col, val });
+      return builder;
+    },
+    lte(col, val) {
+      state.filters.push({ op: '<=', col, val });
+      return builder;
+    },
+    is(col, val) {
+      state.filters.push({ op: 'is', col, val });
+      return builder;
+    },
+    ilike(col, val) {
+      state.filters.push({ op: 'ilike', col, val });
+      return builder;
+    },
+    in(col, arr) {
+      state.filters.push({ op: 'in', col, val: Array.isArray(arr) ? arr : [] });
+      return builder;
+    },
+    or(expr) {
+      state.filters.push({ op: 'or', expr: String(expr || '') });
+      return builder;
+    },
+    order(col, { ascending = true } = {}) {
+      state.orders.push({ col, ascending });
+      return builder;
+    },
+    limit(n) {
+      state.limitVal = Number(n);
+      return builder;
+    },
+    range(fromIdx, toIdx) {
+      state.rangeFrom = Number(fromIdx);
+      state.rangeTo = Number(toIdx);
+      return builder;
+    },
+    maybeSingle() {
+      state.singleMode = 'maybeSingle';
+      return builder;
+    },
+    single() {
+      state.singleMode = 'single';
+      return builder;
+    },
+    async _exec() {
+      try {
+        const origin = getAwsApiOrigin();
+        const res = await fetch(`${origin}/api/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(state),
+        });
+        const json = await res.json().catch(() => null);
+        if (!json) {
+          return { data: null, count: 0, error: { message: 'QUERY_INVALID_JSON' } };
+        }
+        return json;
+      } catch (err) {
+        return { data: null, count: 0, error: { message: err?.message || 'QUERY_NETWORK_ERROR' } };
+      }
+    },
+    then(resolve, reject) {
+      return builder._exec().then(resolve, reject);
+    },
+  };
+
+  return builder;
+}
+
 export const isSupabaseConfigured = Boolean(AWS_ONLY_BUILD || awsFullApiReady || legacySupabase);
 
 export const supabase = isSupabaseConfigured
@@ -150,23 +287,14 @@ export const supabase = isSupabaseConfigured
           : { data: null, error: { message: 'BACKEND_UNAVAILABLE' } };
       },
       from(table) {
-        if (legacySupabase && !AWS_ONLY_BUILD) {
+        if (awsFullApiReady || AWS_ONLY_BUILD) {
+          return createAwsQueryBuilder(table);
+        }
+        if (legacySupabase) {
           return legacySupabase.from(table);
         }
         return {
-          insert: async (row) => {
-            if (table === 'user_feedback') {
-              const origin = getAwsApiOrigin();
-              const res = await fetch(`${origin}/api/feedback`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(row),
-              });
-              const json = await res.json().catch(() => ({}));
-              return { error: res.ok && json.ok ? null : { message: json.error || 'FAILED' } };
-            }
-            return { error: { message: 'UNSUPPORTED_TABLE' } };
-          },
+          insert: async () => ({ data: null, error: { message: 'BACKEND_UNAVAILABLE' } }),
         };
       },
       get storage() {

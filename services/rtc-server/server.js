@@ -14,7 +14,7 @@ import profileHandler from '../../api/profile.js';
 import commentsHandler from '../../api/comments.js';
 import avatarHandler from '../../api/avatar.js';
 import invalidateHandler from '../../api/invalidate.js';
-import oversUploadHandler from '../../api/overs-upload.js';
+import oversUploadHandler, { uploadBufferToR2IfConfigured } from '../../api/overs-upload.js';
 import { createPgSupabaseCompat } from '../aws/pgSupabaseCompat.js';
 import { readJsonRequestBody, runApiHandler } from '../aws/httpCompat.js';
 import { HandoverMediasoupEngine } from '../media/mediasoupEngine.js';
@@ -165,6 +165,43 @@ const callController = new HandoverCallController({
   verifySession,
 });
 
+const SAFE_QUERY_TABLES = new Set([
+  'posts',
+  'post_counters',
+  'post_likes',
+  'post_comments',
+  'comment_likes',
+  'overs',
+  'over_likes',
+  'over_comments',
+  'profiles',
+  'follows',
+  'notifications',
+  'brand_deals',
+  'brand_deal_applications',
+  'user_feedback',
+  'user_settings',
+]);
+
+const FORBIDDEN_SELECT_RE = /\b(password_hash|passcode_hash|token_hash)\b/i;
+
+function invalidateTableCachesInBg(table) {
+  if (!redisPub) return;
+  const keys = [];
+  if (table === 'posts' || table === 'post_likes' || table === 'post_counters' || table === 'post_comments') {
+    keys.push('handover:feed:posts:v2', 'handover:feed:posts:v1');
+  } else if (table === 'overs' || table === 'over_likes' || table === 'over_comments') {
+    keys.push('handover:overs:feed:v1', 'handover:overs:feed:v1:15', 'handover:overs:feed:v1:20');
+  } else if (table === 'brand_deals') {
+    keys.push('handover:deals:active:v1');
+  } else if (table === 'profiles') {
+    keys.push('handover:founders:directory:v2', 'handover:creators:directory:v1');
+  }
+  if (keys.length > 0) {
+    redisPub.del(...keys).catch(() => {});
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, x-session-token, x-file-ext, x-actor-id');
@@ -275,6 +312,91 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Safe self-hosted PostgreSQL Table Query bridge for .from(...) calls
+  if (url.pathname === '/api/query' && req.method === 'POST') {
+    if (!pgCompat) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const body = await readJsonRequestBody(req, 16 * 1024 * 1024);
+      const table = String(body?.table || '').trim();
+      if (!SAFE_QUERY_TABLES.has(table)) {
+        sendJson(res, 403, { data: null, error: { message: `FORBIDDEN_TABLE:${table}` } });
+        return;
+      }
+
+      const mode = String(body?.mode || 'select').trim();
+      const selectCols = String(body?.selectCols || '*').trim();
+      if (FORBIDDEN_SELECT_RE.test(selectCols) || (body?.returnSelect && FORBIDDEN_SELECT_RE.test(String(body.returnSelect)))) {
+        sendJson(res, 403, { data: null, error: { message: 'FORBIDDEN_COLUMN' } });
+        return;
+      }
+
+      let q = pgCompat.from(table);
+      if (mode === 'insert') {
+        q = q.insert(body.rows);
+        if (body.returnSelect) q = q.select(body.returnSelect);
+      } else if (mode === 'upsert') {
+        q = q.upsert(body.rows, { onConflict: body.onConflict || '' });
+        if (body.returnSelect) q = q.select(body.returnSelect);
+      } else if (mode === 'update') {
+        q = q.update(body.patch);
+      } else if (mode === 'delete') {
+        q = q.delete();
+      } else {
+        q = q.select(selectCols, {
+          count: body?.countExact ? 'exact' : undefined,
+          head: Boolean(body?.headOnly),
+        });
+      }
+
+      if (Array.isArray(body?.filters)) {
+        for (const f of body.filters) {
+          if (!f || !f.col && f.op !== 'or') continue;
+          if (f.op === '=') q = q.eq(f.col, f.val);
+          else if (f.op === '<>') q = q.neq(f.col, f.val);
+          else if (f.op === '<') q = q.lt(f.col, f.val);
+          else if (f.op === '>') q = q.gt(f.col, f.val);
+          else if (f.op === '>=') q = q.gte(f.col, f.val);
+          else if (f.op === '<=') q = q.lte(f.col, f.val);
+          else if (f.op === 'is') q = q.is(f.col, f.val);
+          else if (f.op === 'ilike') q = q.ilike(f.col, f.val);
+          else if (f.op === 'in') q = q.in(f.col, f.val);
+          else if (f.op === 'or') q = q.or(f.expr);
+        }
+      }
+
+      if ((mode === 'update' || mode === 'delete') && body?.returnSelect) {
+        q = q.select(body.returnSelect);
+      }
+
+      if (Array.isArray(body?.orders)) {
+        for (const o of body.orders) {
+          if (o?.col) q = q.order(o.col, { ascending: o.ascending !== false });
+        }
+      }
+
+      if (Number.isFinite(body?.rangeFrom) && Number.isFinite(body?.rangeTo)) {
+        q = q.range(body.rangeFrom, body.rangeTo);
+      } else if (Number.isFinite(body?.limitVal) && body.limitVal > 0) {
+        q = q.limit(body.limitVal);
+      }
+
+      if (body?.singleMode === 'single') q = q.single();
+      else if (body?.singleMode === 'maybeSingle') q = q.maybeSingle();
+
+      const result = await q;
+      if (!result.error && mode !== 'select') {
+        invalidateTableCachesInBg(table);
+      }
+      sendJson(res, result.error ? 400 : 200, result);
+    } catch (err) {
+      sendJson(res, 400, { data: null, error: { message: err?.message || 'QUERY_BAD_REQUEST' } });
+    }
+    return;
+  }
+
   // Direct feedback endpoint
   if (url.pathname === '/api/feedback' && req.method === 'POST') {
     if (!pgCompat) {
@@ -316,7 +438,29 @@ const server = http.createServer(async (req, res) => {
         }
         chunks.push(chunk);
       }
-      fs.writeFileSync(absPath, Buffer.concat(chunks));
+      const fileBuf = Buffer.concat(chunks);
+      if (process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY) {
+        try {
+          const r2Res = await uploadBufferToR2IfConfigured({
+            buffer: fileBuf,
+            contentType: req.headers['content-type'] || 'application/octet-stream',
+            actorId: actor,
+            ext,
+          });
+          if (r2Res?.ok && r2Res.publicUrl) {
+            sendJson(res, 200, {
+              ok: true,
+              publicUrl: r2Res.publicUrl,
+              persisted: true,
+              storage: 'r2',
+            });
+            return;
+          }
+        } catch (r2Err) {
+          console.warn('R2 proxy upload failed, falling back to local disk:', r2Err?.message);
+        }
+      }
+      fs.writeFileSync(absPath, fileBuf);
       const host = req.headers['x-forwarded-host'] || req.headers.host || 'rtc.playstax.xyz';
       const proto = req.headers['x-forwarded-proto'] || 'https';
       sendJson(res, 200, {

@@ -227,7 +227,7 @@ export function getCachedDirectMessages(peerId) {
   return getCachedValue(`chat:thread:${peerId}`);
 }
 
-export function preloadDirectThreadsMessages(threads, maxCount = 6) {
+export function preloadDirectThreadsMessages(threads, maxCount = 12) {
   if (!Array.isArray(threads) || threads.length === 0) return;
   const targets = threads
     .filter((t) => t?.id && isUuid(t.id) && !getCachedDirectMessages(t.id))

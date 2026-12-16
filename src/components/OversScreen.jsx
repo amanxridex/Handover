@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BottomNav from './BottomNav';
 import {
   addOverCommentInDb,
+  fetchMyFollowingIds,
   fetchMyLikedOvers,
   fetchOverCommentsFromDb,
   fetchOversFeed,
@@ -30,18 +31,26 @@ function withFirstFrameHint(url) {
   return `${raw}#t=0.001`;
 }
 
-export default function OversScreen({ currentUser, extraOvers = [], tabs, activeTab, onSelectTab }) {
+export default function OversScreen({
+  currentUser,
+  extraOvers = [],
+  tabs,
+  activeTab,
+  onSelectTab,
+  onOpenProfile,
+}) {
   const initialCached = useMemo(() => getCachedOversFeed() || [], []);
   const [filter, setFilter] = useState('for-you');
   const [dbOvers, setDbOvers] = useState(initialCached);
   const [loading, setLoading] = useState(initialCached.length === 0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(initialCached.length >= PAGE_SIZE);
+  const [followingIds, setFollowingIds] = useState(() => new Set());
   const [likedIds, setLikedIds] = useState({});
   const [initialLikedIds, setInitialLikedIds] = useState({});
   const [savedIds, setSavedIds] = useState({});
   const [pausedIds, setPausedIds] = useState({});
-  const [progressMap, setProgressMap] = useState({});
+  const [waitingId, setWaitingId] = useState(null);
   const [muted, setMuted] = useState(false);
 
   const allOvers = useMemo(
@@ -53,11 +62,16 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   );
 
   const [commentsMap, setCommentsMap] = useState({});
+  const [loadingComments, setLoadingComments] = useState(false);
   const [activeCommentOverId, setActiveCommentOverId] = useState(null);
   const [commentDraft, setCommentDraft] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const feedRef = useRef(null);
   const videoRefs = useRef({});
+  const progressFillRefs = useRef({});
+  const prefetchedUrlsRef = useRef(new Set());
+  const waitingTimerRef = useRef(null);
+  const lastVideoTimeRef = useRef({ id: null, t: -1, stalledFrames: 0 });
   const [activeSlideId, setActiveSlideId] = useState(() => {
     const first = extraOvers[0] || initialCached[0];
     return first ? first.id : null;
@@ -65,6 +79,11 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
 
   useEffect(() => {
     let active = true;
+    if (currentUser?.id) {
+      fetchMyFollowingIds(currentUser.id).then((set) => {
+        if (active && set) setFollowingIds(set);
+      });
+    }
     fetchOversFeed({ limit: PAGE_SIZE })
       .then((rows) => {
         if (!active) return;
@@ -96,19 +115,33 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     };
   }, [currentUser?.id]);
 
-  const visibleOvers = useMemo(
-    () =>
-      filter === 'following'
-        ? allOvers.filter((item) => item.feedType === 'following')
-        : allOvers,
-    [allOvers, filter]
-  );
+  // If newly published Over arrives at extraOvers[0], focus and play it immediately
+  const topExtraId = extraOvers[0]?.id || null;
+  useEffect(() => {
+    if (!topExtraId) return;
+    setActiveSlideId(topExtraId);
+    feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [topExtraId]);
+
+  const visibleOvers = useMemo(() => {
+    if (filter === 'following') {
+      return allOvers.filter(
+        (item) =>
+          item.feedType === 'following' ||
+          (item.authorId && followingIds.has(item.authorId)) ||
+          (currentUser?.id && item.authorId === currentUser.id)
+      );
+    }
+    return allOvers;
+  }, [allOvers, filter, followingIds, currentUser?.id]);
 
   const activeIndex = useMemo(() => {
     if (visibleOvers.length === 0) return 0;
     const idx = visibleOvers.findIndex((item) => item.id === activeSlideId);
     return idx >= 0 ? idx : 0;
   }, [visibleOvers, activeSlideId]);
+
+  const currentActiveId = visibleOvers[activeIndex]?.id || null;
 
   const loadMoreOvers = useCallback(async () => {
     if (loadingMore || !hasMore || dbOvers.length === 0) return;
@@ -147,6 +180,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     }
   }, [loadingMore, hasMore, dbOvers, currentUser?.id]);
 
+  // Preload next batch & warm initial byte ranges for the next 2 upcoming videos
   useEffect(() => {
     if (
       hasMore &&
@@ -156,33 +190,74 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
     ) {
       loadMoreOvers();
     }
-  }, [activeIndex, visibleOvers.length, hasMore, loadingMore, loadMoreOvers]);
+    visibleOvers
+      .slice(activeIndex + 1, activeIndex + 3)
+      .forEach((item) => {
+        const url = item?.videoUrl;
+        if (!url || url.startsWith('data:') || prefetchedUrlsRef.current.has(url)) {
+          return;
+        }
+        prefetchedUrlsRef.current.add(url);
+        fetch(url, { headers: { Range: 'bytes=0-262143' } }).catch(() => {});
+      });
+  }, [activeIndex, visibleOvers, hasMore, loadingMore, loadMoreOvers]);
 
+  // Dual tracking (IntersectionObserver + snap scroll settle) so fast flicks always lock activeSlideId
   useEffect(() => {
     const root = feedRef.current;
     if (!root) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.58) {
             const slideId = entry.target.getAttribute('data-over-id');
             if (slideId) setActiveSlideId(slideId);
           }
         }
       },
-      { root, threshold: 0.6 }
+      { root, threshold: [0.58, 0.85] }
     );
     const slides = root.querySelectorAll('[data-over-id]');
     slides.forEach((el) => observer.observe(el));
-    return () => observer.disconnect();
-  }, [visibleOvers.length, filter]);
 
+    let settleTimer = null;
+    const onScroll = () => {
+      if (settleTimer) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        if (!root.clientHeight) return;
+        const snappedIdx = Math.max(
+          0,
+          Math.min(
+            visibleOvers.length - 1,
+            Math.round(root.scrollTop / root.clientHeight)
+          )
+        );
+        const snappedItem = visibleOvers[snappedIdx];
+        if (snappedItem?.id) {
+          setActiveSlideId((prev) => (prev === snappedItem.id ? prev : snappedItem.id));
+        }
+      }, 90);
+    };
+    root.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      root.removeEventListener('scroll', onScroll);
+      if (settleTimer) clearTimeout(settleTimer);
+    };
+  }, [visibleOvers, filter]);
+
+  // Play only active video decoder, pause all neighbors cleanly
   useEffect(() => {
+    setWaitingId(null);
+    if (waitingTimerRef.current) {
+      clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+    }
     Object.entries(videoRefs.current).forEach(([id, videoEl]) => {
       if (!videoEl) return;
       videoEl.muted = muted;
       videoEl.volume = 1;
-      if (id === activeSlideId && !pausedIds[id]) {
+      if (id === currentActiveId && !pausedIds[id]) {
         videoEl.play().catch(() => {
           if (!videoEl.muted) {
             videoEl.muted = true;
@@ -194,7 +269,63 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
         videoEl.pause();
       }
     });
-  }, [activeSlideId, pausedIds, muted, visibleOvers.length]);
+  }, [currentActiveId, pausedIds, muted]);
+
+  // 60fps zero-re-render DOM progress bar: ONLY advances when active video frames are actively playing
+  useEffect(() => {
+    if (!currentActiveId || pausedIds[currentActiveId]) {
+      return undefined;
+    }
+    let rafId = 0;
+    const tick = () => {
+      const videoEl = videoRefs.current[currentActiveId];
+      const fillEl = progressFillRefs.current[currentActiveId];
+      if (
+        videoEl &&
+        fillEl &&
+        !videoEl.paused &&
+        !videoEl.ended &&
+        videoEl.readyState >= 2 &&
+        videoEl.duration > 0
+      ) {
+        const cur = videoEl.currentTime;
+        const prevTracker = lastVideoTimeRef.current;
+        if (prevTracker.id !== currentActiveId) {
+          lastVideoTimeRef.current = { id: currentActiveId, t: cur, stalledFrames: 0 };
+        } else if (Math.abs(cur - prevTracker.t) > 0.0001) {
+          prevTracker.t = cur;
+          prevTracker.stalledFrames = 0;
+          const ratio = Math.max(0, Math.min(1, cur / videoEl.duration));
+          fillEl.style.transform = `scaleX(${ratio})`;
+        } else {
+          prevTracker.stalledFrames += 1;
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [currentActiveId, pausedIds]);
+
+  const clearWaitingSpinner = useCallback(() => {
+    if (waitingTimerRef.current) {
+      clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+    }
+    setWaitingId(null);
+  }, []);
+
+  const armWaitingSpinner = useCallback((id) => {
+    if (waitingTimerRef.current) clearTimeout(waitingTimerRef.current);
+    waitingTimerRef.current = setTimeout(() => {
+      const el = videoRefs.current[id];
+      if (el && !el.paused && el.readyState < 3) {
+        setWaitingId(id);
+      }
+    }, 240);
+  }, []);
 
   const showToast = (msg) => {
     setToastMsg(msg);
@@ -230,14 +361,19 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   };
 
   const togglePause = (id) => {
+    triggerLightHaptic();
     setPausedIds((prev) => {
       const nextPaused = !prev[id];
       const videoEl = videoRefs.current[id];
       if (videoEl) {
         videoEl.muted = muted;
         videoEl.volume = 1;
-        if (nextPaused) videoEl.pause();
-        else videoEl.play().catch(() => {});
+        if (nextPaused) {
+          videoEl.pause();
+          clearWaitingSpinner();
+        } else {
+          videoEl.play().catch(() => {});
+        }
       }
       return { ...prev, [id]: nextPaused };
     });
@@ -246,7 +382,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
   const handleShare = (item) => {
     triggerLightHaptic();
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(`https://handover.app/overs/${item.id}`).catch(() => {});
+      navigator.clipboard.writeText(`https://handover.playstax.xyz/overs/${item.id}`).catch(() => {});
     }
     showToast(`Link copied for @${item.username}`);
   };
@@ -302,6 +438,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
             onClick={() => {
               triggerLightHaptic();
               setFilter('for-you');
+              setActiveSlideId(allOvers[0]?.id || null);
               feedRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           >
@@ -328,11 +465,11 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
             triggerLightHaptic();
             setMuted((m) => {
               const nextMuted = !m;
-              const activeEl = activeSlideId ? videoRefs.current[activeSlideId] : null;
+              const activeEl = currentActiveId ? videoRefs.current[currentActiveId] : null;
               if (activeEl) {
                 activeEl.muted = nextMuted;
                 activeEl.volume = 1;
-                if (!nextMuted && activeEl.paused && !pausedIds[activeSlideId]) {
+                if (!nextMuted && activeEl.paused && !pausedIds[currentActiveId]) {
                   activeEl.play().catch(() => {});
                 }
               }
@@ -355,29 +492,45 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
         </button>
       </header>
 
-      {/* Vertical Snap-Scrolling Reels Feed */}
+      {/* Vertical Snap-Scrolling Reels Feed (3-slot decoder window for 60fps Android WebView) */}
       <div ref={feedRef} className="overs-feed">
         {loading && visibleOvers.length === 0 ? (
           <div className="overs-loading-state">Loading Overs...</div>
         ) : visibleOvers.length === 0 ? (
-          <div className="overs-loading-state">No Overs yet.</div>
+          <div className="overs-loading-state">
+            {filter === 'following' ? (
+              <div className="overs-empty-following">
+                <p>Follow creators on Home or Rooms to see their Overs here.</p>
+                <button
+                  type="button"
+                  className="overs-empty-cta"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setFilter('for-you');
+                  }}
+                >
+                  Browse For You
+                </button>
+              </div>
+            ) : (
+              'No Overs yet.'
+            )}
+          </div>
         ) : (
           visibleOvers.map((item, idx) => {
             const isLiked = Boolean(likedIds[item.id]);
             const isSaved = Boolean(savedIds[item.id]);
             const isPaused = Boolean(pausedIds[item.id]);
-            const isActiveSlide =
-              item.id === activeSlideId || (activeSlideId === null && idx === 0);
+            const isActiveSlide = idx === activeIndex;
+            const inDecoderWindow = Math.abs(idx - activeIndex) <= 1;
             const preloadMode =
-              idx <= Math.max(2, activeIndex + 2) ? 'auto' : 'metadata';
-            const slideProgress = isActiveSlide
-              ? progressMap[item.id] || 0
-              : 0;
+              idx === activeIndex || idx === activeIndex + 1 ? 'auto' : 'metadata';
             const likeCount = getLikeCount(item);
             const commentCount = Math.max(
               item.commentsCount || 0,
               (commentsMap[item.id] || []).length
             );
+            const isWaiting = isActiveSlide && waitingId === item.id && !isPaused;
 
             return (
               <article
@@ -399,41 +552,37 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                   }}
                 >
                   {item.videoUrl ? (
-                    <video
-                      ref={(el) => {
-                        if (el) videoRefs.current[item.id] = el;
-                        else delete videoRefs.current[item.id];
-                      }}
-                      src={withFirstFrameHint(item.videoUrl)}
-                      poster={DARK_VIDEO_POSTER}
-                      className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
-                      loop
-                      autoPlay={isActiveSlide && !isPaused}
-                      playsInline
-                      preload={preloadMode}
-                      muted={muted}
-                      onCanPlay={(e) => {
-                        const el = e.currentTarget;
-                        if (isActiveSlide && !isPaused && el.paused) {
-                          el.play().catch(() => {});
-                        }
-                      }}
-                      onTimeUpdate={(e) => {
-                        const el = e.currentTarget;
-                        if (!isActiveSlide || el.paused || el.ended || !el.duration) {
-                          return;
-                        }
-                        const ratio = Math.max(
-                          0,
-                          Math.min(1, el.currentTime / el.duration)
-                        );
-                        setProgressMap((prev) =>
-                          Math.abs((prev[item.id] || 0) - ratio) < 0.008
-                            ? prev
-                            : { ...prev, [item.id]: ratio }
-                        );
-                      }}
-                    />
+                    inDecoderWindow ? (
+                      <video
+                        ref={(el) => {
+                          if (el) videoRefs.current[item.id] = el;
+                          else delete videoRefs.current[item.id];
+                        }}
+                        src={withFirstFrameHint(item.videoUrl)}
+                        poster={DARK_VIDEO_POSTER}
+                        className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
+                        loop
+                        autoPlay={isActiveSlide && !isPaused}
+                        playsInline
+                        preload={preloadMode}
+                        muted={muted}
+                        onWaiting={() => {
+                          if (isActiveSlide && !isPaused) armWaitingSpinner(item.id);
+                        }}
+                        onPlaying={() => {
+                          if (isActiveSlide) clearWaitingSpinner();
+                        }}
+                        onCanPlay={(e) => {
+                          const el = e.currentTarget;
+                          if (isActiveSlide) clearWaitingSpinner();
+                          if (isActiveSlide && !isPaused && el.paused) {
+                            el.play().catch(() => {});
+                          }
+                        }}
+                      />
+                    ) : (
+                      <div className="overs-slide-placeholder" aria-hidden="true" />
+                    )
                   ) : (
                     <img
                       src={item.media}
@@ -445,6 +594,10 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                   )}
                   <div className="overs-gradient-top" aria-hidden="true" />
                   <div className="overs-gradient-bottom" aria-hidden="true" />
+
+                  {isWaiting && (
+                    <div className="overs-buffering-ring" aria-hidden="true" />
+                  )}
 
                   {isPaused && (
                     <div className="overs-pause-badge" aria-hidden="true">
@@ -459,8 +612,11 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
 
                   <div className="overs-progress-bar" aria-hidden="true">
                     <div
+                      ref={(el) => {
+                        if (el) progressFillRefs.current[item.id] = el;
+                        else delete progressFillRefs.current[item.id];
+                      }}
                       className={`overs-progress-fill ${isPaused ? 'is-paused' : ''}`}
-                      style={{ transform: `scaleX(${slideProgress})` }}
                     />
                   </div>
                 </div>
@@ -493,11 +649,17 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                     onClick={() => {
                       triggerLightHaptic();
                       setActiveCommentOverId(item.id);
-                      fetchOverCommentsFromDb(item.id).then((rows) => {
-                        if (rows.length > 0) {
-                          setCommentsMap((prev) => ({ ...prev, [item.id]: rows }));
-                        }
-                      });
+                      if (!commentsMap[item.id]) {
+                        setLoadingComments(true);
+                      }
+                      fetchOverCommentsFromDb(item.id)
+                        .then((rows) => {
+                          setCommentsMap((prev) => ({
+                            ...prev,
+                            [item.id]: Array.isArray(rows) ? rows : prev[item.id] || [],
+                          }));
+                        })
+                        .finally(() => setLoadingComments(false));
                     }}
                     aria-label="Open comments"
                   >
@@ -557,7 +719,15 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
 
                 {/* Bottom-Left Creator Overlay */}
                 <div className="overs-meta">
-                  <div className="overs-creator-row">
+                  <button
+                    type="button"
+                    className="overs-creator-row"
+                    onClick={() => {
+                      if (!item.username || !onOpenProfile) return;
+                      triggerLightHaptic();
+                      onOpenProfile(item.username);
+                    }}
+                  >
                     <img
                       src={item.avatar || avatarJacob}
                       alt={item.displayName}
@@ -567,7 +737,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                     />
                     <span className="overs-creator-handle">@{item.username}</span>
                     <span className="overs-role-badge">{item.role}</span>
-                  </div>
+                  </button>
                   <p className="overs-caption">{item.caption}</p>
                   <div className="overs-tag-row">
                     <span className="overs-tag-pill">{item.tag}</span>
@@ -611,7 +781,9 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
               </button>
             </div>
             <div className="overs-comments-list">
-              {activeComments.length === 0 ? (
+              {loadingComments && activeComments.length === 0 ? (
+                <p className="overs-comments-empty">Loading comments...</p>
+              ) : activeComments.length === 0 ? (
                 <p className="overs-comments-empty">No comments yet. Start the conversation.</p>
               ) : (
                 activeComments.map((c) => (
@@ -629,6 +801,7 @@ export default function OversScreen({ currentUser, extraOvers = [], tabs, active
                 value={commentDraft}
                 onChange={(e) => setCommentDraft(e.target.value)}
                 placeholder="Add a comment..."
+                autoFocus
               />
               <button type="submit" className="overs-comment-send">
                 Post
