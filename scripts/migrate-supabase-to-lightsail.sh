@@ -81,10 +81,15 @@ $DOCKER_CMD run --rm --network host postgres:17-alpine \
   pg_dump --no-owner --no-privileges --schema=public "$SUPABASE_DATABASE_URL" > "$DUMP_FILE"
 
 # Strip Supabase-specific schema/auth FKs and extension comments so local Postgres 17 loads cleanly
-sed -i -E '/^(CREATE|DROP) SCHEMA (IF EXISTS )?public( CASCADE)?;$/d' "$DUMP_FILE"
-sed -i -E 's/REFERENCES auth\.users\([^)]+\)//g' "$DUMP_FILE"
-sed -i '/ADD CONSTRAINT .* FOREIGN KEY (auth_user_id) REFERENCES auth\.users/d' "$DUMP_FILE"
-sed -i '/^COMMENT ON EXTENSION /d' "$DUMP_FILE"
+python3 -c '
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+s = re.sub(r"^(CREATE|DROP) SCHEMA (IF EXISTS )?public( CASCADE)?;\n", "", s, flags=re.M)
+s = re.sub(r"^COMMENT ON EXTENSION [^\n]+;\n", "", s, flags=re.M)
+s = re.sub(r"ALTER TABLE ONLY [^\n]+\n\s+ADD CONSTRAINT [^\n]+REFERENCES auth\.users\([^)]+\)[^;]*;\n?", "", s)
+open(p, "w", encoding="utf-8").write(s)
+' "$DUMP_FILE"
 
 $DOCKER_CMD exec -i "$PG_CID" psql -h 127.0.0.1 -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 < "$DUMP_FILE"
 rm -f "$DUMP_FILE"
