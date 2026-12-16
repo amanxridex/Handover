@@ -124,6 +124,16 @@ export default function ProfileScreen({
     ? resolvedPublicUser?.username || profileUser?.username || viewedUsername || 'member'
     : currentUser?.username?.trim() || 'member';
 
+  const isSelfProfile =
+    !isPublicView ||
+    Boolean(currentUser?.id && activeProfileId && currentUser.id === activeProfileId) ||
+    Boolean(
+      currentUser?.username &&
+        activeUsername &&
+        currentUser.username.trim().toLowerCase() === activeUsername.trim().toLowerCase()
+    );
+  const isViewingOtherUser = isPublicView && !isSelfProfile;
+
   const displayName = isPublicView
     ? resolvedPublicUser?.fullName || profileUser?.fullName || `@${activeUsername}`
     : currentUser?.name?.trim() || 'Handover Member';
@@ -192,7 +202,7 @@ export default function ProfileScreen({
   }, [activeProfileId, activeUsername]);
 
   useEffect(() => {
-    if (!isPublicView || !activeProfileId) {
+    if (!isViewingOtherUser || !activeProfileId) {
       setIsFollowing(false);
       return;
     }
@@ -204,7 +214,7 @@ export default function ProfileScreen({
     return () => {
       active = false;
     };
-  }, [isPublicView, activeProfileId]);
+  }, [isViewingOtherUser, activeProfileId]);
 
   const loadProfileDeals = useCallback(async () => {
     if (!activeProfileId) {
@@ -268,7 +278,7 @@ export default function ProfileScreen({
   };
 
   const handleToggleFollow = async () => {
-    if (!activeProfileId || followBusy) return;
+    if (!isViewingOtherUser || !activeProfileId || followBusy) return;
     triggerLightHaptic();
     const prevFollowing = isFollowing;
     const prevCount = overview.followersCount;
@@ -329,7 +339,7 @@ export default function ProfileScreen({
           {isPublicView ? <BackTriangleIcon /> : <CloseXIcon />}
         </button>
 
-        {isPublicView ? (
+        {isViewingOtherUser || !onOpenSettings ? (
           <button
             type="button"
             className="profile-circle-btn"
@@ -411,7 +421,7 @@ export default function ProfileScreen({
             </div>
             <p className="profile-handle">@{username}</p>
 
-            {isPublicView ? (
+            {isViewingOtherUser ? (
               <div className="profile-actions">
                 <button
                   type="button"

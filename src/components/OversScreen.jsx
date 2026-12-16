@@ -723,9 +723,18 @@ export default function OversScreen({
                     type="button"
                     className="overs-creator-row"
                     onClick={() => {
-                      if (!item.username || !onOpenProfile) return;
+                      const handle = String(item.username || '')
+                        .replace(/^@/, '')
+                        .trim();
+                      if ((!handle && !item.authorId) || !onOpenProfile) return;
                       triggerLightHaptic();
-                      onOpenProfile(item.username);
+                      onOpenProfile({
+                        id: item.authorId || '',
+                        username: handle,
+                        fullName: item.displayName || (handle ? `@${handle}` : ''),
+                        avatar: item.avatar || '',
+                        role: String(item.role || '').toLowerCase(),
+                      });
                     }}
                   >
                     <img

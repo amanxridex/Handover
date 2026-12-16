@@ -538,6 +538,11 @@ export async function toggleFollowProfile(targetProfileId) {
   if (!token || !targetProfileId || !isSupabaseConfigured || !supabase) {
     return { ok: false, error: 'Sign in required to follow users.' };
   }
+  const me = getStoredOnboardingState();
+  const selfId = me?.id || me?.profileId || '';
+  if (selfId && selfId === targetProfileId) {
+    return { ok: false, error: 'You cannot follow your own profile.' };
+  }
   try {
     const { data, error } = await supabase.rpc('toggle_follow_profile', {
       p_session_token: token,
@@ -549,8 +554,7 @@ export async function toggleFollowProfile(targetProfileId) {
         error: data?.error || error?.message || 'Could not update follow status.',
       };
     }
-    const me = getStoredOnboardingState();
-    const actorId = me?.id || me?.profileId || '';
+    const actorId = selfId;
     invalidateCachePrefix('profile:overview:');
     invalidateServerRedisTags([
       `profile:${targetProfileId}`,

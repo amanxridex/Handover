@@ -1385,6 +1385,37 @@ export default function App() {
     setActiveTab(tabId);
   };
 
+  const openTargetProfile = (target, { closeChat = false, closeNotifications = false } = {}) => {
+    const rawHandle =
+      typeof target === 'string'
+        ? target
+        : target?.username || target?.actorUsername || '';
+    const cleanUsername = String(rawHandle).replace(/^@/, '').trim();
+    const targetId =
+      typeof target === 'object'
+        ? target?.id || target?.authorId || target?.actorId || ''
+        : '';
+    const isSelf =
+      Boolean(targetId && profileId && targetId === profileId) ||
+      Boolean(
+        cleanUsername &&
+          setupData.username &&
+          cleanUsername.toLowerCase() === setupData.username.trim().toLowerCase()
+      );
+    if (closeNotifications) setNotificationsOpen(false);
+    if (closeChat) setActiveChatId(null);
+    if (isSelf || !cleanUsername) {
+      handleTabSelect('profile');
+      return;
+    }
+    setTransitionMode('push');
+    setViewedUserObj(
+      typeof target === 'object' && target?.username ? target : null
+    );
+    setViewedUsername(cleanUsername);
+    setActiveTab('search');
+  };
+
   const handleCloseProfile = () => {
     goBackInHistory();
   };
@@ -2066,15 +2097,7 @@ export default function App() {
               markNotificationReadInDb(id);
             }}
             onOpenProfile={(item) => {
-              setNotificationsOpen(false);
-              if (item?.actorUsername) {
-                setTransitionMode('push');
-                setViewedUserObj(null);
-                setViewedUsername(item.actorUsername);
-                setActiveTab('search');
-              } else {
-                handleTabSelect('profile');
-              }
+              openTargetProfile(item, { closeNotifications: true });
             }}
           />
         ) : activeTab === 'home' ? (
@@ -2119,31 +2142,7 @@ export default function App() {
               setCreatePage('deal');
             }}
             onOpenProfile={(target) => {
-              const rawHandle =
-                typeof target === 'string'
-                  ? target
-                  : target?.username || '';
-              const cleanUsername = String(rawHandle).replace(/^@/, '').trim();
-              const targetId = typeof target === 'object' ? target?.id || '' : '';
-              const isSelf =
-                (targetId && profileId && targetId === profileId) ||
-                (cleanUsername &&
-                  setupData.username &&
-                  cleanUsername.toLowerCase() === setupData.username.toLowerCase());
-              if (isSelf) {
-                handleTabSelect('profile');
-                return;
-              }
-              if (cleanUsername) {
-                setTransitionMode('push');
-                setViewedUserObj(
-                  typeof target === 'object' && target?.username ? target : null
-                );
-                setViewedUsername(cleanUsername);
-                setActiveTab('search');
-                return;
-              }
-              handleTabSelect('profile');
+              openTargetProfile(target);
             }}
             activeCommentsPostId={activeCommentsPostId}
             onOpenComments={(postId) => setActiveCommentsPostId(String(postId))}
@@ -2181,13 +2180,8 @@ export default function App() {
               setCallsHistoryOpen(true);
             }}
             onStartVoiceCall={(peer) => handleStartVoiceCall(peer, { originType: 'CHAT' })}
-            onOpenProfile={(username) => {
-              if (!username) return;
-              setTransitionMode('push');
-              setActiveChatId(null);
-              setViewedUserObj(null);
-              setViewedUsername(username);
-              setActiveTab('search');
+            onOpenProfile={(target) => {
+              openTargetProfile(target, { closeChat: true });
             }}
           />
         ) : activeTab === 'overs' ? (
@@ -2200,23 +2194,31 @@ export default function App() {
             tabs={TABS}
             activeTab={activeTab}
             onSelectTab={handleTabSelect}
-            onOpenProfile={(username) => {
-              if (!username) return;
-              setTransitionMode('push');
-              setViewedUserObj(null);
-              setViewedUsername(username);
-              setActiveTab('search');
+            onOpenProfile={(target) => {
+              openTargetProfile(target);
             }}
           />
         ) : activeTab === 'search' && viewedUsername ? (
           <ProfileScreen
             isPublicView
+            currentUser={{
+              id: profileId,
+              name: selectedUser.name,
+              username: setupData.username,
+              avatar: setupData.avatar,
+              bio: setupData.bio,
+            }}
+            roleDetails={roleDetails}
             viewedUsername={viewedUsername}
             profileUser={
               viewedUserObj?.username?.toLowerCase() === viewedUsername?.toLowerCase()
                 ? viewedUserObj
                 : null
             }
+            onOpenSettings={() => {
+              setTransitionMode('push');
+              setSettingsOpen(true);
+            }}
             showBadges={settings.showBadges}
             onClose={goBackInHistory}
             selectedPost={selectedPost}
