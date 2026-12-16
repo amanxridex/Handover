@@ -28,16 +28,19 @@ fi
 
 if [ -z "${POSTGRES_PASSWORD:-}" ]; then
   POSTGRES_PASSWORD="$(openssl rand -hex 20)"
-  echo "POSTGRES_DB=${POSTGRES_DB:-handover}" >> "$ENV_FILE"
-  echo "POSTGRES_USER=${POSTGRES_USER:-handover}" >> "$ENV_FILE"
-  echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}" >> "$ENV_FILE"
+  {
+    echo "POSTGRES_DB=${POSTGRES_DB:-handover}"
+    echo "POSTGRES_USER=${POSTGRES_USER:-handover}"
+    echo "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}"
+  } >> "$ENV_FILE"
 fi
 
 PG_DB="${POSTGRES_DB:-handover}"
 PG_USER="${POSTGRES_USER:-handover}"
+export POSTGRES_DB="$PG_DB" POSTGRES_USER="$PG_USER" POSTGRES_PASSWORD
 LOCAL_DB_URL="postgres://${PG_USER}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${PG_DB}"
 
-echo "[1/5] Starting local PostgreSQL 16 & Redis containers..."
+echo "[1/5] Starting local PostgreSQL 17 & Redis containers..."
 $DOCKER_CMD compose --env-file "$ENV_FILE" -f docker-compose.lightsail.yml up -d postgres redis
 
 echo "[2/5] Waiting for local PostgreSQL readiness..."
@@ -57,23 +60,26 @@ CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);
 CREATE SCHEMA IF NOT EXISTS extensions;
 CREATE EXTENSION IF NOT EXISTS pgcrypto SCHEMA extensions;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp" SCHEMA extensions;
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN CREATE ROLE postgres SUPERUSER LOGIN; END IF;
 END $$;
 SQL
 
 echo "[4/5] Dumping public schema + functions + data from Supabase and loading into AWS Postgres..."
 DUMP_FILE="/tmp/handover_supabase_public.sql"
 rm -f "$DUMP_FILE"
-$DOCKER_CMD run --rm --network host postgres:16-alpine \
+$DOCKER_CMD run --rm --network host postgres:17-alpine \
   pg_dump --no-owner --no-privileges --clean --if-exists --schema=public "$SUPABASE_DATABASE_URL" > "$DUMP_FILE"
 
-# Remove any auth.users foreign-key dependency so local Postgres stays 100% standalone
+# Strip Supabase-specific auth foreign keys and extension comments so local Postgres 17 loads cleanly
 sed -i -E 's/REFERENCES auth\.users\([^)]+\)//g' "$DUMP_FILE"
 sed -i '/ADD CONSTRAINT .* FOREIGN KEY (auth_user_id) REFERENCES auth\.users/d' "$DUMP_FILE"
+sed -i '/^COMMENT ON EXTENSION /d' "$DUMP_FILE"
 
 $DOCKER_CMD exec -i "$PG_CID" psql -h 127.0.0.1 -U "$PG_USER" -d "$PG_DB" -v ON_ERROR_STOP=1 < "$DUMP_FILE"
 rm -f "$DUMP_FILE"
@@ -83,6 +89,10 @@ if grep -q '^DATABASE_URL=' "$ENV_FILE"; then
   sed -i "s|^DATABASE_URL=.*|DATABASE_URL=${LOCAL_DB_URL}|" "$ENV_FILE"
 else
   echo "DATABASE_URL=${LOCAL_DB_URL}" >> "$ENV_FILE"
+fi
+
+if grep -q '^ALLOWED_WS_ORIGINS=' "$ENV_FILE" && ! grep -q 'rtc.playstax.xyz' "$ENV_FILE"; then
+  sed -i 's|^ALLOWED_WS_ORIGINS=\(.*\)|ALLOWED_WS_ORIGINS=\1,https://rtc.playstax.xyz|' "$ENV_FILE"
 fi
 
 $DOCKER_CMD compose --env-file "$ENV_FILE" -f docker-compose.lightsail.yml up -d --build --remove-orphans

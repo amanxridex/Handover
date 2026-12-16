@@ -11,6 +11,7 @@ ARG VITE_RTC_WS_URL=wss://rtc.playstax.xyz/ws
 ENV VITE_AWS_ONLY=${VITE_AWS_ONLY}
 ENV VITE_RTC_API_URL=${VITE_RTC_API_URL}
 ENV VITE_RTC_WS_URL=${VITE_RTC_WS_URL}
+ENV NODE_OPTIONS=--max-old-space-size=512
 RUN npm run build
 
 FROM node:22-bookworm-slim
