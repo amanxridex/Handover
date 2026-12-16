@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
 import androidx.core.content.ContextCompat;
 
@@ -96,8 +97,10 @@ public final class CallNotificationManager {
     }
 
     public static boolean hasNotificationPermission(Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
         try {
+            boolean enabled = NotificationManagerCompat.from(context).areNotificationsEnabled();
+            if (!enabled) return false;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
             return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
                     == PackageManager.PERMISSION_GRANTED;
         } catch (Throwable t) {

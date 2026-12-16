@@ -313,6 +313,7 @@ export class HandoverPushDeliveryService {
        where d.user_id = $1
          and d.revoked_at is null
          and d.notifications_enabled = true
+         and coalesce(us.notifications_enabled, true) = true
          and coalesce(us.call_notifications_enabled, true) = true
        order by d.last_seen_at desc
        limit 8`,
@@ -349,17 +350,21 @@ export class HandoverPushDeliveryService {
     this.processing = true;
     try {
       while (this.queue.length > 0) {
-        const job = this.queue.shift();
-        try {
-          const res = await this._executeJob(job);
-          if (!res.ok && res.retryable && job.attempt < 2) {
-            setTimeout(() => {
-              this.enqueue({ ...job, attempt: job.attempt + 1 });
-            }, 600 * (job.attempt + 1));
-          }
-        } catch {
-          this.metrics.fcmErrors += 1;
-        }
+        const batch = this.queue.splice(0, 8);
+        await Promise.allSettled(
+          batch.map(async (job) => {
+            try {
+              const res = await this._executeJob(job);
+              if (!res.ok && res.retryable && job.attempt < 2) {
+                setTimeout(() => {
+                  this.enqueue({ ...job, attempt: job.attempt + 1 });
+                }, 600 * (job.attempt + 1));
+              }
+            } catch {
+              this.metrics.fcmErrors += 1;
+            }
+          })
+        );
       }
     } finally {
       this.processing = false;
@@ -489,9 +494,11 @@ export class HandoverPushDeliveryService {
     const { rows: devices } = await this.pgPool.query(
       `select d.id, d.installation_id, d.platform, d.push_token, d.push_token_type
        from public.user_devices d
+       left join public.user_settings us on us.profile_id = d.user_id
        where d.user_id = $1
          and d.revoked_at is null
          and d.notifications_enabled = true
+         and coalesce(us.notifications_enabled, true) = true
          and d.platform = 'android'
          and d.push_token_type = 'fcm'
        order by d.last_seen_at desc

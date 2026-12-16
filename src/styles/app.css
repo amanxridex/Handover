@@ -8668,6 +8668,201 @@ button,
   color: #64748b;
 }
 
+.notif-perm-card.is-permissions-card {
+  max-height: 84dvh;
+  overflow-y: auto;
+  text-align: left;
+  padding: 20px 18px 16px;
+}
+
+.notif-perm-card.is-permissions-card .notif-perm-icon-ring {
+  margin: 0 auto 10px;
+}
+
+.notif-perm-card.is-permissions-card .notif-perm-title,
+.notif-perm-card.is-permissions-card .notif-perm-desc {
+  text-align: center;
+}
+
+.perm-startup-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.perm-startup-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.perm-startup-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.perm-startup-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+.perm-startup-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: rgba(226, 232, 240, 0.72);
+  line-height: 1.3;
+}
+
+.perm-status-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  letter-spacing: 0.01em;
+}
+
+.perm-status-pill.is-granted {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+  border: 1px solid rgba(74, 222, 128, 0.3);
+}
+
+.perm-status-pill.is-pending,
+.perm-status-pill.is-denied {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.perm-status-pill.is-off {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.perm-inline-action-btn {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 9999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #1a66ff;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.perm-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.perm-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.perm-settings-row:last-child {
+  border-bottom: none;
+}
+
+.perm-settings-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.perm-settings-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.perm-settings-meta-row {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.perm-os-label {
+  font-size: 11px;
+  color: rgba(191, 219, 254, 0.72);
+}
+
+.perm-system-link-btn {
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  background: rgba(37, 99, 235, 0.18);
+  color: #93c5fd;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 9999px;
+  padding: 3px 9px;
+  cursor: pointer;
+}
+
+[data-theme='light'] .perm-startup-row {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+[data-theme='light'] .perm-startup-name {
+  color: #0f172a;
+}
+
+[data-theme='light'] .perm-startup-sub {
+  color: #475569;
+}
+
+[data-theme='light'] .perm-status-pill.is-granted {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+[data-theme='light'] .perm-status-pill.is-pending,
+[data-theme='light'] .perm-status-pill.is-denied {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
+[data-theme='light'] .perm-status-pill.is-off {
+  background: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
+}
+
+[data-theme='light'] .perm-settings-row {
+  border-bottom-color: #e2e8f0;
+}
+
+[data-theme='light'] .perm-os-label {
+  color: #64748b;
+}
+
+[data-theme='light'] .perm-system-link-btn {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
 .live-notif-banner-wrap {
   position: absolute;
   top: calc(10px + var(--safe-top));

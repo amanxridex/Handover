@@ -1,6 +1,8 @@
 package com.handover.app.calling;
 
+import android.content.Context;
 import android.content.Intent;
+import android.os.PowerManager;
 import android.telecom.DisconnectCause;
 import android.text.TextUtils;
 import android.util.Log;
@@ -142,10 +144,28 @@ public class HandoverFirebaseMessagingService extends FirebaseMessagingService {
             // Acknowledge ringing to backend immediately so caller sees "Ringing..." once alert presents
             NativeCallStateStore.postCallActionAsync(this, callId, "ringing");
 
+            // Wake locked screen briefly and post full-screen incoming notification immediately
+            wakeScreenBriefly();
+            CallNotificationManager.showIncomingCallNotification(this, callId, safeName);
             HandoverConnectionService.addIncomingCall(this, callId, safeName);
             HandoverCallService.startIncoming(this, callId, safeName);
             HandoverCallPlugin.notifyIncomingCall(callId, callerId, safeName);
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void wakeScreenBriefly() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                PowerManager.WakeLock wl = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                        "Handover:IncomingCallWake"
+                );
+                wl.setReferenceCounted(false);
+                wl.acquire(10_000L);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private long parseIsoToEpochMs(String iso) {

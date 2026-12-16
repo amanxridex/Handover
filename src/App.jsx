@@ -77,13 +77,18 @@ import { fetchCreatorsDirectory } from './services/creatorsService';
 import {
   buildActivityAlert,
   buildDmAlert,
-  dismissNotificationPrompt,
   getNotificationPermission,
-  getNotificationPromptState,
-  requestNotificationPermissionAndRegister,
   sendOsNotification,
   syncDevicePushSubscription,
 } from './services/nativeNotifySender';
+import {
+  fetchLivePermissionsSnapshot,
+  markStartupPermissionsHandled,
+  openSystemSettingsForPermission,
+  requestAllRuntimePermissions,
+  shouldShowStartupPermissionsModal,
+  syncPushNotificationsWithServer,
+} from './services/permissionsService';
 import {
   clearStoredSettings,
   DEFAULT_SETTINGS,
@@ -354,8 +359,9 @@ export default function App() {
   const [notifications, setNotifications] = useState(
     () => getCachedNotifications() || []
   );
-  const [notifPromptMode, setNotifPromptMode] = useState(null); // null | 'permission' | 'ios-install'
+  const [notifPromptMode, setNotifPromptMode] = useState(null); // null | 'permissions' | 'permission' | 'ios-install'
   const [notifPromptBusy, setNotifPromptBusy] = useState(false);
+  const [permSnapshot, setPermSnapshot] = useState(null);
   const [liveAlert, setLiveAlert] = useState(null);
   const [exitHint, setExitHint] = useState(false);
   const [transitionMode, setTransitionMode] = useState('none'); // none | push | pop | tab-right | tab-left
@@ -752,6 +758,24 @@ export default function App() {
         }
         setCallTerminalText('');
         setActiveVoiceCall(nextCall);
+        if (
+          !callNativeBridge.isSupported() &&
+          nextCall.caller_id !== profileId &&
+          (nextCall.state === 'INITIATED' || nextCall.state === 'RINGING') &&
+          typeof document !== 'undefined' &&
+          document.visibilityState !== 'visible' &&
+          getNotificationPermission() === 'granted' &&
+          settingsRef.current?.notificationsEnabled !== false &&
+          settingsRef.current?.callNotificationsEnabled !== false
+        ) {
+          sendOsNotification({
+            title: nextCall.caller_name || 'Incoming Voice Call',
+            body: 'Incoming Handover Voice Call — tap to answer',
+            icon: nextCall.caller_avatar || '/icon-192.png',
+            tag: `call-${nextCall.id || nextCall.call_id}`,
+            url: '/',
+          }).catch(() => {});
+        }
       },
       onTerminalNotice: (termCall) => {
         const peerId =
@@ -942,20 +966,57 @@ export default function App() {
     [profileId, activeVoiceCall, showCallToast]
   );
 
-  // Ask signed-in user once to allow native OS notifications + register APNs/FCM push
+  // Ask user at the start for all app permissions needed (Notifications, Mic, Camera, Location, etc.)
   useEffect(() => {
-    if (!profileId || flowStep !== 'main' || showSplash) return undefined;
-    if (getNotificationPermission() === 'granted') {
-      syncDevicePushSubscription();
-      return undefined;
+    if (showSplash || appLocked) return undefined;
+    let active = true;
+    const timer = setTimeout(async () => {
+      if (!active) return;
+      if (getNotificationPermission() === 'granted' && settingsRef.current?.notificationsEnabled !== false) {
+        syncDevicePushSubscription();
+      }
+      const shouldAsk = await shouldShowStartupPermissionsModal(settingsRef.current).catch(() => false);
+      if (!active) return;
+      if (shouldAsk) {
+        const snap = await fetchLivePermissionsSnapshot(settingsRef.current).catch(() => null);
+        if (!active) return;
+        setPermSnapshot(snap);
+        setNotifPromptMode('permissions');
+      }
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [showSplash, appLocked]);
+
+  // Keep startup permissions modal snapshot live when returning from Android System Settings
+  useEffect(() => {
+    if (!notifPromptMode) return undefined;
+    let handle = null;
+    const refreshSnap = () => {
+      fetchLivePermissionsSnapshot(settingsRef.current)
+        .then((snap) => setPermSnapshot(snap))
+        .catch(() => {});
+    };
+    if (callNativeBridge.isSupported()) {
+      callNativeBridge.onPermissionsChanged(refreshSnap).then((h) => {
+        handle = h;
+      });
     }
-    const promptState = getNotificationPromptState();
-    if (settings.notificationsEnabled !== false && promptState.show) {
-      const timer = setTimeout(() => setNotifPromptMode(promptState.mode), 1200);
-      return () => clearTimeout(timer);
-    }
-    return undefined;
-  }, [profileId, flowStep, showSplash, settings.notificationsEnabled]);
+    const onFocusOrVis = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        refreshSnap();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVis);
+    document.addEventListener('visibilitychange', onFocusOrVis);
+    return () => {
+      handle?.remove?.();
+      window.removeEventListener('focus', onFocusOrVis);
+      document.removeEventListener('visibilitychange', onFocusOrVis);
+    };
+  }, [notifPromptMode]);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return undefined;
@@ -1409,6 +1470,14 @@ export default function App() {
   const handleUpdateSettings = async (patch) => {
     const next = await saveUserSettings(profileId, patch);
     setSettings(next);
+    if (
+      patch.notificationsEnabled !== undefined ||
+      patch.callNotificationsEnabled !== undefined
+    ) {
+      syncPushNotificationsWithServer(
+        next.notificationsEnabled !== false && next.callNotificationsEnabled !== false
+      ).catch(() => {});
+    }
     return next;
   };
 
@@ -2224,23 +2293,35 @@ export default function App() {
 
         <NotificationPermissionPrompt
           open={Boolean(notifPromptMode) && !appLocked && !showSplash}
-          mode={notifPromptMode || 'permission'}
+          mode={notifPromptMode || 'permissions'}
           busy={notifPromptBusy}
+          permissionSnapshot={permSnapshot}
           onAllow={async () => {
             triggerLightHaptic();
             setNotifPromptBusy(true);
-            const perm = await requestNotificationPermissionAndRegister({
-              sendWelcome: true,
-            });
+            const snap = await requestAllRuntimePermissions(handleUpdateSettings).catch(() => null);
             setNotifPromptBusy(false);
-            setNotifPromptMode(null);
-            if (perm === 'granted') {
-              handleUpdateSettings({ notificationsEnabled: true });
+            if (snap) {
+              setPermSnapshot(snap);
+              const needsExtraSystemSetup =
+                snap.native &&
+                (!snap.os?.fullScreenIntent || !snap.os?.batteryOptimization);
+              if (!needsExtraSystemSetup) {
+                setNotifPromptMode(null);
+              }
+            } else {
+              setNotifPromptMode(null);
             }
+          }}
+          onOpenSystemPermission={async (permId) => {
+            triggerLightHaptic();
+            await openSystemSettingsForPermission(permId).catch(() => {});
+            const snap = await fetchLivePermissionsSnapshot(settingsRef.current).catch(() => null);
+            if (snap) setPermSnapshot(snap);
           }}
           onDismiss={() => {
             triggerLightHaptic();
-            dismissNotificationPrompt();
+            markStartupPermissionsHandled();
             setNotifPromptMode(null);
           }}
         />

@@ -37,6 +37,11 @@ export const DEFAULT_SETTINGS = {
   callRingtoneEnabled: true,
   callVibrationEnabled: true,
   callLockscreenPreview: true,
+  permMicAllowed: true,
+  permCameraAllowed: true,
+  permLocationAllowed: true,
+  permMediaAllowed: true,
+  permBluetoothAllowed: true,
 };
 
 export function applyThemeMode(mode) {

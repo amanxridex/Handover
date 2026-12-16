@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { BackTriangleIcon, CloseXIcon } from './Icons';
 import { publishOverRecord, uploadOverMedia } from '../services/oversService';
+import { getStoredSettings } from '../services/settingsService';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 
 const AUDIO_PRESETS = [
@@ -163,9 +164,15 @@ export default function CreateOverScreen({ currentUser, onBack, onPublished }) {
               </div>
             ) : (
               <label
-                htmlFor="ig-over-file-input"
+                htmlFor={getStoredSettings()?.permMediaAllowed === false ? undefined : 'ig-over-file-input'}
                 className="ig-over-empty-picker"
-                onClick={() => triggerLightHaptic()}
+                onClick={(e) => {
+                  triggerLightHaptic();
+                  if (getStoredSettings()?.permMediaAllowed === false) {
+                    e.preventDefault();
+                    setError('Photos & Media permission is turned off in Settings -> App Permissions.');
+                  }
+                }}
               >
                 <span className="ig-over-picker-circle">
                   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">

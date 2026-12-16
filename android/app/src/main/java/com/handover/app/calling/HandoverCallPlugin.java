@@ -1,11 +1,14 @@
 package com.handover.app.calling;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.telecom.DisconnectCause;
 import android.text.TextUtils;
@@ -13,6 +16,7 @@ import android.util.Log;
 
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -38,7 +42,17 @@ import java.util.List;
         permissions = {
                 @Permission(strings = {Manifest.permission.RECORD_AUDIO}, alias = "recordAudio"),
                 @Permission(strings = {Manifest.permission.POST_NOTIFICATIONS}, alias = "notifications"),
-                @Permission(strings = {Manifest.permission.BLUETOOTH_CONNECT}, alias = "bluetooth")
+                @Permission(strings = {Manifest.permission.CAMERA}, alias = "camera"),
+                @Permission(strings = {
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                }, alias = "location"),
+                @Permission(strings = {Manifest.permission.BLUETOOTH_CONNECT}, alias = "bluetooth"),
+                @Permission(strings = {
+                        Manifest.permission.READ_MEDIA_IMAGES,
+                        Manifest.permission.READ_MEDIA_VIDEO
+                }, alias = "media33"),
+                @Permission(strings = {Manifest.permission.READ_EXTERNAL_STORAGE}, alias = "mediaLegacy")
         }
 )
 public class HandoverCallPlugin extends Plugin {
@@ -67,6 +81,14 @@ public class HandoverCallPlugin extends Plugin {
             JSObject data = new JSObject();
             data.put("url", targetUrl);
             notifyListeners("onDeepLink", data);
+        }
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (hasListeners("onPermissionsChanged")) {
+            notifyListeners("onPermissionsChanged", buildPermissionsSnapshot());
         }
     }
 
@@ -373,39 +395,202 @@ public class HandoverCallPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    private JSObject buildPermissionsSnapshot() {
+        JSObject ret = new JSObject();
+        Context ctx = getContext();
+        ret.put("ok", true);
+        ret.put("apiLevel", Build.VERSION.SDK_INT);
+        boolean micGranted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        boolean notifGranted = CallNotificationManager.hasNotificationPermission(ctx);
+        boolean cameraGranted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+        boolean locationGranted =
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        boolean bluetoothGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        boolean mediaGranted;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            mediaGranted =
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+        } else {
+            mediaGranted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        }
+        boolean batteryOptIgnored = isIgnoringBatteryOptimizations(ctx);
+
+        ret.put("recordAudio", micGranted);
+        ret.put("notifications", notifGranted);
+        ret.put("camera", cameraGranted);
+        ret.put("location", locationGranted);
+        ret.put("bluetooth", bluetoothGranted);
+        ret.put("media", mediaGranted);
+        ret.put("fullScreenIntent", CallNotificationManager.canUseFullScreenIntent(ctx));
+        ret.put("batteryOptimization", batteryOptIgnored);
+        return ret;
+    }
+
+    private boolean isIgnoringBatteryOptimizations(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(ctx.getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private List<String> resolveMissingAliases(List<String> requestedKeys) {
+        List<String> aliases = new ArrayList<>();
+        boolean askAll = requestedKeys == null || requestedKeys.isEmpty();
+
+        if ((askAll || requestedKeys.contains("notifications")) &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                getPermissionState("notifications") != PermissionState.GRANTED) {
+            aliases.add("notifications");
+        }
+        if ((askAll || requestedKeys.contains("recordAudio")) &&
+                getPermissionState("recordAudio") != PermissionState.GRANTED) {
+            aliases.add("recordAudio");
+        }
+        if ((askAll || requestedKeys.contains("camera")) &&
+                getPermissionState("camera") != PermissionState.GRANTED) {
+            aliases.add("camera");
+        }
+        if (askAll || requestedKeys.contains("location")) {
+            boolean hasAnyLoc =
+                    ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(getContext(), Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+            if (!hasAnyLoc) {
+                aliases.add("location");
+            }
+        }
+        if ((askAll || requestedKeys.contains("bluetooth")) &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                getPermissionState("bluetooth") != PermissionState.GRANTED) {
+            aliases.add("bluetooth");
+        }
+        if (askAll || requestedKeys.contains("media")) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                boolean hasMedia33 =
+                        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                        ContextCompat.checkSelfPermission(getContext(), Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
+                if (!hasMedia33) {
+                    aliases.add("media33");
+                }
+            } else if (getPermissionState("mediaLegacy") != PermissionState.GRANTED) {
+                aliases.add("mediaLegacy");
+            }
+        }
+        return aliases;
+    }
+
     @PluginMethod
     public void getPermissionsStatus(PluginCall call) {
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        ret.put("recordAudio", ContextCompat.checkSelfPermission(getContext(), Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
-        ret.put("notifications", Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED);
-        ret.put("bluetooth", Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                ContextCompat.checkSelfPermission(getContext(), Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED);
-        ret.put("fullScreenIntent", CallNotificationManager.canUseFullScreenIntent(getContext()));
-        call.resolve(ret);
+        call.resolve(buildPermissionsSnapshot());
     }
 
     @PluginMethod
     public void requestCallPermissions(PluginCall call) {
-        List<String> aliases = new ArrayList<>();
-        if (getPermissionState("recordAudio") != PermissionState.GRANTED) {
-            aliases.add("recordAudio");
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                getPermissionState("notifications") != PermissionState.GRANTED) {
-            aliases.add("notifications");
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                getPermissionState("bluetooth") != PermissionState.GRANTED) {
-            aliases.add("bluetooth");
-        }
-
+        List<String> subset = new ArrayList<>();
+        subset.add("recordAudio");
+        subset.add("notifications");
+        subset.add("bluetooth");
+        List<String> aliases = resolveMissingAliases(subset);
         if (aliases.isEmpty()) {
-            getPermissionsStatus(call);
+            call.resolve(buildPermissionsSnapshot());
             return;
         }
         requestPermissionForAliases(aliases.toArray(new String[0]), call, "handlePermissionsCallback");
+    }
+
+    @PluginMethod
+    public void requestAppPermissions(PluginCall call) {
+        List<String> requestedKeys = new ArrayList<>();
+        JSArray arr = call.getArray("permissions");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                String k = arr.optString(i, "").trim();
+                if (!k.isEmpty()) requestedKeys.add(k);
+            }
+        }
+        List<String> aliases = resolveMissingAliases(requestedKeys);
+        if (aliases.isEmpty()) {
+            call.resolve(buildPermissionsSnapshot());
+            return;
+        }
+        requestPermissionForAliases(aliases.toArray(new String[0]), call, "handlePermissionsCallback");
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Intent intent = new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getContext().getPackageName())
+            );
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("ok", true);
+        } catch (Throwable e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openNotificationSettings(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            Intent intent;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName());
+            } else {
+                intent = new Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getContext().getPackageName())
+                );
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("ok", true);
+        } catch (Throwable e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
+    }
+
+    @SuppressLint("BatteryLife")
+    @PluginMethod
+    public void requestBatteryOptimizationExemption(PluginCall call) {
+        JSObject ret = new JSObject();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || isIgnoringBatteryOptimizations(getContext())) {
+            ret.put("ok", true);
+            ret.put("alreadyIgnored", true);
+            call.resolve(ret);
+            return;
+        }
+        try {
+            Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getContext().getPackageName())
+            );
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("ok", true);
+            call.resolve(ret);
+            return;
+        } catch (Throwable ignored) {}
+        try {
+            Intent fallback = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(fallback);
+            ret.put("ok", true);
+        } catch (Throwable e) {
+            ret.put("ok", false);
+        }
+        call.resolve(ret);
     }
 
     @PluginMethod
@@ -467,6 +652,10 @@ public class HandoverCallPlugin extends Plugin {
 
     @PermissionCallback
     private void handlePermissionsCallback(PluginCall call) {
-        getPermissionsStatus(call);
+        JSObject snapshot = buildPermissionsSnapshot();
+        if (hasListeners("onPermissionsChanged")) {
+            notifyListeners("onPermissionsChanged", snapshot);
+        }
+        call.resolve(snapshot);
     }
 }

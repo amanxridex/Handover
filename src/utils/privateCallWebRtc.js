@@ -1,6 +1,17 @@
 import { broadcastRealtimeEvent, subscribeRealtimeChannel } from '../services/realtimeService';
 import { getHandoverIceServers } from './iceConfig';
 
+function isMicAllowedInSettings() {
+  try {
+    const raw = window?.localStorage?.getItem('handover_settings_v1');
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    return parsed?.permMicAllowed !== false;
+  } catch {
+    return true;
+  }
+}
+
 const MAX_RECONNECT_ATTEMPTS = 4;
 const RECONNECT_GRACE_MS = Number(import.meta.env.VITE_CALL_RECONNECT_TIMEOUT_SECONDS || 25) * 1000;
 
@@ -109,6 +120,9 @@ export class PrivateCallWebRtcClient {
 
   async start(deviceId = undefined) {
     if (this.destroyed) return;
+    if (!isMicAllowedInSettings()) {
+      throw new Error('MICROPHONE_DISABLED_IN_SETTINGS');
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('MICROPHONE_UNSUPPORTED');
     }

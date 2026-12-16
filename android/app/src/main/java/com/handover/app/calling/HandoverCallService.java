@@ -217,6 +217,7 @@ public class HandoverCallService extends Service {
 
         if (CMD_INCOMING.equals(action)) {
             activePhase = false;
+            acquireCpuWakeLock();
             Notification notif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, true);
             Notification fallbackNotif = CallNotificationManager.buildIncomingCallNotification(this, activeCallId, peerName, false);
             startForegroundWithTypes(CallNotificationManager.INCOMING_NOTIFICATION_ID, notif, false, fallbackNotif);

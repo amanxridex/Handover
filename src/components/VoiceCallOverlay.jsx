@@ -157,6 +157,7 @@ export default function VoiceCallOverlay({
           USER_BUSY: 'Finish your other active call first.',
           INVALID_CALL_ID: 'Call session is still initializing. Try again.',
           UNAUTHORIZED: 'Session expired. Please sign in again.',
+          MICROPHONE_DISABLED_IN_SETTINGS: 'Microphone is turned off in Settings -> App Permissions.',
         };
         setErrorMsg(msgMap[res?.error] || (res?.error ? `Unable to accept call (${res.error}).` : 'Unable to accept call.'));
       }

@@ -1,6 +1,17 @@
 import { broadcastRealtimeEvent, subscribeRealtimeChannel } from '../services/realtimeService.js';
 import { getHandoverIceServers } from './iceConfig';
 
+function isMicAllowedInSettings() {
+  try {
+    const raw = window?.localStorage?.getItem('handover_settings_v1');
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    return parsed?.permMicAllowed !== false;
+  } catch {
+    return true;
+  }
+}
+
 const STAGE_ROLES = new Set(['host', 'admin', 'speaker']);
 const MAX_PEER_RECONNECTS = 4;
 
@@ -112,6 +123,9 @@ export class AudioRoomWebRtcClient {
   async enableMic(deviceId = undefined) {
     if (!STAGE_ROLES.has(this.myRole)) {
       throw new Error('LISTENER_CANNOT_PUBLISH_AUDIO');
+    }
+    if (!isMicAllowedInSettings()) {
+      throw new Error('MICROPHONE_DISABLED_IN_SETTINGS');
     }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('MICROPHONE_UNSUPPORTED');

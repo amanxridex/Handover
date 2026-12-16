@@ -109,12 +109,25 @@ export const callNativeBridge = {
       ok: true,
       recordAudio: true,
       notifications: true,
+      camera: true,
+      location: true,
+      bluetooth: true,
+      media: true,
       fullScreenIntent: true,
+      batteryOptimization: true,
     });
   },
 
   requestCallPermissions() {
     return safeInvoke('requestCallPermissions', {}, { ok: true });
+  },
+
+  requestAppPermissions(permissions = []) {
+    return safeInvoke(
+      'requestAppPermissions',
+      Array.isArray(permissions) && permissions.length > 0 ? { permissions } : {},
+      { ok: true }
+    );
   },
 
   getAppVersionInfo() {
@@ -127,6 +140,22 @@ export const callNativeBridge = {
 
   openFullScreenIntentSettings() {
     return safeInvoke('openFullScreenIntentSettings', {}, { ok: false });
+  },
+
+  openAppSettings() {
+    return safeInvoke('openAppSettings', {}, { ok: false });
+  },
+
+  openNotificationSettings() {
+    return safeInvoke('openNotificationSettings', {}, { ok: false });
+  },
+
+  requestBatteryOptimizationExemption() {
+    return safeInvoke('requestBatteryOptimizationExemption', {}, { ok: false });
+  },
+
+  onPermissionsChanged(cb) {
+    return this.addListener('onPermissionsChanged', cb);
   },
 
   addListener(eventName, callback) {

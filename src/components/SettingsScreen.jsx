@@ -1,9 +1,13 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
-  getNotificationPermission,
-  requestNotificationPermissionAndRegister,
-} from '../services/nativeNotifySender';
+  fetchLivePermissionsSnapshot,
+  getVisiblePermissionCatalog,
+  openSystemSettingsForPermission,
+  requestAllRuntimePermissions,
+  togglePermissionFromSettings,
+} from '../services/permissionsService';
+import { callNativeBridge } from '../utils/callNativeBridge';
 import {
   enrollBiometricPasskey,
   isPlatformBiometricAvailable,
@@ -242,6 +246,24 @@ function SettingIcon({ name }) {
           />
         </svg>
       );
+    case 'permissions':
+      return (
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none">
+          <path
+            d="M12 3L4.5 6.2V11.8C4.5 16.5 7.7 19.9 12 21.2C16.3 19.9 19.5 16.5 19.5 11.8V6.2L12 3Z"
+            stroke={stroke}
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9 12.2L11.2 14.4L15.4 10"
+            stroke={stroke}
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     default:
       return null;
   }
@@ -259,12 +281,54 @@ export default function SettingsScreen({
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
-  const [activeSheet, setActiveSheet] = useState(null); // null | edit-profile | passcode | plan | preferences | privacy | support | feedback | language
+  const [activeSheet, setActiveSheet] = useState(null); // null | edit-profile | passcode | plan | preferences | permissions | calls | privacy | support | feedback | language
   const [badgesPageOpen, setBadgesPageOpen] = useState(false);
   const [passcodeSetupOpen, setPasscodeSetupOpen] = useState(false);
   const [pendingBioEnable, setPendingBioEnable] = useState(false);
-  const [osNotifPerm, setOsNotifPerm] = useState(() => getNotificationPermission());
+  const [permSnapshot, setPermSnapshot] = useState(null);
+  const [permBusyId, setPermBusyId] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+
+  const permissionItems = useMemo(() => getVisiblePermissionCatalog(), []);
+
+  const refreshPermissions = useCallback(async () => {
+    const snap = await fetchLivePermissionsSnapshot(settings).catch(() => null);
+    if (snap) setPermSnapshot(snap);
+    return snap;
+  }, [settings]);
+
+  useEffect(() => {
+    refreshPermissions();
+    let nativeHandle = null;
+    if (callNativeBridge.isSupported()) {
+      callNativeBridge.onPermissionsChanged(() => refreshPermissions()).then((h) => {
+        nativeHandle = h;
+      });
+    }
+    const onResume = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        refreshPermissions();
+      }
+    };
+    window.addEventListener('focus', onResume);
+    document.addEventListener('visibilitychange', onResume);
+    return () => {
+      nativeHandle?.remove?.();
+      window.removeEventListener('focus', onResume);
+      document.removeEventListener('visibilitychange', onResume);
+    };
+  }, [refreshPermissions]);
+
+  const grantedPermCount = useMemo(() => {
+    if (!permSnapshot) return null;
+    return permissionItems.filter((item) => Boolean(permSnapshot.effective?.[item.id])).length;
+  }, [permSnapshot, permissionItems]);
+
+  const osNotifPerm = permSnapshot?.os?.notifications
+    ? 'granted'
+    : permSnapshot?.state?.notifications === 'denied'
+      ? 'denied'
+      : 'default';
   const [callPrivacy, setCallPrivacy] = useState({
     allow_voice_calls: settings.allowVoiceCalls !== false,
     who_can_call: settings.whoCanCall || 'everyone',
@@ -751,6 +815,33 @@ export default function SettingsScreen({
             </div>
           )}
 
+          {matchesQuery('app permissions notifications mic microphone camera location media photos bluetooth battery lockscreen') && (
+            <button
+              type="button"
+              className="settings-row"
+              onClick={() => {
+                triggerLightHaptic();
+                refreshPermissions();
+                setActiveSheet('permissions');
+              }}
+            >
+              <span className="settings-row-icon">
+                <SettingIcon name="permissions" />
+              </span>
+              <span className="settings-row-label">App Permissions</span>
+              <span className="settings-row-value">
+                {grantedPermCount === null
+                  ? 'Manage'
+                  : grantedPermCount === permissionItems.length
+                    ? 'All Allowed'
+                    : `${grantedPermCount}/${permissionItems.length} On`}
+              </span>
+              <span className="settings-row-chevron">
+                <ChevronRight />
+              </span>
+            </button>
+          )}
+
           {matchesQuery('voice calls privacy ringtone vibration blocked lockscreen') && (
             <button
               type="button"
@@ -1107,6 +1198,143 @@ export default function SettingsScreen({
               </div>
             )}
 
+            {activeSheet === 'permissions' && (
+              <div className="settings-sheet-body">
+                <h2 className="settings-sheet-title">App Permissions</h2>
+                <p className="settings-sheet-desc">
+                  Enable or disable permissions for Handover in real time. Turning a permission off stops access immediately in the app (and pauses server push for Notifications).
+                </p>
+
+                {permSnapshot && grantedPermCount < permissionItems.length && (
+                  <button
+                    type="button"
+                    className="onboarding-next-btn"
+                    style={{ marginBottom: 14 }}
+                    disabled={permBusyId === 'all'}
+                    onClick={async () => {
+                      triggerLightHaptic();
+                      setPermBusyId('all');
+                      const nextSnap = await requestAllRuntimePermissions(onUpdateSettings).catch(() => null);
+                      setPermBusyId(null);
+                      if (nextSnap) setPermSnapshot(nextSnap);
+                      showToast('Permissions refreshed');
+                    }}
+                  >
+                    <span className="onboarding-next-label">
+                      {permBusyId === 'all' ? 'Requesting Permissions...' : 'Allow Missing Runtime Permissions'}
+                    </span>
+                  </button>
+                )}
+
+                <div className="perm-settings-list">
+                  {permissionItems.map((item) => {
+                    const effectiveOn = Boolean(permSnapshot?.effective?.[item.id]);
+                    const osOn = Boolean(permSnapshot?.os?.[item.id]);
+                    const appOn = permSnapshot?.app?.[item.id] !== false;
+                    const rawState = permSnapshot?.state?.[item.id] || 'prompt';
+                    const isNative = Boolean(permSnapshot?.native);
+
+                    const statusLabel = item.specialOsOnly
+                      ? osOn
+                        ? item.id === 'batteryOptimization'
+                          ? 'Unrestricted'
+                          : 'Allowed'
+                        : 'Needs Setup'
+                      : effectiveOn
+                        ? 'Allowed'
+                        : !appOn
+                          ? 'Disabled in App'
+                          : rawState === 'denied'
+                            ? 'Denied in OS'
+                            : 'Not Granted';
+
+                    const badgeTone = effectiveOn
+                      ? 'is-granted'
+                      : !appOn
+                        ? 'is-off'
+                        : 'is-denied';
+
+                    const handlePermToggle = async (nextVal) => {
+                      triggerLightHaptic();
+                      setPermBusyId(item.id);
+                      const res = await togglePermissionFromSettings({
+                        permId: item.id,
+                        enable: nextVal,
+                        currentSettings: settings,
+                        onUpdateSettings,
+                      }).catch(() => null);
+                      setPermBusyId(null);
+                      if (res?.snapshot) setPermSnapshot(res.snapshot);
+                      else refreshPermissions();
+                      if (res?.message) showToast(res.message);
+                    };
+
+                    return (
+                      <div key={item.id} className="perm-settings-row">
+                        <div className="perm-settings-main">
+                          <div className="perm-settings-title-line">
+                            <span className="settings-pref-title">{item.title}</span>
+                            <span className={`perm-status-pill ${badgeTone}`}>
+                              {statusLabel}
+                            </span>
+                          </div>
+                          <div className="settings-pref-desc">{item.desc}</div>
+
+                          {isNative && (
+                            <div className="perm-settings-meta-row">
+                              <span className="perm-os-label">
+                                {item.specialOsOnly
+                                  ? osOn
+                                    ? 'Android system setting active'
+                                    : 'Tap switch to open Android system setting'
+                                  : osOn
+                                    ? appOn
+                                      ? 'OS access allowed'
+                                      : 'OS access still on · Disabled in Handover'
+                                    : 'OS permission currently off'}
+                              </span>
+                              {(item.specialOsOnly || !appOn || !osOn) && (
+                                <button
+                                  type="button"
+                                  className="perm-system-link-btn"
+                                  onClick={async () => {
+                                    triggerLightHaptic();
+                                    await openSystemSettingsForPermission(item.id);
+                                  }}
+                                >
+                                  System Settings
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <ToggleSwitch
+                          checked={item.specialOsOnly ? osOn : effectiveOn}
+                          onChange={handlePermToggle}
+                          label={`Toggle ${item.title}`}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {permSnapshot?.native && (
+                  <button
+                    type="button"
+                    className="settings-secondary-btn full"
+                    style={{ marginTop: 14 }}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      callNativeBridge.openAppSettings().catch(() => {});
+                    }}
+                  >
+                    Open Android App Info &amp; OS Permissions
+                  </button>
+                )}
+              </div>
+            )}
+
             {activeSheet === 'calls' && (
               <div className="settings-sheet-body">
                 <h2 className="settings-sheet-title">Voice Calls &amp; Privacy</h2>
@@ -1260,18 +1488,18 @@ export default function SettingsScreen({
                 ].map((item) => {
                   const handleTogglePref = async (nextVal) => {
                     triggerLightHaptic();
-                    await onUpdateSettings({ [item.key]: nextVal });
-                    if (item.key === 'notificationsEnabled' && nextVal) {
-                      const perm = await requestNotificationPermissionAndRegister({
-                        sendWelcome: getNotificationPermission() !== 'granted',
-                      });
-                      setOsNotifPerm(perm);
-                      if (perm === 'denied') {
-                        showToast('Allow notifications in browser settings for OS alerts');
-                      } else if (perm === 'granted') {
-                        showToast('Notifications enabled');
-                      }
+                    if (item.key === 'notificationsEnabled') {
+                      const res = await togglePermissionFromSettings({
+                        permId: 'notifications',
+                        enable: nextVal,
+                        currentSettings: settings,
+                        onUpdateSettings,
+                      }).catch(() => null);
+                      if (res?.snapshot) setPermSnapshot(res.snapshot);
+                      if (res?.message) showToast(res.message);
+                      return;
                     }
+                    await onUpdateSettings({ [item.key]: nextVal });
                   };
 
                   return (

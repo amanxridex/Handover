@@ -25,8 +25,8 @@ function handoverPwaPlugin() {
           {
             version: BUILD_VERSION,
             webVersion: BUILD_VERSION,
-            latestApkVersionCode: 3,
-            latestApkVersionName: '1.0.2',
+            latestApkVersionCode: 4,
+            latestApkVersionName: '1.0.3',
             minApkVersionCode: 3,
             apkUrl: 'https://playstax.xyz/Handover.apk',
           },

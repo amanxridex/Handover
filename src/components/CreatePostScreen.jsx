@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import feedWarmPost from '../assets/feed-warm-post.jpg';
 import { createFeedPost } from '../services/feedService';
+import { getStoredSettings } from '../services/settingsService';
 import { compressImageFile } from '../utils/imageCompress';
 import {
   triggerLightHaptic,
@@ -149,7 +150,13 @@ export default function CreatePostScreen({
         <button
           type="button"
           className="composer-photo-box"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => {
+            if (getStoredSettings()?.permMediaAllowed === false) {
+              setErrorMsg('Photos & Media permission is turned off in Settings -> App Permissions.');
+              return;
+            }
+            fileInputRef.current?.click();
+          }}
         >
           {imageData ? (
             <img

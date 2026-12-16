@@ -14,6 +14,20 @@ import {
 
 const INSTALLATION_ID_KEY = 'handover_installation_id_v1';
 
+function arePushAlertsEnabledInSettings() {
+  try {
+    const raw = window?.localStorage?.getItem('handover_settings_v1');
+    if (!raw) return true;
+    const parsed = JSON.parse(raw);
+    return (
+      parsed?.notificationsEnabled !== false &&
+      parsed?.callNotificationsEnabled !== false
+    );
+  } catch {
+    return true;
+  }
+}
+
 export const CALL_TERMINAL_STATES = new Set([
   'DECLINED',
   'CANCELLED',
@@ -426,11 +440,12 @@ export async function fetchVoiceCallHistory({ filter = 'all', limit = 30, offset
 
 let lastRegisteredPushKey = '';
 
-export async function registerDevicePushToken({ platform, pushToken, pushTokenType, appVersion = '1.0.2', notificationsEnabled = true }) {
+export async function registerDevicePushToken({ platform, pushToken, pushTokenType, appVersion = '1.0.3', notificationsEnabled = true }) {
   const token = getStoredSessionToken();
   if (!token || !pushToken) return { ok: false };
   const installationId = getInstallationId();
-  const dedupKey = `${installationId}:${platform}:${pushTokenType}:${pushToken}`;
+  const enabledFlag = Boolean(notificationsEnabled);
+  const dedupKey = `${installationId}:${platform}:${pushTokenType}:${pushToken}:${enabledFlag}`;
   if (lastRegisteredPushKey === dedupKey) {
     return { ok: true, deduplicated: true };
   }
@@ -723,12 +738,14 @@ export function startCallEngineLifecycle({
       userId,
       installationId: getInstallationId(),
     });
+    const allowPushNow = arePushAlertsEnabledInSettings();
     callNativeBridge.initializeCalling({ userId }).then((res) => {
       if (res?.fcmToken) {
         registerDevicePushToken({
           platform: callNativeBridge.getPlatform(),
           pushToken: res.fcmToken,
           pushTokenType: callNativeBridge.getPlatform() === 'ios' ? 'apns_voip' : 'fcm',
+          notificationsEnabled: allowPushNow,
         }).catch(() => {});
       }
       if (res?.voipToken) {
@@ -736,6 +753,7 @@ export function startCallEngineLifecycle({
           platform: 'ios',
           pushToken: res.voipToken,
           pushTokenType: 'apns_voip',
+          notificationsEnabled: allowPushNow,
         }).catch(() => {});
       }
     });
@@ -813,6 +831,7 @@ export function startCallEngineLifecycle({
           platform: ev.platform || callNativeBridge.getPlatform(),
           pushToken: ev.token,
           pushTokenType: ev.tokenType || (callNativeBridge.getPlatform() === 'ios' ? 'apns_voip' : 'fcm'),
+          notificationsEnabled: arePushAlertsEnabledInSettings(),
         }).catch(() => {});
       }
     }).then(keepHandle);
