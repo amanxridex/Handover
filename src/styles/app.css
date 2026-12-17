@@ -12625,7 +12625,7 @@ button,
   width: 100%;
   border-radius: 20px;
   overflow: visible;
-  padding: 6px 2px 12px;
+  padding: 8px 6px 12px;
   flex-shrink: 0;
 }
 
@@ -12643,14 +12643,14 @@ button,
   z-index: 1;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 16px 4px;
-  padding: 6px 0 8px;
+  gap: 16px 6px;
+  padding: 4px 0 6px;
 }
 
 .cr-stage-tile {
   border: none;
   background: transparent;
-  padding: 2px 2px 4px;
+  padding: 2px 0 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -12659,7 +12659,7 @@ button,
   font-family: inherit;
   cursor: pointer;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 @keyframes crSpeakingRing {
@@ -12674,8 +12674,8 @@ button,
 
 .cr-stage-avatar-ring {
   position: relative;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   padding: 2px;
   border-radius: 9999px;
   border: 2px solid transparent;
@@ -12685,23 +12685,22 @@ button,
 }
 
 .cr-stage-seat-circle {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   border-radius: 9999px;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1.5px solid rgba(148, 163, 184, 0.28);
-  color: rgba(226, 232, 240, 0.78);
-  transition: transform 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  background: rgba(15, 23, 42, 0.48);
+  border: none;
+  color: rgba(226, 232, 240, 0.84);
+  transition: transform 0.14s ease, color 0.14s ease;
 }
 
 .cr-stage-seat-circle.is-unlocked {
-  border-color: rgba(52, 211, 153, 0.65);
   color: #34d399;
-  background: rgba(6, 78, 59, 0.35);
+  background: rgba(6, 78, 59, 0.28);
 }
 
 .cr-stage-tile:active .cr-stage-seat-circle {
@@ -12712,15 +12711,15 @@ button,
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
   max-width: 100%;
   min-width: 0;
 }
 
 .cr-stage-name {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
-  line-height: 1.28;
+  line-height: 1.25;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -12728,8 +12727,8 @@ button,
 }
 
 .cr-stage-handle {
-  font-size: 9.5px;
-  line-height: 1.28;
+  font-size: 9px;
+  line-height: 1.25;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
