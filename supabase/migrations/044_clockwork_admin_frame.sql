@@ -5,6 +5,12 @@
 alter table public.avatar_frame_catalog
   add column if not exists is_admin_only boolean not null default false;
 
+alter table public.avatar_frame_catalog
+  drop constraint if exists avatar_frame_catalog_price_diamonds_check;
+
+alter table public.avatar_frame_catalog
+  add constraint avatar_frame_catalog_price_diamonds_check check (price_diamonds >= 0);
+
 insert into public.avatar_frame_catalog (
   id, name, tier, price_diamonds, tagline, colors, crest_sticker, is_active, is_admin_only, sort_order
 ) values (
