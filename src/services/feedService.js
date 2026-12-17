@@ -621,7 +621,7 @@ export async function toggleCommentLikeInDb({
 function buildProfileOverviewCacheKey(profileId, username) {
   const cleanId = isUuid(profileId) ? profileId : '';
   const cleanUser = (username || '').trim().replace(/^@+/, '').toLowerCase();
-  return `profile:overview:v2:${cleanId || cleanUser || 'none'}`;
+  return `profile:overview:v3:${cleanId || cleanUser || 'none'}`;
 }
 
 function hydrateOverviewTimestamps(raw) {
@@ -705,6 +705,7 @@ export async function fetchUserProfileOverview(
     giftingXp: 0,
     profileLevel: 1,
     equippedFrameId: '',
+    tags: [],
   };
   const hasId = Boolean(profileId && isUuid(profileId));
   const cleanUsername = (username || '').trim().replace(/^@+/, '');
@@ -738,6 +739,7 @@ export async function fetchUserProfileOverview(
           giftingXp: Number(redisData.giftingXp) || 0,
           profileLevel: Number(redisData.profileLevel) || 1,
           equippedFrameId: redisData.equippedFrameId || '',
+          tags: Array.isArray(redisData.tags) ? redisData.tags : [],
         };
       }
 
