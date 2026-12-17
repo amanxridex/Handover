@@ -825,6 +825,7 @@ export default function AdminDashboard() {
                     <th>Company / Sector</th>
                     <th>Phone</th>
                     <th>Diamonds</th>
+                    <th>VIP Level</th>
                     <th>Activity</th>
                     <th>Device</th>
                     <th>Joined</th>
@@ -873,6 +874,37 @@ export default function AdminDashboard() {
                       <td>{u.phone || '—'}</td>
                       <td style={{ whiteSpace: 'nowrap', fontWeight: 700, color: '#38bdf8' }}>
                         💎 {fmtInt(u.diamonds ?? 0)}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <select
+                          aria-label={`Set VIP level for @${u.username || u.full_name || u.id}`}
+                          className="adminy-vip-select"
+                          value={Math.max(1, Math.min(12, Number(u.profile_level) || 1))}
+                          disabled={busyAction === 'set_vip_level'}
+                          onChange={(e) => {
+                            const nextLvl = Math.max(1, Math.min(12, Number(e.target.value) || 1));
+                            runAction(
+                              { action: 'set_vip_level', userId: u.id, vipLevel: nextLvl },
+                              `Updated @${u.username || u.full_name || 'user'} to VIP ${nextLvl}`
+                            );
+                          }}
+                          style={{
+                            background: '#0f172a',
+                            color: '#fde68a',
+                            border: '1px solid rgba(250, 204, 21, 0.35)',
+                            borderRadius: 8,
+                            padding: '4px 8px',
+                            fontSize: 12,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {Array.from({ length: 12 }, (_, idx) => idx + 1).map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              VIP {lvl}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td>
                         <span style={{ whiteSpace: 'nowrap' }}>

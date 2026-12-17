@@ -189,6 +189,7 @@ export async function fetchAdminDashboardData({
         p.created_at,
         coalesce(p.diamonds, 5000)::int AS diamonds,
         coalesce(p.profile_level, 1)::int AS profile_level,
+        coalesce(p.gifting_xp, 0)::bigint AS gifting_xp,
         (p.avatar_url IS NOT NULL AND length(p.avatar_url) > 0) AS has_avatar,
         coalesce((SELECT count(*) FROM public.follows f WHERE f.following_id = p.id), 0)::int AS followers_count,
         coalesce((SELECT count(*) FROM public.follows f WHERE f.follower_id = p.id), 0)::int AS following_count,
@@ -799,6 +800,119 @@ export async function executeAdminAction({
       fullName: updated.full_name || '',
       diamonds: nextDiamonds,
       added: amount,
+    };
+  }
+
+  if (action === 'set_vip_level') {
+    const userId = String(body?.userId || '').trim();
+    if (!UUID_RE.test(userId)) {
+      throw new Error('INVALID_USER_ID');
+    }
+    const vipLevel = Math.floor(Number(body?.vipLevel) || 0);
+    if (!Number.isFinite(vipLevel) || vipLevel < 1 || vipLevel > 12) {
+      throw new Error('INVALID_VIP_LEVEL');
+    }
+
+    const VIP_MIN_XP = {
+      1: 0,
+      2: 250000,
+      3: 750000,
+      4: 1750000,
+      5: 3500000,
+      6: 6000000,
+      7: 10000000,
+      8: 17500000,
+      9: 30000000,
+      10: 50000000,
+      11: 80000000,
+      12: 120000000,
+    };
+    const nextMinXp = VIP_MIN_XP[vipLevel] ?? 0;
+
+    const client = await pgPool.connect();
+    let updated = null;
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('handover.trusted_rpc', '1', true)`);
+      const { rows } = await client.query(
+        `UPDATE public.profiles
+         SET profile_level = $2,
+             gifting_xp = $3
+         WHERE id = $1
+         RETURNING id, username, full_name, profile_level, gifting_xp`,
+        [userId, vipLevel, nextMinXp]
+      );
+      updated = rows[0] || null;
+      if (!updated) {
+        await client.query('ROLLBACK');
+        throw new Error('USER_NOT_FOUND');
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback error
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    const cleanUsername = String(updated.username || '').trim().toLowerCase();
+    const keysToDelete = [
+      `handover:profile:overview:v4:${userId}`,
+      `handover:profile:overview:v3:${userId}`,
+      ...(cleanUsername
+        ? [
+            `handover:profile:overview:v4:${cleanUsername}`,
+            `handover:profile:overview:v3:${cleanUsername}`,
+            `handover:profile:public:v3:${cleanUsername}`,
+            `handover:profile:public:v2:${cleanUsername}`,
+          ]
+        : []),
+    ];
+    await redisDeleteKeys(...keysToDelete);
+
+    if (vipLevel > 1) {
+      const dmBody = `👑 Handover X Rewards: You have been upgraded to VIP ${vipLevel} by Handover Admin! Check your profile to see your new VIP ${vipLevel} crest & video.`;
+      try {
+        const dmRes = await pgPool.query(
+          'select public.send_reward_assistant_dm($1::uuid, $2::text) as res',
+          [userId, dmBody]
+        );
+        const savedDm = dmRes.rows?.[0]?.res?.message;
+        if (savedDm) {
+          signaling?.publishEvent?.(`dm:${userId}`, 'new_dm', {
+            id: savedDm.id,
+            senderId: savedDm.senderId,
+            recipientId: userId,
+            body: savedDm.body,
+            createdAt: savedDm.createdAt,
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    signaling?.publishEvent?.(`notif:${userId}`, 'new_notification', {
+      type: 'vip_level_updated',
+      userId,
+      vipLevel,
+      giftingXp: nextMinXp,
+      actorName: 'Handover Admin',
+      ts: Date.now(),
+    });
+
+    return {
+      ok: true,
+      action,
+      userId,
+      username: updated.username || '',
+      fullName: updated.full_name || '',
+      profileLevel: Number(updated.profile_level) || vipLevel,
+      giftingXp: Number(updated.gifting_xp) || nextMinXp,
     };
   }
 
