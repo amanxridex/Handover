@@ -86,6 +86,7 @@ const INITIAL_STATE = {
   errorMsg: '',
   chatMessages: [],
   reactions: [],
+  roomYouTube: null,
 };
 
 class PersistentAudioSessionManagerImpl {
@@ -858,6 +859,18 @@ class PersistentAudioSessionManagerImpl {
       }
       if (ev?.type === 'seat_lock' && Number.isInteger(ev.seatIndex)) {
         this.applyOptimisticSeatLock(ev.seatIndex, Boolean(ev.locked));
+        return;
+      }
+      if (ev?.type === 'room_youtube') {
+        this._setState({
+          roomYouTube: ev.videoId
+            ? {
+                videoId: String(ev.videoId),
+                title: String(ev.title || 'YouTube'),
+                sharedBy: String(ev.sharedBy || ''),
+              }
+            : null,
+        });
         return;
       }
       if (ev?.type === 'frame_updated' && ev.userId) {

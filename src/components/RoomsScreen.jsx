@@ -34,6 +34,7 @@ import {
   requestToSpeak,
   resolvePrivateRoomJoin,
   resolveSpeakerRequest,
+  roomChannelName,
   searchAudioRooms,
   subscribeRoomsLobbyEvents,
   subscribeUserRoomNotifications,
@@ -54,6 +55,27 @@ import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge'
 import avatarDefault from '../assets/avatar-default.jpg';
 import { AvatarFrameOverlay, FramedCircleAvatar } from './AvatarFrameRing';
 import { getCachedAvatarFrames } from '../services/profileService';
+import { broadcastRealtimeEvent } from '../services/realtimeService';
+
+function extractYouTubeVideoId(raw = '') {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+  if (/^[a-zA-Z0-9_-]{11}$/.test(txt)) return txt;
+  try {
+    const u = new URL(txt.startsWith('http') ? txt : `https://${txt}`);
+    if (u.hostname.includes('youtu.be')) {
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0];
+      if (/^[a-zA-Z0-9_-]{11}$/.test(id)) return id;
+    }
+    const v = u.searchParams.get('v');
+    if (v && /^[a-zA-Z0-9_-]{11}$/.test(v)) return v;
+    const m = u.pathname.match(/\/(?:shorts|live|embed)\/([a-zA-Z0-9_-]{11})/);
+    if (m?.[1]) return m[1];
+  } catch {
+    // Not a URL
+  }
+  return '';
+}
 
 function RoomListSkeleton() {
   return (
@@ -173,6 +195,52 @@ export default function RoomsScreen({
   const [pullDistance, setPullDistance] = useState(0);
   const [isRefreshingRooms, setIsRefreshingRooms] = useState(false);
   const chatScrollRef = useRef(null);
+
+  // In-app Room YouTube Player
+  const [ytOpen, setYtOpen] = useState(false);
+  const [ytQuery, setYtQuery] = useState('');
+  const [ytResults, setYtResults] = useState([]);
+  const [ytLoading, setYtLoading] = useState(false);
+  const [ytActiveVideo, setYtActiveVideo] = useState(null);
+  const ytSyncedVideo = sessionState.roomYouTube || null;
+
+  useEffect(() => {
+    if (ytSyncedVideo?.videoId) {
+      setYtActiveVideo(ytSyncedVideo);
+    }
+  }, [ytSyncedVideo?.videoId, ytSyncedVideo?.title]);
+
+  const runYouTubeSearch = useCallback(async (queryText) => {
+    const clean = String(queryText || '').trim() || 'trending music india';
+    const directId = extractYouTubeVideoId(clean);
+    if (directId) {
+      setYtActiveVideo({ videoId: directId, title: 'YouTube Video' });
+      return;
+    }
+    setYtLoading(true);
+    try {
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(clean)}`);
+      const data = await res.json().catch(() => null);
+      if (data?.ok && Array.isArray(data.items)) {
+        setYtResults(data.items);
+      }
+    } catch {
+      // Ignore search error
+    } finally {
+      setYtLoading(false);
+    }
+  }, []);
+
+  const openYouTubePanel = useCallback(() => {
+    triggerLightHaptic();
+    setRoomChatOpen(false);
+    setEmojiDrawerOpen(false);
+    setRoomDockDrawerOpen(false);
+    setYtOpen(true);
+    if (ytResults.length === 0) {
+      runYouTubeSearch(ytQuery || 'trending music india');
+    }
+  }, [ytResults.length, ytQuery, runYouTubeSearch]);
 
   const showToast = useCallback((msg) => {
     if (!msg) return;
@@ -1808,6 +1876,19 @@ export default function RoomsScreen({
                 <span aria-hidden="true">😊</span>
               </button>
 
+              <button
+                type="button"
+                className={`cr-dock-icon-btn cr-yt-trigger-btn ${ytOpen || ytActiveVideo ? 'is-active' : ''}`}
+                onClick={() => (ytOpen ? setYtOpen(false) : openYouTubePanel())}
+                aria-label="Open YouTube player"
+                title="YouTube"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="2" y="5" width="20" height="14" rx="4" fill="#FF0033" />
+                  <path d="M10 9.2L15.5 12L10 14.8V9.2Z" fill="#FFFFFF" />
+                </svg>
+              </button>
+
               {isStage ? (
                 <button
                   type="button"
@@ -1964,6 +2045,15 @@ export default function RoomsScreen({
                 >
                   <strong>Live Chat {unreadChatCount > 0 ? `(${unreadChatCount})` : ''}</strong>
                   <span>Message everyone in room</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`cr-drawer-action-card ${ytOpen || ytActiveVideo ? 'is-active' : ''}`}
+                  onClick={openYouTubePanel}
+                >
+                  <strong>▶ YouTube Player</strong>
+                  <span>Search &amp; play videos inside app</span>
                 </button>
 
                 <button
@@ -2133,6 +2223,180 @@ export default function RoomsScreen({
                     </strong>
                     <span>Only the host and admins can change or add backgrounds and themes.</span>
                   </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Floating Minimized YouTube Bar */}
+        {!ytOpen && ytActiveVideo?.videoId && (
+          <div className="cr-yt-mini-bar">
+            <button
+              type="button"
+              className="cr-yt-mini-info"
+              onClick={() => setYtOpen(true)}
+            >
+              <span className="cr-yt-mini-badge">▶ YT</span>
+              <span className="cr-yt-mini-title">{ytActiveVideo.title || 'Playing YouTube'}</span>
+            </button>
+            <button
+              type="button"
+              className="cr-yt-mini-close"
+              onClick={() => {
+                setYtActiveVideo(null);
+                if (isMod) {
+                  broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+                    type: 'room_youtube',
+                    videoId: '',
+                    title: '',
+                  }).catch(() => {});
+                }
+              }}
+              aria-label="Stop YouTube"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* In-App YouTube Player & Search Drawer */}
+        {ytOpen && (
+          <div className="cr-chat-backdrop" onClick={() => setYtOpen(false)} role="presentation">
+            <div
+              className="cr-chat-sheet cr-yt-sheet"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="sheet-handle" />
+              <div className="cr-chat-header">
+                <span>▶ YouTube in Room</span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {ytActiveVideo?.videoId && (
+                    <button
+                      type="button"
+                      className="cr-chat-close"
+                      onClick={() => {
+                        setYtActiveVideo(null);
+                        if (isMod) {
+                          broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+                            type: 'room_youtube',
+                            videoId: '',
+                            title: '',
+                          }).catch(() => {});
+                        }
+                      }}
+                    >
+                      Stop
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="cr-chat-close"
+                    onClick={() => setYtOpen(false)}
+                  >
+                    Minimize
+                  </button>
+                </div>
+              </div>
+
+              <form
+                className="cr-chat-form"
+                style={{ padding: '0 0 8px', borderTop: 'none' }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  runYouTubeSearch(ytQuery);
+                }}
+              >
+                <input
+                  type="search"
+                  className="cr-chat-input"
+                  value={ytQuery}
+                  onChange={(e) => setYtQuery(e.target.value)}
+                  placeholder="Search YouTube or paste YouTube URL..."
+                />
+                <button type="submit" className="cr-chat-send">
+                  Search
+                </button>
+              </form>
+
+              <div className="cr-yt-chips">
+                {['Trending Music', 'Lofi Beats', 'Bollywood Hits', 'Punjabi', 'Podcasts'].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    className="cr-yt-chip"
+                    onClick={() => {
+                      setYtQuery(chip);
+                      runYouTubeSearch(chip);
+                    }}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+
+              {ytActiveVideo?.videoId && (
+                <div className="cr-yt-player-wrap">
+                  <iframe
+                    key={ytActiveVideo.videoId}
+                    src={`https://www.youtube.com/embed/${encodeURIComponent(ytActiveVideo.videoId)}?autoplay=1&rel=0&playsinline=1`}
+                    title={ytActiveVideo.title || 'YouTube Player'}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                    className="cr-yt-iframe"
+                  />
+                  <div className="cr-yt-now-bar">
+                    <span className="cr-yt-now-title">{ytActiveVideo.title}</span>
+                    {isMod && (
+                      <button
+                        type="button"
+                        className="cr-yt-sync-btn"
+                        onClick={() => {
+                          broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+                            type: 'room_youtube',
+                            videoId: ytActiveVideo.videoId,
+                            title: ytActiveVideo.title,
+                            sharedBy: currentUser?.username || 'host',
+                          }).catch(() => {});
+                          showToast('Synced YouTube to everyone in room');
+                        }}
+                      >
+                        Sync to Room
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="cr-yt-results">
+                {ytLoading ? (
+                  <p className="cr-chat-empty">Searching YouTube...</p>
+                ) : ytResults.length === 0 ? (
+                  <p className="cr-chat-empty">Search any song, video, or paste a YouTube link above.</p>
+                ) : (
+                  ytResults.map((vid) => {
+                    const isPlaying = ytActiveVideo?.videoId === vid.id;
+                    return (
+                      <button
+                        key={vid.id}
+                        type="button"
+                        className={`cr-yt-result-row ${isPlaying ? 'is-playing' : ''}`}
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setYtActiveVideo({ videoId: vid.id, title: vid.title });
+                        }}
+                      >
+                        <img src={vid.thumbnail} alt={vid.title} className="cr-yt-thumb" />
+                        <div className="cr-yt-meta">
+                          <strong>{vid.title}</strong>
+                          <span>
+                            {vid.channel}
+                            {vid.duration ? ` · ${vid.duration}` : ''}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
                 )}
               </div>
             </div>

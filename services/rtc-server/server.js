@@ -915,6 +915,60 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === '/api/youtube/search' && req.method === 'GET') {
+    const q = String(url.searchParams.get('q') || '').trim() || 'trending music india';
+    try {
+      const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+      const ytRes = await fetch(ytUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      const html = await ytRes.text();
+      const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/s);
+      const items = [];
+      if (match && match[1]) {
+        const data = JSON.parse(match[1]);
+        const sections =
+          data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+            ?.contents || [];
+        for (const sec of sections) {
+          const list = sec?.itemSectionRenderer?.contents || [];
+          for (const entry of list) {
+            const vr = entry?.videoRenderer;
+            if (!vr?.videoId) continue;
+            const title =
+              vr.title?.runs?.map((r) => r.text).join('') || vr.title?.simpleText || 'YouTube Video';
+            const channel =
+              vr.ownerText?.runs?.map((r) => r.text).join('') ||
+              vr.longBylineText?.runs?.map((r) => r.text).join('') ||
+              '';
+            const duration = vr.lengthText?.simpleText || '';
+            const thumbs = vr.thumbnail?.thumbnails || [];
+            const thumbnail =
+              thumbs[thumbs.length - 1]?.url ||
+              `https://i.ytimg.com/vi/${vr.videoId}/hqdefault.jpg`;
+            items.push({
+              id: vr.videoId,
+              title,
+              channel,
+              duration,
+              thumbnail,
+            });
+            if (items.length >= 16) break;
+          }
+          if (items.length >= 16) break;
+        }
+      }
+      sendJson(res, 200, { ok: true, items });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'YT_SEARCH_FAILED', items: [] });
+    }
+    return;
+  }
+
   if (url.pathname === '/api/adminyash') {
     res.setHeader('Cache-Control', 'no-store');
     const adminSession = adminAuth.authenticateRequest(req);
