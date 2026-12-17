@@ -18156,7 +18156,9 @@ button,
 }
 
 .plvl-fx-layer.is-lvl-9 .plvl-fx-rays,
-.plvl-fx-layer.is-lvl-10 .plvl-fx-rays {
+.plvl-fx-layer.is-lvl-10 .plvl-fx-rays,
+.plvl-fx-layer.is-lvl-11 .plvl-fx-rays,
+.plvl-fx-layer.is-lvl-12 .plvl-fx-rays {
   opacity: 0.78;
   animation-duration: 4.8s;
 }
@@ -18240,7 +18242,9 @@ button,
 .profile-screen.is-lvl-7::after,
 .profile-screen.is-lvl-8::after,
 .profile-screen.is-lvl-9::after,
-.profile-screen.is-lvl-10::after {
+.profile-screen.is-lvl-10::after,
+.profile-screen.is-lvl-11::after,
+.profile-screen.is-lvl-12::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -18260,9 +18264,21 @@ button,
   animation-duration: 1.7s;
 }
 
-.profile-screen.is-lvl-10::after {
-  box-shadow: inset 0 0 46px rgba(253, 224, 71, 0.38);
+.profile-screen.is-lvl-10::after,
+.profile-screen.is-lvl-11::after {
+  box-shadow: inset 0 0 46px rgba(253, 224, 71, 0.4);
   animation-duration: 1.25s;
+}
+
+.profile-screen.is-lvl-12::after {
+  box-shadow: inset 0 0 56px rgba(253, 224, 71, 0.52), inset 0 0 28px rgba(56, 189, 248, 0.4);
+  animation-duration: 1s;
+}
+
+.profile-vip-backdrop-video {
+  animation: none !important;
+  transform: none !important;
+  object-position: center 20%;
 }
 
 /* 10-Level Roadmap Modal */

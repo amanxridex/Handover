@@ -661,17 +661,27 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Serve self-hosted uploaded media with HTTP byte-range support
-  if (url.pathname.startsWith('/media/overs/') && (req.method === 'GET' || req.method === 'HEAD')) {
-    const fileName = path.basename(url.pathname.slice('/media/overs/'.length));
-    const absPath = path.join(UPLOADS_DIR, 'overs', fileName);
+  // Serve self-hosted uploaded media & VIP profile videos with HTTP byte-range + immutable cache
+  if (
+    (url.pathname.startsWith('/media/overs/') || url.pathname.startsWith('/media/vip-videos/')) &&
+    (req.method === 'GET' || req.method === 'HEAD')
+  ) {
+    const isVipVideo = url.pathname.startsWith('/media/vip-videos/');
+    const prefix = isVipVideo ? '/media/vip-videos/' : '/media/overs/';
+    const folder = isVipVideo ? 'vip-videos' : 'overs';
+    const fileName = path.basename(url.pathname.slice(prefix.length));
+    const absPath = path.join(UPLOADS_DIR, folder, fileName);
     if (!fileName || !fs.existsSync(absPath)) {
       sendJson(res, 404, { ok: false, error: 'MEDIA_NOT_FOUND' });
       return;
     }
     const stat = fs.statSync(absPath);
     const ext = path.extname(fileName).toLowerCase();
-    const ct = MIME_MAP[ext] || 'application/octet-stream';
+    const ct = MIME_MAP[ext] || (ext === '.mp4' ? 'video/mp4' : 'application/octet-stream');
+    const cacheHeader = isVipVideo
+      ? 'public, max-age=31536000, immutable'
+      : 'public, max-age=86400';
+    const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
     const range = req.headers.range;
     if (range) {
       const m = range.match(/bytes=(\d+)-(\d*)/);
@@ -687,7 +697,8 @@ const server = http.createServer(async (req, res) => {
         'Accept-Ranges': 'bytes',
         'Content-Length': end - start + 1,
         'Content-Type': ct,
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': cacheHeader,
+        ETag: etag,
       });
       if (req.method === 'HEAD') {
         res.end();
@@ -696,11 +707,20 @@ const server = http.createServer(async (req, res) => {
       fs.createReadStream(absPath, { start, end }).pipe(res);
       return;
     }
+    if (req.headers['if-none-match'] === etag) {
+      res.writeHead(304, {
+        'Cache-Control': cacheHeader,
+        ETag: etag,
+      });
+      res.end();
+      return;
+    }
     res.writeHead(200, {
       'Accept-Ranges': 'bytes',
       'Content-Length': stat.size,
       'Content-Type': ct,
-      'Cache-Control': 'public, max-age=86400',
+      'Cache-Control': cacheHeader,
+      ETag: etag,
     });
     if (req.method === 'HEAD') {
       res.end();

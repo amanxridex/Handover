@@ -24,8 +24,10 @@ import {
   toggleFollowProfile,
 } from '../services/profileService';
 import {
+  getCachedVipVideoSrc,
   getProfileLevelProgress,
   getVipBackdropForLevel,
+  getVipBackdropVideoForLevel,
   PROFILE_LEVELS,
 } from '../data/profileLevels';
 import { formatDiamondCount } from '../data/roomStickers';
@@ -184,6 +186,9 @@ export default function ProfileScreen({
   const [drawerDragOffset, setDrawerDragOffset] = useState(0);
   const drawerTouchStartYRef = useRef(null);
   const drawerStartPhaseRef = useRef('open');
+  const vipVideoRef = useRef(null);
+  const [vipVideoSrc, setVipVideoSrc] = useState('');
+  const [vipMuted, setVipMuted] = useState(false);
 
   useEffect(() => {
     setDrawerPhase('reveal');
@@ -602,6 +607,46 @@ export default function ProfileScreen({
   );
   const levelInfo = getProfileLevelProgress(giftingXp);
   const vipBackdropUrl = getVipBackdropForLevel(levelInfo.level);
+  const vipVideoRawUrl = getVipBackdropVideoForLevel(levelInfo.level);
+
+  useEffect(() => {
+    let active = true;
+    if (!vipVideoRawUrl) {
+      setVipVideoSrc('');
+      return () => {
+        active = false;
+      };
+    }
+    setVipVideoSrc(vipVideoRawUrl);
+    getCachedVipVideoSrc(vipVideoRawUrl).then((cachedSrc) => {
+      if (active && cachedSrc) {
+        setVipVideoSrc(cachedSrc);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [vipVideoRawUrl]);
+
+  useEffect(() => {
+    const vid = vipVideoRef.current;
+    if (!vid || !vipVideoSrc) return undefined;
+    vid.muted = vipMuted;
+    vid.play().catch(() => {
+      if (!vid.muted) {
+        vid.muted = true;
+        setVipMuted(true);
+        vid.play().catch(() => {});
+      }
+    });
+    return () => {
+      try {
+        vid.pause();
+      } catch {
+        // Ignore pause cleanup
+      }
+    };
+  }, [vipVideoSrc, activeProfileId]);
 
   return (
     <section
@@ -610,11 +655,26 @@ export default function ProfileScreen({
     >
       {/* Full-Stage VIP Level Backdrop (Reveals first, stays behind pulled-up profile drawer) */}
       <div className={`profile-vip-stage is-lvl-${levelInfo.level} is-${drawerPhase}`} aria-hidden="true">
-        <img
-          src={vipBackdropUrl}
-          alt=""
-          className="profile-vip-backdrop-img"
-        />
+        {vipVideoRawUrl ? (
+          <video
+            ref={vipVideoRef}
+            key={vipVideoSrc || vipVideoRawUrl}
+            src={vipVideoSrc || vipVideoRawUrl}
+            poster={vipBackdropUrl}
+            className="profile-vip-backdrop-img profile-vip-backdrop-video"
+            autoPlay
+            loop
+            playsInline
+            muted={vipMuted}
+            preload="auto"
+          />
+        ) : (
+          <img
+            src={vipBackdropUrl}
+            alt=""
+            className="profile-vip-backdrop-img"
+          />
+        )}
         <div className="profile-vip-backdrop-scrim" />
         <div className="profile-vip-sunbeam" />
         <ProfileLevelEffectsOverlay level={levelInfo.level} alwaysShow />
@@ -655,6 +715,30 @@ export default function ProfileScreen({
               {onOpenDiamondShop && (
                 <span className="profile-top-diamond-plus">+</span>
               )}
+            </button>
+          )}
+
+          {vipVideoRawUrl && (
+            <button
+              type="button"
+              className="profile-circle-btn"
+              onClick={() => {
+                triggerLightHaptic();
+                setVipMuted((prev) => {
+                  const next = !prev;
+                  if (vipVideoRef.current) {
+                    vipVideoRef.current.muted = next;
+                    if (!next) {
+                      vipVideoRef.current.play().catch(() => {});
+                    }
+                  }
+                  return next;
+                });
+              }}
+              aria-label={vipMuted ? 'Unmute VIP video' : 'Mute VIP video'}
+              title={vipMuted ? 'Unmute VIP sound' : 'Mute VIP sound'}
+            >
+              {vipMuted ? '🔇' : '🔊'}
             </button>
           )}
         </div>

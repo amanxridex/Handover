@@ -36,7 +36,7 @@ function getParticleList(level) {
 }
 
 export default function ProfileLevelEffectsOverlay({ level = 1, alwaysShow = false }) {
-  const lvl = Math.max(1, Math.min(10, Number(level) || 1));
+  const lvl = Math.max(1, Math.min(12, Number(level) || 1));
   if (lvl < 2 && !alwaysShow) return null;
 
   const particles = getParticleList(lvl);

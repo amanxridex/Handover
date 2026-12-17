@@ -165,6 +165,54 @@ export function getVipBackdropForLevel(level) {
   return VIP_BACKDROP_IMAGES[lvl] || VIP_BACKDROP_IMAGES[1];
 }
 
+export function getVipBackdropVideoForLevel(level) {
+  const lvl = Math.max(1, Math.min(12, Math.floor(Number(level) || 1)));
+  if (lvl < 2) return null;
+  return `/media/vip-videos/vip${lvl}.mp4`;
+}
+
+const vipVideoBlobMemoryCache = new Map();
+const vipVideoInflightCache = new Map();
+
+export async function getCachedVipVideoSrc(videoUrl) {
+  if (!videoUrl || typeof window === 'undefined') return videoUrl;
+  if (vipVideoBlobMemoryCache.has(videoUrl)) {
+    return vipVideoBlobMemoryCache.get(videoUrl);
+  }
+  if (vipVideoInflightCache.has(videoUrl)) {
+    return vipVideoInflightCache.get(videoUrl);
+  }
+
+  const task = (async () => {
+    try {
+      if ('caches' in window) {
+        const cache = await window.caches.open('handover-vip-videos-v1');
+        let resp = await cache.match(videoUrl);
+        if (!resp) {
+          resp = await fetch(videoUrl, { cache: 'force-cache' });
+          if (resp && resp.ok) {
+            await cache.put(videoUrl, resp.clone()).catch(() => {});
+          }
+        }
+        if (resp && resp.ok) {
+          const blob = await resp.blob();
+          const objUrl = URL.createObjectURL(blob);
+          vipVideoBlobMemoryCache.set(videoUrl, objUrl);
+          return objUrl;
+        }
+      }
+    } catch {
+      // Fallback to direct HTTP range-stream URL
+    } finally {
+      vipVideoInflightCache.delete(videoUrl);
+    }
+    return videoUrl;
+  })();
+
+  vipVideoInflightCache.set(videoUrl, task);
+  return task;
+}
+
 export function getVipBadgeForLevel(level) {
   const lvl = Math.max(1, Math.min(12, Math.floor(Number(level) || 1)));
   return `/vip-badges/VIP${lvl}.png`;
