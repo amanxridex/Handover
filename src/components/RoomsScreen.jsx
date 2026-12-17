@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BottomNav from './BottomNav';
+import RoomEmojiDrawer from './RoomEmojiDrawer';
+import { getRoomStickerById } from '../data/roomStickers';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import ParticipantProfileDrawer from './ParticipantProfileDrawer';
 import PrivateCallScreen from './PrivateCallScreen';
@@ -31,8 +33,6 @@ import {
 } from '../services/persistentAudioSessionManager';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
-
-const CLUBHOUSE_REACTIONS = ['👏', '🔥', '❤️', '🙌'];
 
 function RoomListSkeleton() {
   return (
@@ -97,9 +97,19 @@ export default function RoomsScreen({
   const [roomToast, setRoomToast] = useState('');
   const [optimisticHandRaised, setOptimisticHandRaised] = useState(false);
   const [roomChatOpen, setRoomChatOpen] = useState(false);
+  const [emojiDrawerOpen, setEmojiDrawerOpen] = useState(false);
+  const [roomDockDrawerOpen, setRoomDockDrawerOpen] = useState(false);
   const [roomChatDraft, setRoomChatDraft] = useState('');
   const [lastReadChatCount, setLastReadChatCount] = useState(0);
   const [profileDrawerUserId, setProfileDrawerUserId] = useState(null);
+  const dockPullStartYRef = useRef(null);
+  const dockDraggedOpenRef = useRef(false);
+  const chatSheetDragStartYRef = useRef(null);
+  const dockSheetDragStartYRef = useRef(null);
+  const crScreenRef = useRef(null);
+  const participantTileRefs = useRef({});
+  const seenStickerIdsRef = useRef(new Set());
+  const [flyingStickers, setFlyingStickers] = useState([]);
 
   const [callState, setCallState] = useState({
     incoming_request: null,
@@ -279,6 +289,71 @@ export default function RoomsScreen({
   useEffect(() => {
     setOptimisticHandRaised(false);
   }, [liveRoomId, liveState?.my_role, liveState?.my_speaker_request?.status]);
+
+  useEffect(() => {
+    setRoomChatOpen(false);
+    setEmojiDrawerOpen(false);
+    setRoomDockDrawerOpen(false);
+    setFlyingStickers([]);
+    seenStickerIdsRef.current.clear();
+  }, [liveRoomId]);
+
+  const liveReactions = persistentSession.reactions;
+  useEffect(() => {
+    if (!Array.isArray(liveReactions) || liveReactions.length === 0) return;
+    const screenEl = crScreenRef.current;
+    const screenRect = screenEl?.getBoundingClientRect?.();
+    if (!screenRect || screenRect.width <= 0 || screenRect.height <= 0) return;
+
+    const launched = [];
+    for (const r of liveReactions) {
+      if (r?.kind !== 'sticker' || !r.id || seenStickerIdsRef.current.has(r.id)) continue;
+      seenStickerIdsRef.current.add(r.id);
+
+      const resolvedUrl = getRoomStickerById(r.stickerId)?.url || r.stickerUrl;
+      if (!resolvedUrl) continue;
+
+      const senderRect = r.userId
+        ? participantTileRefs.current[r.userId]?.getBoundingClientRect?.()
+        : null;
+      const targetRect = r.targetUserId
+        ? participantTileRefs.current[r.targetUserId]?.getBoundingClientRect?.()
+        : null;
+
+      const fromX = senderRect
+        ? senderRect.left - screenRect.left + senderRect.width / 2
+        : screenRect.width * 0.5;
+      const fromY = senderRect
+        ? senderRect.top - screenRect.top + senderRect.height / 2
+        : screenRect.height - 64;
+      const toX = targetRect
+        ? targetRect.left - screenRect.left + targetRect.width / 2
+        : screenRect.width * 0.5;
+      const toY = targetRect
+        ? targetRect.top - screenRect.top + targetRect.height * 0.42
+        : screenRect.height * 0.34;
+
+      launched.push({
+        id: r.id,
+        url: resolvedUrl,
+        label: r.stickerLabel || r.emoji || 'Sticker',
+        sender: r.username,
+        target: r.targetUsername,
+        fromX,
+        fromY,
+        toX,
+        toY,
+      });
+    }
+
+    if (launched.length > 0) {
+      setFlyingStickers((prev) => [...prev.slice(-8), ...launched]);
+      const ids = new Set(launched.map((item) => item.id));
+      setTimeout(() => {
+        setFlyingStickers((prev) => prev.filter((item) => !ids.has(item.id)));
+      }, 950);
+    }
+  }, [liveReactions]);
 
   // Auto-scroll live room chat sheet when opened or message arrives
   const roomChatList = persistentSession.chatMessages || [];
@@ -591,9 +666,15 @@ export default function RoomsScreen({
     const isReconnecting =
       persistentSession.connectionState === SESSION_STATES.RECONNECTING;
     const reactions = persistentSession.reactions || [];
+    const activeStickersByTarget = new Map();
+    for (const r of reactions) {
+      if (r?.kind === 'sticker' && r.targetUserId) {
+        activeStickersByTarget.set(r.targetUserId, r);
+      }
+    }
 
     return (
-      <div className="cr-screen">
+      <div ref={crScreenRef} className="cr-screen">
         <header className="cr-topbar">
           <button
             type="button"
@@ -835,9 +916,17 @@ export default function RoomsScreen({
               const isAdmin = person.role === 'admin';
               const firstName =
                 (person.full_name || person.username || 'Speaker').split(' ')[0];
+              const incomingSticker = activeStickersByTarget.get(person.user_id);
+              const incomingStickerUrl = incomingSticker
+                ? getRoomStickerById(incomingSticker.stickerId)?.url || incomingSticker.stickerUrl
+                : '';
               return (
                 <button
                   key={person.user_id}
+                  ref={(el) => {
+                    if (el) participantTileRefs.current[person.user_id] = el;
+                    else delete participantTileRefs.current[person.user_id];
+                  }}
                   type="button"
                   className="cr-stage-tile"
                   onClick={() => {
@@ -851,6 +940,12 @@ export default function RoomsScreen({
                       alt={person.full_name}
                       className="cr-stage-avatar"
                     />
+                    {incomingStickerUrl && (
+                      <div key={incomingSticker.id} className="cr-avatar-sticker-pop" aria-hidden="true">
+                        <img src={incomingStickerUrl} alt="" className="cr-avatar-sticker-img" />
+                        <span className="cr-avatar-sticker-from">@{incomingSticker.username}</span>
+                      </div>
+                    )}
                     {person.is_muted && (
                       <span className="cr-stage-mic-badge" aria-label="Muted">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -885,9 +980,17 @@ export default function RoomsScreen({
             <div className="cr-members-grid">
               {audienceUsers.map((person) => {
                 const handUp = raisedUserIds.has(person.user_id);
+                const incomingSticker = activeStickersByTarget.get(person.user_id);
+                const incomingStickerUrl = incomingSticker
+                  ? getRoomStickerById(incomingSticker.stickerId)?.url || incomingSticker.stickerUrl
+                  : '';
                 return (
                   <button
                     key={person.user_id}
+                    ref={(el) => {
+                      if (el) participantTileRefs.current[person.user_id] = el;
+                      else delete participantTileRefs.current[person.user_id];
+                    }}
                     type="button"
                     className="cr-member-item cr-member-btn"
                     onClick={() => {
@@ -901,6 +1004,12 @@ export default function RoomsScreen({
                         alt={person.full_name}
                         className="cr-member-avatar"
                       />
+                      {incomingStickerUrl && (
+                        <div key={incomingSticker.id} className="cr-avatar-sticker-pop" aria-hidden="true">
+                          <img src={incomingStickerUrl} alt="" className="cr-avatar-sticker-img" />
+                          <span className="cr-avatar-sticker-from">@{incomingSticker.username}</span>
+                        </div>
+                      )}
                       {handUp && (
                         <span className="cr-hand-badge" aria-label="Hand raised">
                           ✋
@@ -915,125 +1024,439 @@ export default function RoomsScreen({
           )}
         </div>
 
-        {/* Ephemeral Floating Clubhouse Reactions */}
-        {reactions.length > 0 && (
-          <div className="cr-reactions-float" aria-hidden="true">
-            {reactions.map((r) => (
-              <span key={r.id} className="cr-reaction-chip">
-                {r.emoji} <em>@{r.username}</em>
-              </span>
+        {/* Point-to-Point Flying Animated Stickers */}
+        {flyingStickers.length > 0 && (
+          <div className="cr-sticker-flight-layer" aria-hidden="true">
+            {flyingStickers.map((fs) => (
+              <div
+                key={`fly-${fs.id}`}
+                className="cr-flying-sticker"
+                style={{
+                  left: `${fs.fromX}px`,
+                  top: `${fs.fromY}px`,
+                  '--fly-dx': `${Math.round(fs.toX - fs.fromX)}px`,
+                  '--fly-dy': `${Math.round(fs.toY - fs.fromY)}px`,
+                }}
+              >
+                <img src={fs.url} alt="" className="cr-flying-sticker-img" />
+              </div>
             ))}
           </div>
         )}
 
+        {/* Ephemeral Floating Clubhouse Reactions */}
+        {reactions.length > 0 && (
+          <div className="cr-reactions-float" aria-hidden="true">
+            {reactions.map((r) => {
+              const sUrl =
+                r.kind === 'sticker'
+                  ? getRoomStickerById(r.stickerId)?.url || r.stickerUrl
+                  : '';
+              return (
+                <span key={r.id} className="cr-reaction-chip">
+                  {sUrl ? (
+                    <img src={sUrl} alt="" className="cr-reaction-sticker-mini" />
+                  ) : (
+                    r.emoji
+                  )}{' '}
+                  <em>
+                    @{r.username}
+                    {r.targetUsername ? ` → @${r.targetUsername}` : ''}
+                  </em>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
         {/* Clubhouse Bottom Action Dock */}
-        <div className="cr-club-dock">
+        <div
+          className="cr-club-dock-wrap"
+          onPointerDown={(e) => {
+            if (e.button && e.button !== 0) return;
+            dockPullStartYRef.current = e.clientY;
+            dockDraggedOpenRef.current = false;
+          }}
+          onPointerMove={(e) => {
+            if (dockPullStartYRef.current === null) return;
+            if (dockPullStartYRef.current - e.clientY > 22) {
+              dockPullStartYRef.current = null;
+              dockDraggedOpenRef.current = true;
+              triggerLightHaptic();
+              setRoomChatOpen(false);
+              setEmojiDrawerOpen(false);
+              setRoomDockDrawerOpen(true);
+            }
+          }}
+          onPointerUp={() => {
+            dockPullStartYRef.current = null;
+          }}
+          onPointerCancel={() => {
+            dockPullStartYRef.current = null;
+          }}
+        >
           <button
             type="button"
-            className="cr-leave-quiet-btn"
-            onClick={handleLeaveLiveRoom}
-            aria-label="Leave quietly"
+            className="cr-dock-pull-handle"
+            onClick={() => {
+              if (dockDraggedOpenRef.current) {
+                dockDraggedOpenRef.current = false;
+                return;
+              }
+              triggerLightHaptic();
+              setRoomChatOpen(false);
+              setEmojiDrawerOpen(false);
+              setRoomDockDrawerOpen((v) => !v);
+            }}
+            aria-label="Pull up room drawer"
+            aria-expanded={roomDockDrawerOpen}
           >
-            <span aria-hidden="true">✌</span>
-            <span>Leave</span>
-            <span className="cr-leave-extra"> quietly</span>
+            <span className="cr-dock-pull-pill" aria-hidden="true" />
+            <svg width="14" height="10" viewBox="0 0 14 10" fill="none" aria-hidden="true">
+              <path
+                d="M2.5 7L7 2.5L11.5 7"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
           </button>
 
-          <div className="cr-dock-right">
+          <div className="cr-club-dock">
             <button
               type="button"
-              className="cr-dock-icon-btn"
-              onClick={() => {
-                triggerLightHaptic();
-                persistentAudioSessionManager.cycleAudioRoute();
-              }}
-              aria-label={`Audio output: ${audioRoute}`}
-              title={`Output: ${audioRoute}`}
+              className="cr-leave-quiet-btn"
+              onClick={handleLeaveLiveRoom}
+              aria-label="Leave quietly"
             >
-              {audioRoute === 'bluetooth' ? 'BT' : audioRoute === 'speaker' ? '🔊' : '🎧'}
+              <span aria-hidden="true">✌</span>
+              <span>Leave</span>
+              <span className="cr-leave-extra"> quietly</span>
             </button>
 
-            <button
-              type="button"
-              className="cr-dock-icon-btn"
-              onClick={() => {
-                triggerLightHaptic();
-                setRoomChatOpen(true);
-              }}
-              aria-label="Open live room chat"
-            >
-              💬
-              {unreadChatCount > 0 && (
-                <span className="cr-dock-badge">{unreadChatCount}</span>
-              )}
-            </button>
+            <div className="cr-dock-right">
+              {(() => {
+                const isSpeakerOn = audioRoute === 'speaker';
+                return (
+                  <button
+                    type="button"
+                    className={`cr-dock-icon-btn cr-speaker-btn ${isSpeakerOn ? 'is-active' : ''}`}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      persistentAudioSessionManager.toggleSpeakerRoute();
+                    }}
+                    aria-pressed={isSpeakerOn}
+                    aria-label={isSpeakerOn ? 'Device speaker on (tap for off)' : 'Device speaker off (tap for on)'}
+                    title={isSpeakerOn ? 'Speaker On' : 'Speaker Off'}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M11 5L6 9H3V15H6L11 19V5Z"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinejoin="round"
+                        fill={isSpeakerOn ? 'currentColor' : 'none'}
+                        fillOpacity={isSpeakerOn ? 0.18 : 0}
+                      />
+                      {isSpeakerOn ? (
+                        <>
+                          <path
+                            d="M15.5 8.5C16.8 9.8 16.8 14.2 15.5 15.5"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                          <path
+                            d="M18.6 5.9C21.1 8.8 21.1 15.2 18.6 18.1"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                        </>
+                      ) : (
+                        <path
+                          d="M16 9.5L21 14.5M21 9.5L16 14.5"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                      )}
+                    </svg>
+                  </button>
+                );
+              })()}
 
-            <button
-              type="button"
-              className="cr-dock-icon-btn"
-              onClick={() => {
-                triggerLightHaptic();
-                const emoji =
-                  CLUBHOUSE_REACTIONS[Math.floor(Math.random() * CLUBHOUSE_REACTIONS.length)];
-                persistentAudioSessionManager.sendRoomReaction(emoji, currentUser);
-              }}
-              aria-label="Send reaction"
-            >
-              👏
-            </button>
-
-            {isStage ? (
               <button
                 type="button"
-                className={`cr-mic-primary-btn ${micActive ? 'is-live' : 'is-muted'}`}
-                onClick={handleToggleLiveMic}
-                aria-label={micActive ? 'Mute microphone' : 'Unmute microphone'}
+                className={`cr-dock-icon-btn ${roomChatOpen ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerLightHaptic();
+                  setEmojiDrawerOpen(false);
+                  setRoomDockDrawerOpen(false);
+                  setRoomChatOpen(true);
+                }}
+                aria-label="Open live room chat"
               >
-                {micActive ? '🎤 Mic On' : '🔇 Muted'}
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path
+                    d="M21 11.5C21 16.19 16.97 20 12 20C10.48 20 9.05 19.65 7.8 19.03L3 20.5L4.35 16.45C3.5 15.02 3 13.32 3 11.5C3 6.81 7.03 3 12 3C16.97 3 21 6.81 21 11.5Z"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {unreadChatCount > 0 && (
+                  <span className="cr-dock-badge">{unreadChatCount}</span>
+                )}
               </button>
-            ) : (
-              <>
+
+              <button
+                type="button"
+                className={`cr-dock-icon-btn cr-emoji-trigger-btn ${emojiDrawerOpen ? 'is-active' : ''}`}
+                onClick={() => {
+                  triggerLightHaptic();
+                  setRoomChatOpen(false);
+                  setRoomDockDrawerOpen(false);
+                  setEmojiDrawerOpen(true);
+                }}
+                aria-label="Open emoji reactions drawer"
+                aria-expanded={emojiDrawerOpen}
+              >
+                <span aria-hidden="true">😊</span>
+              </button>
+
+              {isStage ? (
                 <button
                   type="button"
-                  className="cr-dock-icon-btn"
+                  className={`cr-mic-primary-btn ${micActive ? 'is-live' : 'is-muted'}`}
+                  onClick={handleToggleLiveMic}
+                  aria-label={micActive ? 'Mute microphone' : 'Unmute microphone'}
+                >
+                  {micActive ? '🎤 Mic On' : '🔇 Muted'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={`cr-dock-icon-btn ${playbackMuted ? 'is-muted-audio' : ''}`}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      persistentAudioSessionManager.togglePlaybackMuted();
+                    }}
+                    aria-label={playbackMuted ? 'Unmute room audio' : 'Mute room audio'}
+                    title={playbackMuted ? 'Room Audio Muted' : 'Listening'}
+                  >
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path
+                        d="M3 10V14C3 15.1 3.9 16 5 16H7.5L13 20V4L7.5 8H5C3.9 8 3 8.9 3 10Z"
+                        stroke="currentColor"
+                        strokeWidth="1.9"
+                        strokeLinejoin="round"
+                      />
+                      {playbackMuted ? (
+                        <path d="M17 9L21 15M21 9L17 15" stroke="#FCA5A5" strokeWidth="2" strokeLinecap="round" />
+                      ) : (
+                        <path d="M17 9C18.5 10.5 18.5 13.5 17 15" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                      )}
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    className={`cr-raise-primary-btn ${myPendingSpeak ? 'is-pending' : ''}`}
+                    disabled={myPendingSpeak}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setOptimisticHandRaised(true);
+                      const modIds = stageUsers
+                        .filter((p) => p.role === 'host' || p.role === 'admin')
+                        .map((p) => p.user_id);
+                      requestToSpeak(room.id, modIds, currentUser?.username)
+                        .then(() => persistentAudioSessionManager.syncRoomState())
+                        .catch((err) => {
+                          setOptimisticHandRaised(false);
+                          showToast(err?.message || 'Could not raise hand.');
+                        });
+                    }}
+                  >
+                    {myPendingSpeak ? '✋ Hand Raised' : '✋ Raise Hand'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Pulled-Up Room Controls, Chat & Emojis Drawer */}
+        {roomDockDrawerOpen && (
+          <div
+            className="cr-chat-backdrop"
+            onClick={() => setRoomDockDrawerOpen(false)}
+            role="presentation"
+          >
+            <div
+              className="cr-dock-drawer-sheet"
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                dockSheetDragStartYRef.current = e.touches?.[0]?.clientY ?? null;
+              }}
+              onTouchMove={(e) => {
+                if (dockSheetDragStartYRef.current === null) return;
+                const y = e.touches?.[0]?.clientY;
+                if (y !== undefined && y - dockSheetDragStartYRef.current > 52) {
+                  dockSheetDragStartYRef.current = null;
+                  setRoomDockDrawerOpen(false);
+                }
+              }}
+              onTouchEnd={() => {
+                dockSheetDragStartYRef.current = null;
+              }}
+            >
+              <div className="sheet-handle" />
+              <div className="cr-chat-header">
+                <span>{room.name} · Room Drawer</span>
+                <button
+                  type="button"
+                  className="cr-chat-close"
+                  onClick={() => setRoomDockDrawerOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+
+              <div className="cr-drawer-quick-reactions">
+                {['👏', '🔥', '❤️', '🙌', '🎉', '😂', '😍'].map((em) => (
+                  <button
+                    key={`dq-${em}`}
+                    type="button"
+                    className="cr-drawer-react-pill"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      persistentAudioSessionManager.sendRoomReaction(em, currentUser);
+                    }}
+                    aria-label={`React ${em}`}
+                  >
+                    {em}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="cr-drawer-all-emojis-btn"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setRoomDockDrawerOpen(false);
+                    setEmojiDrawerOpen(true);
+                  }}
+                >
+                  All Emojis
+                </button>
+              </div>
+
+              <div className="cr-drawer-actions-grid">
+                <button
+                  type="button"
+                  className={`cr-drawer-action-card ${audioRoute === 'speaker' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    persistentAudioSessionManager.toggleSpeakerRoute();
+                  }}
+                >
+                  <strong>{audioRoute === 'speaker' ? 'Speaker ON' : 'Speaker OFF'}</strong>
+                  <span>{audioRoute === 'speaker' ? 'Loudspeaker active' : 'Earpiece / normal route'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="cr-drawer-action-card"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setRoomDockDrawerOpen(false);
+                    setRoomChatOpen(true);
+                  }}
+                >
+                  <strong>Live Chat {unreadChatCount > 0 ? `(${unreadChatCount})` : ''}</strong>
+                  <span>Message everyone in room</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`cr-drawer-action-card ${playbackMuted ? '' : 'is-active'}`}
                   onClick={() => {
                     triggerLightHaptic();
                     persistentAudioSessionManager.togglePlaybackMuted();
                   }}
-                  aria-label={playbackMuted ? 'Unmute room audio' : 'Mute room audio'}
-                  title={playbackMuted ? 'Room Audio Muted' : 'Listening'}
                 >
-                  {playbackMuted ? '🔇' : '🔈'}
+                  <strong>{playbackMuted ? 'Room Muted' : 'Room Sound ON'}</strong>
+                  <span>{playbackMuted ? 'Tap to unmute audio' : 'Tap to mute room'}</span>
                 </button>
+
                 <button
                   type="button"
-                  className={`cr-raise-primary-btn ${myPendingSpeak ? 'is-pending' : ''}`}
-                  disabled={myPendingSpeak}
+                  className="cr-drawer-action-card"
                   onClick={() => {
                     triggerLightHaptic();
-                    setOptimisticHandRaised(true);
-                    const modIds = stageUsers
-                      .filter((p) => p.role === 'host' || p.role === 'admin')
-                      .map((p) => p.user_id);
-                    requestToSpeak(room.id, modIds, currentUser?.username)
-                      .then(() => persistentAudioSessionManager.syncRoomState())
-                      .catch((err) => {
-                        setOptimisticHandRaised(false);
-                        showToast(err?.message || 'Could not raise hand.');
-                      });
+                    if (room.room_code && typeof navigator !== 'undefined' && navigator.clipboard) {
+                      navigator.clipboard.writeText(room.room_code).catch(() => {});
+                    }
+                    showToast(`Room ID #${room.room_code} copied`);
                   }}
                 >
-                  {myPendingSpeak ? '✋ Hand Raised' : '✋ Raise Hand'}
+                  <strong>Room #{room.room_code}</strong>
+                  <span>Tap to copy invite code</span>
                 </button>
-              </>
-            )}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* All Emojis Bottom Drawer (unicode-emoji-json pack) */}
+        <RoomEmojiDrawer
+          open={emojiDrawerOpen}
+          onClose={() => setEmojiDrawerOpen(false)}
+          onSelectEmoji={(emoji) => {
+            persistentAudioSessionManager.sendRoomReaction(emoji, currentUser);
+          }}
+          onSelectSticker={(sticker) => {
+            persistentAudioSessionManager.sendRoomReaction(
+              {
+                kind: 'sticker',
+                stickerId: sticker.id,
+                stickerUrl: sticker.url,
+                stickerLabel: sticker.label,
+                emoji: sticker.emoji,
+              },
+              currentUser
+            );
+          }}
+        />
 
         {/* Live WebSocket Room Chat Sheet */}
         {roomChatOpen && (
           <div className="cr-chat-backdrop" onClick={() => setRoomChatOpen(false)} role="presentation">
-            <div className="cr-chat-sheet" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="cr-chat-sheet"
+              onClick={(e) => e.stopPropagation()}
+              onTouchStart={(e) => {
+                const scroller = chatScrollRef.current;
+                if (scroller && scroller.scrollTop > 4 && e.target?.closest?.('.cr-chat-messages')) {
+                  chatSheetDragStartYRef.current = null;
+                  return;
+                }
+                chatSheetDragStartYRef.current = e.touches?.[0]?.clientY ?? null;
+              }}
+              onTouchMove={(e) => {
+                if (chatSheetDragStartYRef.current === null) return;
+                const y = e.touches?.[0]?.clientY;
+                if (y !== undefined && y - chatSheetDragStartYRef.current > 56) {
+                  chatSheetDragStartYRef.current = null;
+                  setRoomChatOpen(false);
+                }
+              }}
+              onTouchEnd={() => {
+                chatSheetDragStartYRef.current = null;
+              }}
+            >
               <div className="sheet-handle" />
               <div className="cr-chat-header">
                 <span>{room.name} · Live Chat</span>
@@ -1091,6 +1514,21 @@ export default function RoomsScreen({
             myUserId={currentUser?.id}
             myRole={myRole}
             outgoingRequest={callState.outgoing_request}
+            onSendSticker={(target, sticker) => {
+              setProfileDrawerUserId(null);
+              persistentAudioSessionManager.sendRoomReaction(
+                {
+                  kind: 'sticker',
+                  stickerId: sticker.id,
+                  stickerUrl: sticker.url,
+                  stickerLabel: sticker.label,
+                  emoji: sticker.emoji,
+                  targetUserId: target.user_id,
+                  targetUsername: target.username,
+                },
+                currentUser
+              );
+            }}
             onRequestCall={async (target) => {
               try {
                 await requestPrivateCall(target.user_id, room.id);

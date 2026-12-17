@@ -791,13 +791,14 @@ class PersistentAudioSessionManagerImpl {
 
   _appendRoomReaction(reaction) {
     if (!reaction?.id) return;
+    const ttl = reaction.kind === 'sticker' ? 3200 : 2400;
     const next = [...(this.state.reactions || []).slice(-11), reaction];
     this._setState({ reactions: next });
     setTimeout(() => {
       this._setState({
         reactions: (this.state.reactions || []).filter((r) => r.id !== reaction.id),
       });
-    }, 2400);
+    }, ttl);
   }
 
   sendRoomChatMessage(text, currentUser = null) {
@@ -819,17 +820,33 @@ class PersistentAudioSessionManagerImpl {
     broadcastRoomChatMessage(roomId, msgObj);
   }
 
-  sendRoomReaction(emoji, currentUser = null) {
+  sendRoomReaction(emojiOrPayload, currentUser = null) {
     const roomId = this.state.roomId;
     const userId = this.state.myUserId;
-    if (!emoji || !roomId || !userId) return;
-    const reaction = {
-      id: `rr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      userId,
-      username: currentUser?.username || 'member',
-      emoji,
-      ts: Date.now(),
-    };
+    if (!emojiOrPayload || !roomId || !userId) return;
+    const isStickerObj =
+      typeof emojiOrPayload === 'object' && emojiOrPayload.kind === 'sticker';
+    const reaction = isStickerObj
+      ? {
+          id: `rs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'sticker',
+          stickerId: emojiOrPayload.stickerId || '',
+          stickerUrl: emojiOrPayload.stickerUrl || '',
+          stickerLabel: emojiOrPayload.stickerLabel || '',
+          emoji: emojiOrPayload.emoji || '',
+          userId,
+          username: currentUser?.username || 'member',
+          targetUserId: emojiOrPayload.targetUserId || '',
+          targetUsername: emojiOrPayload.targetUsername || '',
+          ts: Date.now(),
+        }
+      : {
+          id: `rr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          userId,
+          username: currentUser?.username || 'member',
+          emoji: emojiOrPayload,
+          ts: Date.now(),
+        };
     this._appendRoomReaction(reaction);
     broadcastRoomReaction(roomId, reaction);
   }
@@ -1408,6 +1425,12 @@ class PersistentAudioSessionManagerImpl {
     const order = ['earpiece', 'speaker', 'bluetooth'];
     const next = order[(order.indexOf(this.state.speakerState) + 1) % order.length];
     await this.setAudioRoute(next);
+  }
+
+  async toggleSpeakerRoute() {
+    const next = this.state.speakerState === 'speaker' ? 'earpiece' : 'speaker';
+    await this.setAudioRoute(next);
+    return next;
   }
 
   async switchInputDevice(deviceId) {

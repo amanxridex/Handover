@@ -20,11 +20,18 @@ const STAGE_ROLES = new Set(['host', 'admin', 'speaker']);
 export default function GlobalMinimizedAudioBar({ onOpenRoom, onOpenCall }) {
   const session = usePersistentAudioSession();
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [compactOrb, setCompactOrb] = useState(false);
 
   const isVisible =
     session.sessionType !== SESSION_TYPES.NONE &&
     session.connectionState !== SESSION_STATES.ENDED &&
     session.minimized;
+
+  useEffect(() => {
+    if (!isVisible) {
+      setCompactOrb(false);
+    }
+  }, [isVisible, session.sessionId]);
 
   useEffect(() => {
     if (!isVisible || !session.startedAtMs) {
@@ -43,6 +50,56 @@ export default function GlobalMinimizedAudioBar({ onOpenRoom, onOpenCall }) {
 
   const isCall = session.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL;
   const isReconnecting = session.connectionState === SESSION_STATES.RECONNECTING;
+  const isAudioMuted = isCall ? session.micMuted : session.playbackMuted;
+
+  if (compactOrb) {
+    return (
+      <button
+        type="button"
+        className={`global-audio-soundwave-orb ${isAudioMuted ? 'is-muted' : ''}`}
+        onClick={() => {
+          triggerLightHaptic();
+          setCompactOrb(false);
+        }}
+        aria-label={
+          isCall
+            ? `Expand call with ${session.peerName}`
+            : `Expand audio room ${session.roomName || 'Audio Room'}`
+        }
+        title={isCall ? session.peerName : session.roomName || 'Audio Room'}
+      >
+        <span className="global-soundwave-bars" aria-hidden="true">
+          <span />
+          <span />
+          <span />
+          <span />
+        </span>
+      </button>
+    );
+  }
+
+  const collapseBtn = (
+    <button
+      type="button"
+      className="global-audio-collapse-x"
+      onClick={(e) => {
+        e.stopPropagation();
+        triggerLightHaptic();
+        setCompactOrb(true);
+      }}
+      aria-label="Minimize bar to soundwave icon"
+      title="Shrink to soundwave icon"
+    >
+      <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+        <path
+          d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    </button>
+  );
 
   if (isCall) {
     const durationText = session.startedAtMs
@@ -56,6 +113,7 @@ export default function GlobalMinimizedAudioBar({ onOpenRoom, onOpenCall }) {
         role="region"
         aria-label={`Voice call with ${session.peerName}`}
       >
+        {collapseBtn}
         <button
           type="button"
           className="global-audio-bar-main"
@@ -120,6 +178,7 @@ export default function GlobalMinimizedAudioBar({ onOpenRoom, onOpenCall }) {
       role="region"
       aria-label={`Active audio room ${session.roomName}`}
     >
+      {collapseBtn}
       <button
         type="button"
         className="global-audio-bar-main"

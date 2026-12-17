@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ROOM_STICKERS } from '../data/roomStickers';
 import { getRoomParticipantProfile } from '../services/privateCallsService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
@@ -11,6 +12,7 @@ export default function ParticipantProfileDrawer({
   outgoingRequest,
   onRequestCall,
   onCancelCall,
+  onSendSticker,
   onModerate,
   onClose,
 }) {
@@ -92,6 +94,38 @@ export default function ParticipantProfileDrawer({
         </div>
 
         {bio ? <p className="ppd-bio">{bio}</p> : null}
+
+        {!isSelf && onSendSticker && (
+          <div className="ppd-sticker-section">
+            <div className="ppd-sticker-head">
+              <span className="ppd-mod-label">Send Sticker to @{username}</span>
+              <span className="ppd-sticker-hint">Flies to them in room</span>
+            </div>
+            <div className="ppd-sticker-grid" role="list" aria-label="Stickers">
+              {ROOM_STICKERS.map((sticker) => (
+                <button
+                  key={sticker.id}
+                  type="button"
+                  className="ppd-sticker-btn"
+                  title={`Send ${sticker.label} sticker to @${username}`}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    onSendSticker(participant, sticker);
+                  }}
+                >
+                  <img
+                    src={sticker.url}
+                    alt={sticker.label}
+                    className="ppd-sticker-img"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <span className="ppd-sticker-label">{sticker.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {!isSelf && (
           <div className="ppd-call-section">
