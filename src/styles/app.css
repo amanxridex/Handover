@@ -16992,8 +16992,12 @@ button,
   position: relative;
   border-radius: 16px;
   padding: 10px 9px 9px;
-  background: #0f172a;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: linear-gradient(180deg, #1b2434 0%, #101622 48%, #0b0f18 100%);
+  border: 1px solid #2b364a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    0 6px 14px rgba(0, 0, 0, 0.42);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -17001,8 +17005,8 @@ button,
 }
 
 .dia-shop-pack-card.is-featured {
-  background: #142038;
-  border-color: rgba(96, 165, 250, 0.28);
+  background: linear-gradient(180deg, #212e44 0%, #131c2e 48%, #0c121e 100%);
+  border-color: #465b7e;
 }
 
 .dia-shop-card-top {
@@ -17078,32 +17082,45 @@ button,
 }
 
 .dia-shop-buy-btn {
+  position: relative;
+  overflow: hidden;
   margin-top: auto;
   width: 100%;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.26);
   border-radius: 10px;
-  padding: 7px 9px;
+  padding: 8px 10px;
   color: #ffffff;
   font-family: inherit;
   font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
-  transition: transform 0.14s ease, opacity 0.14s ease;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.1) 47%,
+    rgba(0, 0, 0, 0.18) 51%,
+    rgba(0, 0, 0, 0.3) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
+    0 3px 8px rgba(0, 0, 0, 0.38);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
 }
 
 .dia-shop-buy-btn:active:not(:disabled) {
-  transform: scale(0.96);
+  transform: translateY(1px);
 }
 
 .dia-shop-buy-btn:disabled {
-  opacity: 0.65;
+  opacity: 0.72;
   cursor: default;
 }
 
 .dia-shop-buy-btn.is-unlocked {
-  background: rgba(16, 185, 129, 0.18);
-  border: 1px solid rgba(52, 211, 153, 0.38);
-  color: #6ee7b7;
+  background: linear-gradient(180deg, #1f513f 0%, #113629 50%, #0b261d 100%);
+  border: 1px solid #357a60;
+  color: #a7f3d0;
   opacity: 1;
 }
 
@@ -17147,8 +17164,7 @@ button,
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(3, 7, 18, 0.84);
-  backdrop-filter: blur(8px);
+  background: rgba(3, 7, 18, 0.88);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -17160,9 +17176,11 @@ button,
   width: 100%;
   max-width: 340px;
   border-radius: 22px;
-  background: linear-gradient(180deg, #111827 0%, #090e1a 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+  background: linear-gradient(180deg, #1b2434 0%, #0d121d 52%, #080b12 100%);
+  border: 1px solid #313d54;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 20px 50px rgba(0, 0, 0, 0.78);
   padding: 26px 20px 22px;
   display: flex;
   flex-direction: column;
@@ -17353,7 +17371,9 @@ button,
   gap: 8px;
   padding: 4px;
   border-radius: 9999px;
-  background: #111827;
+  background: linear-gradient(180deg, #161e2c 0%, #0c111b 100%);
+  border: 1px solid #283347;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   margin-bottom: 14px;
 }
 
@@ -17368,7 +17388,7 @@ button,
 
 .dia-shop-mode-tab,
 .profile-store-subtab {
-  border: none;
+  border: 1px solid transparent;
   border-radius: 9999px;
   padding: 8px 6px;
   background: transparent;
@@ -17379,24 +17399,30 @@ button,
   white-space: nowrap;
   text-align: center;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .dia-shop-mode-tab.is-active,
 .profile-store-subtab.is-active {
-  background: #1d4ed8;
+  background: linear-gradient(180deg, #3b82f6 0%, #1d4ed8 50%, #1e40af 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 2px 6px rgba(0, 0, 0, 0.35);
   color: #ffffff;
 }
 
-/* Flashing Game Avatar Frame Preview & Store Cards */
+/* Metallic Glossy Frame Preview Card */
 .dia-frame-preview-card {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
   border-radius: 16px;
-  background: #0f172a;
-  border: 1px solid rgba(148, 163, 184, 0.12);
+  background: linear-gradient(180deg, #1b2434 0%, #101622 50%, #0b0f18 100%);
+  border: 1px solid #2b364a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 6px 14px rgba(0, 0, 0, 0.35);
   margin-bottom: 12px;
 }
 
