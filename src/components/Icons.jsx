@@ -113,19 +113,45 @@ export function RoomsTabIcon({ active, dark = false }) {
   const color = active ? (dark ? '#FFFFFF' : '#E11D48') : dark ? 'rgba(255,255,255,0.62)' : '#111827';
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {/* Studio Mic Capsule */}
       <rect
-        x="4.5"
+        x="9"
         y="3.5"
-        width="15"
-        height="17"
-        rx="2.6"
+        width="6"
+        height="10.2"
+        rx="3"
+        fill={active ? color : 'none'}
         stroke={color}
         strokeWidth="2.1"
-        fill={active ? color : 'none'}
-        fillOpacity={active ? 0.14 : 0}
       />
-      <path d="M12 3.5V20.5" stroke={color} strokeWidth="1.9" />
-      <circle cx="15.2" cy="12" r="1.2" fill={color} />
+      {/* Mic Cradle & Stand */}
+      <path
+        d="M6.5 11.2C6.5 14.24 8.96 16.7 12 16.7C15.04 16.7 17.5 14.24 17.5 11.2"
+        stroke={color}
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      <path
+        d="M12 16.7V20.2M9.2 20.2H14.8"
+        stroke={color}
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+      {/* Live Room Broadcast Wave Arcs */}
+      <path
+        d="M4.2 6.8C3.15 8.1 2.65 9.7 2.65 11.35C2.65 13 3.15 14.55 4.15 15.8"
+        stroke={color}
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        opacity={active ? 1 : 0.72}
+      />
+      <path
+        d="M19.8 6.8C20.85 8.1 21.35 9.7 21.35 11.35C21.35 13 20.85 14.55 19.85 15.8"
+        stroke={color}
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        opacity={active ? 1 : 0.72}
+      />
     </svg>
   );
 }
