@@ -964,11 +964,6 @@ body,
   animation: vipCrestPulse 0.85s ease-in-out infinite alternate;
 }
 
-.profile-vip-stage.is-peek .profile-vip-reveal-crest {
-  opacity: 0.95;
-  transform: translateX(-50%) scale(0.95);
-}
-
 .profile-vip-reveal-pill {
   display: inline-flex;
   align-items: center;

@@ -728,11 +728,7 @@ export default function ProfileScreen({
             setDrawerPhase((prev) => (prev === 'peek' ? 'open' : 'peek'));
           }}
           title={drawerPhase === 'peek' ? 'Pull up profile' : 'View full VIP backdrop'}
-        >
-          {drawerPhase === 'peek' && (
-            <span className="profile-vip-peek-hint">Tap or swipe up to open profile</span>
-          )}
-        </div>
+        />
 
         <div
           className={`profile-ref-sheet is-drawer-${drawerPhase}`}
