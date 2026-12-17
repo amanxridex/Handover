@@ -1908,48 +1908,64 @@ export default function RoomsScreen({
         </div>
       )}
       {ptrVisible && (
-        <div
-          className={`feed-ptr-aurora ${isRefreshingRooms ? 'is-refreshing' : ''}`}
-          style={{
-            height: `${Math.max(48, Math.round(pullDistance + 22))}px`,
-            opacity: isRefreshingRooms ? 1 : Math.min(1, pullProgress * 1.15),
-          }}
-          aria-live="polite"
-        >
+        <>
           <div
-            className="feed-ptr-orb"
-            style={
-              isRefreshingRooms
-                ? undefined
-                : {
-                    transform: `scale(${0.68 + pullProgress * 0.38}) rotate(${Math.round(
-                      pullProgress * 220
-                    )}deg)`,
-                  }
-            }
+            className="feed-ptr-aurora"
+            style={{
+              height: `${Math.max(48, Math.round(pullDistance + 22))}px`,
+              opacity: isRefreshingRooms ? 1 : Math.min(1, pullProgress * 1.15),
+            }}
+            aria-hidden="true"
+          />
+          <div
+            className={`feed-ptr-stage ${
+              pullDistance >= PULL_THRESHOLD ? 'is-ready' : ''
+            } ${isRefreshingRooms ? 'is-refreshing' : ''}`}
+            style={{
+              transform: `translate(-50%, ${Math.max(
+                4,
+                Math.round(pullDistance * 0.42)
+              )}px)`,
+              opacity: isRefreshingRooms ? 1 : Math.min(1, pullProgress * 1.15),
+            }}
+            aria-live="polite"
           >
-            <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
-              <defs>
-                <linearGradient id="roomsPtrRingGrad" x1="0" y1="0" x2="32" y2="32">
-                  <stop stopColor="#38BDF8" />
-                  <stop offset="1" stopColor="#1A66FF" />
-                </linearGradient>
-              </defs>
-              <circle cx="16" cy="16" r="12" stroke="rgba(96, 165, 250, 0.22)" strokeWidth="2.5" />
-              <circle
-                cx="16"
-                cy="16"
-                r="12"
-                stroke="url(#roomsPtrRingGrad)"
-                strokeWidth="2.8"
-                strokeLinecap="round"
-                strokeDasharray={arcCircumference}
-                strokeDashoffset={arcDashOffset}
-                transform="rotate(-90 16 16)"
-              />
-            </svg>
+            {isRefreshingRooms && <span className="feed-ptr-ripple" />}
+            <div
+              className="feed-ptr-orb"
+              style={
+                isRefreshingRooms
+                  ? undefined
+                  : {
+                      transform: `scale(${0.68 + pullProgress * 0.38}) rotate(${Math.round(
+                        pullProgress * 220
+                      )}deg)`,
+                    }
+              }
+            >
+              <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+                <defs>
+                  <linearGradient id="roomsPtrRingGrad" x1="0" y1="0" x2="32" y2="32">
+                    <stop stopColor="#38BDF8" />
+                    <stop offset="1" stopColor="#1A66FF" />
+                  </linearGradient>
+                </defs>
+                <circle cx="16" cy="16" r="12" stroke="rgba(96, 165, 250, 0.22)" strokeWidth="2.5" />
+                <circle
+                  cx="16"
+                  cy="16"
+                  r="12"
+                  stroke="url(#roomsPtrRingGrad)"
+                  strokeWidth="2.8"
+                  strokeLinecap="round"
+                  strokeDasharray={arcCircumference}
+                  strokeDashoffset={arcDashOffset}
+                  transform="rotate(-90 16 16)"
+                />
+              </svg>
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       <div
