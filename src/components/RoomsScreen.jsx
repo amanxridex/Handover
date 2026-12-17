@@ -316,23 +316,29 @@ export default function RoomsScreen({
     }
   };
 
-  const handleDeleteSavedRoom = async () => {
-    if (!roomSettingsTarget?.id || roomSettingsBusy || roomSettingsTarget.is_permanent) return;
+  const deleteOwnedRoom = async (targetRoom) => {
+    if (!targetRoom?.id || roomSettingsBusy || targetRoom.is_permanent) return;
     setRoomSettingsBusy(true);
     try {
-      await deleteAudioRoom(roomSettingsTarget.id);
-      if (liveRoomId === roomSettingsTarget.id) {
+      if (liveRoomId === targetRoom.id) {
         await persistentAudioSessionManager.endRoomForEveryone().catch(() => {});
       }
+      await deleteAudioRoom(targetRoom.id);
+      setMyRooms((prev) => prev.filter((r) => r.id !== targetRoom.id));
+      setLivePublicRooms((prev) => prev.filter((r) => r.id !== targetRoom.id));
       await Promise.all([refreshMyRooms(), refreshPublicRooms({ force: true })]);
       showToast('Room deleted');
-      setRoomSettingsTarget(null);
+      if (roomSettingsTarget?.id === targetRoom.id) {
+        setRoomSettingsTarget(null);
+      }
     } catch (err) {
       showToast(err?.message || 'Failed to delete room');
     } finally {
       setRoomSettingsBusy(false);
     }
   };
+
+  const handleDeleteSavedRoom = () => deleteOwnedRoom(roomSettingsTarget);
 
   const renderRoomSettingsModal = () =>
     roomSettingsTarget ? (
@@ -2878,6 +2884,18 @@ export default function RoomsScreen({
                     >
                       ⚙
                     </button>
+                    {!mr.is_permanent && (
+                      <button
+                        type="button"
+                        className="rooms-myroom-settings-btn rooms-myroom-delete-btn"
+                        disabled={roomSettingsBusy}
+                        onClick={() => deleteOwnedRoom(mr)}
+                        aria-label={`Delete ${mr.name}`}
+                        title="Delete Room"
+                      >
+                        🗑
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="rooms-myroom-open-btn"
