@@ -17922,6 +17922,22 @@ button,
   text-overflow: ellipsis;
 }
 
+.avframe-custom-svg {
+  overflow: visible;
+}
+
+.avframe-custom-svg-img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 188%;
+  height: 188%;
+  max-width: none;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: block;
+}
+
 /* =====================================================================
    BIG GIFT STICKER PACKS & FULL-ROOM TRANSPARENT GLOW SHOWCASE
    ===================================================================== */

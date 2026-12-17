@@ -39,6 +39,21 @@ export function AvatarFrameOverlay({ frameId, compact = false }) {
   const frame = getAvatarFrameById(frameId);
   if (!frame) return null;
 
+  if (frame.svgUrl) {
+    return (
+      <span
+        className={`avframe-overlay avframe-custom-svg${compact ? ' is-compact' : ''}`}
+        aria-hidden="true"
+      >
+        <img
+          src={frame.svgUrl}
+          alt=""
+          className="avframe-custom-svg-img"
+        />
+      </span>
+    );
+  }
+
   const [c1, c2, c3] = frame.colors;
   const gradId = `hgf_${frame.id}_${uid}`;
 

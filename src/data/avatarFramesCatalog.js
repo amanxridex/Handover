@@ -1,4 +1,40 @@
+const CUSTOM_SVG_URLS = {
+  meridian: '/frames/Meridian.svg',
+  regalia: '/frames/Regalia.svg',
+  seraph: '/frames/Seraph.svg',
+};
+
 export const AVATAR_FRAMES_CATALOG = [
+  {
+    id: 'meridian',
+    name: 'Meridian',
+    tier: 'MYTHIC',
+    priceDiamonds: 60000,
+    tagline: 'Celestial Meridian animated SVG frame',
+    colors: ['#38bdf8', '#818cf8', '#e0f2fe'],
+    crestSticker: '',
+    svgUrl: '/frames/Meridian.svg',
+  },
+  {
+    id: 'regalia',
+    name: 'Regalia',
+    tier: 'LEGENDARY',
+    priceDiamonds: 75000,
+    tagline: 'Royal Regalia animated SVG frame',
+    colors: ['#fbbf24', '#f59e0b', '#fef08a'],
+    crestSticker: '',
+    svgUrl: '/frames/Regalia.svg',
+  },
+  {
+    id: 'seraph',
+    name: 'Seraph',
+    tier: 'MYTHIC',
+    priceDiamonds: 90000,
+    tagline: 'Radiant Seraph animated SVG frame',
+    colors: ['#f472b6', '#c084fc', '#fde047'],
+    crestSticker: '',
+    svgUrl: '/frames/Seraph.svg',
+  },
   {
     id: 'prism_halo',
     name: 'Prism Halo',
@@ -93,7 +129,11 @@ export const AVATAR_FRAMES_CATALOG = [
 
 export function applyLiveFramesCatalog(liveFrames = []) {
   if (!Array.isArray(liveFrames) || liveFrames.length === 0) return;
-  AVATAR_FRAMES_CATALOG.splice(0, AVATAR_FRAMES_CATALOG.length, ...liveFrames);
+  const enriched = liveFrames.map((f) => ({
+    ...f,
+    svgUrl: f.svgUrl || CUSTOM_SVG_URLS[String(f.id || '').toLowerCase()] || '',
+  }));
+  AVATAR_FRAMES_CATALOG.splice(0, AVATAR_FRAMES_CATALOG.length, ...enriched);
 }
 
 export function getAvatarFrameById(frameId) {
