@@ -5,8 +5,11 @@ import creation3 from '../assets/creation-3.jpg';
 import creation5 from '../assets/creation-5.jpg';
 import creation6 from '../assets/creation-6.jpg';
 import feedWarmPost from '../assets/feed-warm-post.jpg';
-import handoverMark from '../assets/logos/handover-mark.png';
 import profileHero from '../assets/profile-hero.jpg';
+import {
+  fetchMyAvatarFrames,
+  getCachedAvatarFrames,
+} from '../services/profileService';
 import {
   getCachedValue,
   isCacheFresh,
@@ -22,6 +25,7 @@ import {
 import { checkAndApplyAppUpdate } from '../utils/appUpdater';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import BottomNav from './BottomNav';
+import { FramedCircleAvatar } from './AvatarFrameRing';
 import CommentsDrawer from './CommentsDrawer';
 import {
   BellIcon,
@@ -108,8 +112,30 @@ export default function HomeFeedScreen({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [refreshDone, setRefreshDone] = useState(false);
 
-  // Two-card chooser drawer opened from the top-left H badge
+  // Two-card chooser drawer opened from the top-left avatar badge
   const [createChooserOpen, setCreateChooserOpen] = useState(false);
+  const [equippedFrameId, setEquippedFrameId] = useState(
+    () => String(getCachedAvatarFrames()?.equipped_frame_id || '')
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetchMyAvatarFrames().then((fs) => {
+      if (active && fs && typeof fs.equipped_frame_id === 'string') {
+        setEquippedFrameId(fs.equipped_frame_id);
+      }
+    });
+    const onFramesUpdate = (e) => {
+      if (e?.detail && typeof e.detail.equipped_frame_id === 'string') {
+        setEquippedFrameId(e.detail.equipped_frame_id);
+      }
+    };
+    window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    };
+  }, [currentUser?.id]);
 
   const actorKey = useMemo(
     () => getClientActorKey(currentUser?.id),
@@ -516,17 +542,19 @@ export default function HomeFeedScreen({
         <header className="feed-top-bar">
           <button
             type="button"
-            className="feed-logo-badge"
+            className="feed-logo-badge is-avatar"
             onClick={() => {
               triggerLightHaptic();
               setCreateChooserOpen(true);
             }}
             aria-label="Upload a new post or Overs"
           >
-            <img
-              src={handoverMark}
-              alt="Handover"
-              className="feed-logo-img"
+            <FramedCircleAvatar
+              src={currentUser?.avatar || avatarDefault}
+              alt={currentUser?.name || 'Profile'}
+              frameId={equippedFrameId}
+              size={38}
+              compact
             />
           </button>
 

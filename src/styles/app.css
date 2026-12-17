@@ -2258,6 +2258,13 @@ body,
   transform: scale(0.92);
 }
 
+.feed-logo-badge.is-avatar {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
 .feed-logo-img {
   width: 19px;
   height: 19px;
