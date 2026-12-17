@@ -437,16 +437,25 @@ class PersistentAudioSessionManagerImpl {
     const startedAtMs = Date.now();
     const reopened = await reopenAudioRoom(room.id);
     const resolvedRoom = reopened?.room_state?.room || { ...room, status: 'live' };
-    this.setState({
-      ...this.state,
+    const vis = resolvedRoom.visibility === 'private' ? 'private' : 'public';
+    const initialParticipants = Array.isArray(reopened?.room_state?.participants)
+      ? reopened.room_state.participants
+      : [];
+    this._setState({
+      sessionId: `room:${room.id}`,
       sessionType:
-        resolvedRoom.visibility === 'private'
-          ? SESSION_TYPES.PRIVATE_ROOM
-          : SESSION_TYPES.PUBLIC_ROOM,
+        vis === 'private' ? SESSION_TYPES.PRIVATE_ROOM : SESSION_TYPES.PUBLIC_ROOM,
+      connectionState: SESSION_STATES.CONNECTING,
       roomId: room.id,
-      roomState: reopened.room_state,
+      roomName: resolvedRoom.name || room.name || '',
+      roomCode: resolvedRoom.room_code || room.room_code || '',
+      roomVisibility: vis,
+      roomData: reopened?.room_state || { room: resolvedRoom, participants: initialParticipants },
+      participants: initialParticipants,
+      participantCount: initialParticipants.length,
       myUserId: userId,
       myRole: 'host',
+      micMuted: true,
       minimized: false,
       startedAtMs,
       errorMsg: '',
@@ -830,30 +839,37 @@ class PersistentAudioSessionManagerImpl {
         return;
       }
       if (ev?.type === 'room_settings') {
-        this.setState({
-          ...this.state,
-          room: {
-            ...(this.state.room || {}),
-            ...(ev.name !== undefined ? { name: ev.name } : {}),
-            ...(ev.bio !== undefined ? { bio: ev.bio } : {}),
-            ...(ev.avatar_url !== undefined ? { avatar_url: ev.avatar_url } : {}),
-            ...(ev.visibility !== undefined ? { visibility: ev.visibility } : {}),
+        const nextRoom = {
+          ...(this.state.roomData?.room || {}),
+          ...(ev.name !== undefined ? { name: ev.name } : {}),
+          ...(ev.bio !== undefined ? { bio: ev.bio } : {}),
+          ...(ev.avatar_url !== undefined ? { avatar_url: ev.avatar_url } : {}),
+          ...(ev.visibility !== undefined ? { visibility: ev.visibility } : {}),
+        };
+        this._setState({
+          ...(ev.name !== undefined ? { roomName: ev.name } : {}),
+          ...(ev.visibility !== undefined ? { roomVisibility: ev.visibility } : {}),
+          roomData: {
+            ...(this.state.roomData || {}),
+            room: nextRoom,
           },
         });
         return;
       }
       if (ev?.type === 'seat_lock' && Number.isInteger(ev.seatIndex)) {
-        const curLocks = Array.isArray(this.state.room?.locked_seats)
-          ? this.state.room.locked_seats
+        const curLocks = Array.isArray(this.state.roomData?.room?.locked_seats)
+          ? this.state.roomData.room.locked_seats
           : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
         const nextLocks = ev.locked
           ? Array.from(new Set([...curLocks, ev.seatIndex])).sort((a, b) => a - b)
           : curLocks.filter((s) => s !== ev.seatIndex);
-        this.setState({
-          ...this.state,
-          room: {
-            ...(this.state.room || {}),
-            locked_seats: nextLocks,
+        this._setState({
+          roomData: {
+            ...(this.state.roomData || {}),
+            room: {
+              ...(this.state.roomData?.room || {}),
+              locked_seats: nextLocks,
+            },
           },
         });
         return;
