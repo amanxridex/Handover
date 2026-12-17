@@ -137,3 +137,12 @@ export function getProfileLevelProgress(giftingXp) {
     isMaxLevel: false,
   };
 }
+
+export const VIP_BACKDROP_IMAGES = {
+  1: '/vip-banners/vip-1.jpg',
+};
+
+export function getVipBackdropForLevel(level) {
+  const lvl = Math.max(1, Math.min(10, Math.floor(Number(level) || 1)));
+  return VIP_BACKDROP_IMAGES[lvl] || VIP_BACKDROP_IMAGES[1];
+}
