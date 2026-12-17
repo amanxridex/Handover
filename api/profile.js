@@ -59,7 +59,7 @@ export default async function handler(req, res) {
           const { data, error } = await supabase
             .from('profiles')
             .select(
-              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds'
+              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id'
             )
             .ilike('username', cleanUsername)
             .limit(1)
@@ -80,6 +80,11 @@ export default async function handler(req, res) {
             bio: data.bio || data.company_pitch || '',
             contentTypes: Array.isArray(data.content_types) ? data.content_types : [],
             diamonds: Number.isFinite(Number(data.diamonds)) ? Number(data.diamonds) : 10000,
+            giftDiamondsSent: Number(data.gift_diamonds_sent) || 0,
+            giftDiamondsReceived: Number(data.gift_diamonds_received) || 0,
+            giftingXp: Number(data.gifting_xp) || 0,
+            profileLevel: Number(data.profile_level) || 1,
+            equippedFrameId: data.equipped_frame_id || '',
           };
         },
       });
@@ -139,8 +144,17 @@ export default async function handler(req, res) {
           : Promise.resolve({ count: 0 });
 
         const profileDiamondsPromise = hasId
-          ? supabase.from('profiles').select('diamonds').eq('id', profileId).maybeSingle()
-          : supabase.from('profiles').select('diamonds').ilike('username', cleanUsername).limit(1).maybeSingle();
+          ? supabase
+              .from('profiles')
+              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .eq('id', profileId)
+              .maybeSingle()
+          : supabase
+              .from('profiles')
+              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .ilike('username', cleanUsername)
+              .limit(1)
+              .maybeSingle();
 
         const [postsRes, oversRes, followersRes, followingRes, profileDiaRes] = await Promise.all([
           postsQuery,
@@ -159,7 +173,8 @@ export default async function handler(req, res) {
               : row.image_url || '',
         }));
         const overs = Array.isArray(oversRes.data) ? oversRes.data : [];
-        const rawDia = profileDiaRes?.data?.diamonds;
+        const pRow = profileDiaRes?.data || {};
+        const rawDia = pRow.diamonds;
         return {
           posts,
           overs,
@@ -168,6 +183,11 @@ export default async function handler(req, res) {
           postsCount: posts.length,
           oversCount: overs.length,
           diamonds: Number.isFinite(Number(rawDia)) ? Number(rawDia) : 10000,
+          giftDiamondsSent: Number(pRow.gift_diamonds_sent) || 0,
+          giftDiamondsReceived: Number(pRow.gift_diamonds_received) || 0,
+          giftingXp: Number(pRow.gifting_xp) || 0,
+          profileLevel: Number(pRow.profile_level) || 1,
+          equippedFrameId: pRow.equipped_frame_id || '',
         };
       },
     });

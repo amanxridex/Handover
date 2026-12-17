@@ -375,6 +375,20 @@ export async function spendDiamondsForRoomSticker(roomId, stickerId, cost, targe
   if (error) {
     throw new Error(error.message || 'SPEND_DIAMONDS_FAILED');
   }
+  if (data?.ok) {
+    invalidateCachePrefix('profile:overview:');
+    invalidateCachePrefix('profile:public:');
+    if (targetUserId) {
+      invalidateServerRedisTags([`profile:${targetUserId}`]);
+    }
+    try {
+      window.dispatchEvent(
+        new CustomEvent('handover-gifting-stats-updated', { detail: data })
+      );
+    } catch {
+      // Ignore event error
+    }
+  }
   return data;
 }
 

@@ -850,8 +850,8 @@ export async function fetchPublicProfileByUsername(username, { force = false } =
       try {
         const isProd = Boolean(import.meta.env.PROD);
         const selectCols = isProd
-          ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types'
-          : 'id, full_name, username, avatar_url, role, company_name, company_logo_url, sector, company_pitch, bio, content_types';
+          ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id'
+          : 'id, full_name, username, avatar_url, role, company_name, company_logo_url, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id';
 
         const { data, error } = await supabase
           .from('profiles')
@@ -882,6 +882,12 @@ export async function fetchPublicProfileByUsername(username, { force = false } =
           companyPitch: data.company_pitch || '',
           bio: data.bio || data.company_pitch || '',
           contentTypes: Array.isArray(data.content_types) ? data.content_types : [],
+          diamonds: Number.isFinite(Number(data.diamonds)) ? Number(data.diamonds) : 10000,
+          giftDiamondsSent: Number(data.gift_diamonds_sent) || 0,
+          giftDiamondsReceived: Number(data.gift_diamonds_received) || 0,
+          giftingXp: Number(data.gifting_xp) || 0,
+          profileLevel: Number(data.profile_level) || 1,
+          equippedFrameId: data.equipped_frame_id || '',
         };
       } catch {
         return null;
@@ -969,4 +975,29 @@ export async function toggleFollowProfile(targetProfileId) {
   } catch (err) {
     return { ok: false, error: err?.message || 'Network error.' };
   }
+}
+
+export async function fetchProfileGiftingStats(profileId = null, username = '') {
+  const cleanUser = String(username || '').trim().replace(/^@+/, '');
+  if (!isSupabaseConfigured || !supabase || (!profileId && !cleanUser)) {
+    return null;
+  }
+  try {
+    const { data, error } = await supabase.rpc('get_profile_gifting_stats', {
+      p_profile_id: profileId || null,
+      p_username: cleanUser || null,
+    });
+    if (!error && data?.ok) {
+      return {
+        giftDiamondsSent: Number(data.gift_diamonds_sent) || 0,
+        giftDiamondsReceived: Number(data.gift_diamonds_received) || 0,
+        giftingXp: Number(data.gifting_xp) || 0,
+        profileLevel: Number(data.profile_level) || 1,
+        diamonds: Number.isFinite(Number(data.diamonds)) ? Number(data.diamonds) : null,
+      };
+    }
+  } catch {
+    // Fallback to overview metrics
+  }
+  return null;
 }

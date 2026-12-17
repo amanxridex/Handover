@@ -17,6 +17,7 @@ import {
   fetchDailyDiamondStatus,
   fetchMyAvatarFrames,
   fetchMyDiamondBalance,
+  fetchProfileGiftingStats,
   fetchPublicProfileByUsername,
   getCachedAvatarFrames,
   getCachedDailyDiamondStatus,
@@ -24,6 +25,7 @@ import {
   toggleFollowProfile,
 } from '../services/profileService';
 import { AVATAR_FRAMES_CATALOG } from '../data/avatarFramesCatalog';
+import { getProfileLevelProgress, PROFILE_LEVELS } from '../data/profileLevels';
 import { formatDiamondCount } from '../data/roomStickers';
 import { getRewardForDay } from '../data/dailyDiamondsSchedule';
 import {
@@ -39,6 +41,7 @@ import BrandLogoMark from './BrandLogoMark';
 import { FramedCircleAvatar } from './AvatarFrameRing';
 import { GlowingLootCrateGlyph } from './DiamondShopScreen';
 import { BackTriangleIcon, CloseXIcon } from './Icons';
+import ProfileLevelEffectsOverlay from './ProfileLevelEffectsOverlay';
 
 function GearIcon() {
   return (
@@ -114,6 +117,21 @@ export default function ProfileScreen({
   const [dailyStatus, setDailyStatus] = useState(() =>
     getCachedDailyDiamondStatus()
   );
+  const [giftingStats, setGiftingStats] = useState(() => ({
+    giftDiamondsSent: Number(
+      (isPublicView ? profileUser?.giftDiamondsSent : initialCachedOverview?.giftDiamondsSent) || 0
+    ),
+    giftDiamondsReceived: Number(
+      (isPublicView ? profileUser?.giftDiamondsReceived : initialCachedOverview?.giftDiamondsReceived) || 0
+    ),
+    giftingXp: Number(
+      (isPublicView ? profileUser?.giftingXp : initialCachedOverview?.giftingXp) || 0
+    ),
+    profileLevel: Number(
+      (isPublicView ? profileUser?.profileLevel : initialCachedOverview?.profileLevel) || 1
+    ),
+  }));
+  const [showLevelRoadmap, setShowLevelRoadmap] = useState(false);
   const [profileDeals, setProfileDeals] = useState(initialCachedDeals || []);
   const [loadingDeals, setLoadingDeals] = useState(false);
   const [togglingDealId, setTogglingDealId] = useState(null);
@@ -142,6 +160,12 @@ export default function ProfileScreen({
       if (!active) return;
       if (fetched) {
         setResolvedPublicUser(fetched);
+        setGiftingStats((prev) => ({
+          giftDiamondsSent: Math.max(prev.giftDiamondsSent, Number(fetched.giftDiamondsSent) || 0),
+          giftDiamondsReceived: Math.max(prev.giftDiamondsReceived, Number(fetched.giftDiamondsReceived) || 0),
+          giftingXp: Math.max(prev.giftingXp, Number(fetched.giftingXp) || 0),
+          profileLevel: Math.max(prev.profileLevel, Number(fetched.profileLevel) || 1),
+        }));
       }
       setLoadingProfile(false);
     });
@@ -221,13 +245,45 @@ export default function ProfileScreen({
     if (warm) {
       setOverview(warm);
       setLoadingOverview(false);
+      setGiftingStats({
+        giftDiamondsSent: Number(warm.giftDiamondsSent) || 0,
+        giftDiamondsReceived: Number(warm.giftDiamondsReceived) || 0,
+        giftingXp: Number(warm.giftingXp) || 0,
+        profileLevel: Number(warm.profileLevel) || 1,
+      });
     } else {
       setLoadingOverview(true);
+      setGiftingStats({
+        giftDiamondsSent: Number(resolvedPublicUser?.giftDiamondsSent ?? profileUser?.giftDiamondsSent ?? 0) || 0,
+        giftDiamondsReceived: Number(resolvedPublicUser?.giftDiamondsReceived ?? profileUser?.giftDiamondsReceived ?? 0) || 0,
+        giftingXp: Number(resolvedPublicUser?.giftingXp ?? profileUser?.giftingXp ?? 0) || 0,
+        profileLevel: Number(resolvedPublicUser?.profileLevel ?? profileUser?.profileLevel ?? 1) || 1,
+      });
     }
     fetchUserProfileOverview(activeProfileId, activeUsername).then((data) => {
       if (!active) return;
       setOverview(data);
       setLoadingOverview(false);
+      if (data) {
+        setGiftingStats((prev) => ({
+          giftDiamondsSent: Math.max(prev.giftDiamondsSent, Number(data.giftDiamondsSent) || 0),
+          giftDiamondsReceived: Math.max(prev.giftDiamondsReceived, Number(data.giftDiamondsReceived) || 0),
+          giftingXp: Math.max(prev.giftingXp, Number(data.giftingXp) || 0),
+          profileLevel: Math.max(prev.profileLevel, Number(data.profileLevel) || 1),
+        }));
+      }
+    });
+    fetchProfileGiftingStats(activeProfileId, activeUsername).then((gs) => {
+      if (!active || !gs) return;
+      setGiftingStats({
+        giftDiamondsSent: Number(gs.giftDiamondsSent) || 0,
+        giftDiamondsReceived: Number(gs.giftDiamondsReceived) || 0,
+        giftingXp: Number(gs.giftingXp) || 0,
+        profileLevel: Number(gs.profileLevel) || 1,
+      });
+      if (!isViewingOtherUser && Number.isFinite(gs.diamonds)) {
+        setLiveMyDiamonds(gs.diamonds);
+      }
     });
     if (!isPublicView) {
       fetchMyDiamondBalance().then((bal) => {
@@ -266,13 +322,36 @@ export default function ProfileScreen({
         setFrameState(e.detail);
       }
     };
+    const onGiftingStatsUpdate = (e) => {
+      const d = e?.detail;
+      if (!d || typeof d !== 'object') return;
+      setGiftingStats((prev) => ({
+        giftDiamondsSent: Number.isFinite(Number(d.sender_gift_diamonds_sent))
+          ? Number(d.sender_gift_diamonds_sent)
+          : prev.giftDiamondsSent,
+        giftDiamondsReceived: Number.isFinite(Number(d.sender_gift_diamonds_received))
+          ? Number(d.sender_gift_diamonds_received)
+          : prev.giftDiamondsReceived,
+        giftingXp: Number.isFinite(Number(d.sender_gifting_xp))
+          ? Number(d.sender_gifting_xp)
+          : prev.giftingXp,
+        profileLevel: Number.isFinite(Number(d.sender_level))
+          ? Number(d.sender_level)
+          : prev.profileLevel,
+      }));
+      if (Number.isFinite(Number(d.diamonds))) {
+        setLiveMyDiamonds(Number(d.diamonds));
+      }
+    };
     window.addEventListener('handover-daily-status-updated', onDailyUpdate);
     window.addEventListener('handover-diamonds-updated', onDiamondsUpdate);
     window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    window.addEventListener('handover-gifting-stats-updated', onGiftingStatsUpdate);
     return () => {
       window.removeEventListener('handover-daily-status-updated', onDailyUpdate);
       window.removeEventListener('handover-diamonds-updated', onDiamondsUpdate);
       window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+      window.removeEventListener('handover-gifting-stats-updated', onGiftingStatsUpdate);
     };
   }, [isViewingOtherUser]);
 
@@ -405,8 +484,40 @@ export default function ProfileScreen({
     onSelectPost(post);
   };
 
+  const giftReceived = Math.max(
+    0,
+    Number(
+      giftingStats.giftDiamondsReceived ??
+        overview?.giftDiamondsReceived ??
+        resolvedPublicUser?.giftDiamondsReceived ??
+        0
+    ) || 0
+  );
+  const giftSent = Math.max(
+    0,
+    Number(
+      giftingStats.giftDiamondsSent ??
+        overview?.giftDiamondsSent ??
+        resolvedPublicUser?.giftDiamondsSent ??
+        0
+    ) || 0
+  );
+  const giftingXp = Math.max(
+    giftReceived + giftSent,
+    Number(
+      giftingStats.giftingXp ??
+        overview?.giftingXp ??
+        resolvedPublicUser?.giftingXp ??
+        0
+    ) || 0
+  );
+  const levelInfo = getProfileLevelProgress(giftingXp);
+
   return (
-    <section className="profile-screen" aria-label={`${displayName} profile`}>
+    <section
+      className={`profile-screen is-lvl-${levelInfo.level}`}
+      aria-label={`${displayName} profile`}
+    >
       {/* Pinned Top Controls */}
       <header className="profile-top-bar">
         <button
@@ -486,6 +597,7 @@ export default function ProfileScreen({
           <img src={avatarSrc} alt="" className="profile-hero-img" />
           <img src={avatarSrc} alt="" className="profile-hero-blur" />
           <div className="profile-scrim" />
+          <ProfileLevelEffectsOverlay level={levelInfo.level} />
         </div>
 
         <div className="profile-first-fold">
@@ -517,6 +629,20 @@ export default function ProfileScreen({
                     {activeCompanyName.trim().charAt(0).toUpperCase()}
                   </span>
                 ) : null)}
+              <button
+                type="button"
+                className={`profile-lvl-pill is-lvl-${levelInfo.level}`}
+                onClick={() => {
+                  triggerLightHaptic();
+                  setShowLevelRoadmap(true);
+                }}
+                title="View profile levels & rewards"
+              >
+                <span aria-hidden="true">{levelInfo.icon}</span>
+                <span>
+                  Lv.{levelInfo.level} {levelInfo.name}
+                </span>
+              </button>
             </div>
             <p className="profile-handle">@{username}</p>
 
@@ -703,6 +829,87 @@ export default function ProfileScreen({
                   )}
                 </div>
                 <div className="profile-stat-label">Diamonds</div>
+              </div>
+            </div>
+
+            {/* Profile Level & Diamond Gifts Received Progress Card (visible on own & public profiles) */}
+            <div className={`profile-level-card is-lvl-${levelInfo.level}`}>
+              <div className="profile-level-head">
+                <button
+                  type="button"
+                  className="profile-level-tier-btn"
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setShowLevelRoadmap(true);
+                  }}
+                >
+                  <span className="profile-level-badge-icon" aria-hidden="true">
+                    {levelInfo.icon}
+                  </span>
+                  <div className="profile-level-tier-copy">
+                    <span className="profile-level-tier-title">
+                      Level {levelInfo.level} · {levelInfo.name}
+                    </span>
+                    <span className="profile-level-tier-perk">
+                      {levelInfo.perk} · All Tiers →
+                    </span>
+                  </div>
+                </button>
+                <div
+                  className="profile-level-recv-pill"
+                  title="Total diamonds received as gifts in rooms"
+                >
+                  🎁 {formatDiamondCount(giftReceived)} 💎
+                </div>
+              </div>
+
+              <div
+                className="profile-level-bar-track"
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={levelInfo.progressPct}
+                aria-label={`Level ${levelInfo.level} ${levelInfo.name} progress`}
+              >
+                <div
+                  className={`profile-level-bar-fill is-lvl-${levelInfo.level}`}
+                  style={{
+                    width: `${
+                      levelInfo.isMaxLevel
+                        ? 100
+                        : Math.max(
+                            levelInfo.xpIntoTier > 0 || levelInfo.giftingXp > 0 ? 4 : 0,
+                            levelInfo.progressPct
+                          )
+                    }%`,
+                  }}
+                />
+              </div>
+
+              <div className="profile-level-progress-meta">
+                <span>
+                  {levelInfo.isMaxLevel
+                    ? `Max Level Reached (${formatDiamondCount(levelInfo.giftingXp)} 💎 total gifting)`
+                    : `${formatDiamondCount(levelInfo.giftingXp)} / ${formatDiamondCount(
+                        levelInfo.nextLevel.minXp
+                      )} 💎 → Lv.${levelInfo.nextLevel.level} ${levelInfo.nextLevel.name}`}
+                </span>
+                <strong>{levelInfo.progressPct}%</strong>
+              </div>
+
+              <div className="profile-level-metrics">
+                <div className="profile-level-metric">
+                  <span>Gifts Received</span>
+                  <strong>💎 {formatDiamondCount(giftReceived)}</strong>
+                </div>
+                <div className="profile-level-metric">
+                  <span>Gifts Sent</span>
+                  <strong>💎 {formatDiamondCount(giftSent)}</strong>
+                </div>
+                <div className="profile-level-metric">
+                  <span>Total Gifting</span>
+                  <strong>💎 {formatDiamondCount(giftingXp)}</strong>
+                </div>
               </div>
             </div>
 
@@ -1299,6 +1506,69 @@ export default function ProfileScreen({
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showLevelRoadmap && (
+        <div
+          className="deal-applicants-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Profile levels roadmap"
+          onClick={() => setShowLevelRoadmap(false)}
+        >
+          <div
+            className="deal-applicants-sheet profile-level-roadmap-sheet"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="deal-applicants-header">
+              <div>
+                <h2 className="deal-applicants-title">Profile Levels (1 – 10)</h2>
+                <p className="deal-applicants-sub">
+                  Gifts sent & received earn Level XP (recipient gets XP, never spendable diamonds)
+                </p>
+              </div>
+              <button
+                type="button"
+                className="feed-create-close"
+                onClick={() => setShowLevelRoadmap(false)}
+                aria-label="Close levels roadmap"
+              >
+                <CloseXIcon />
+              </button>
+            </div>
+
+            <div className="profile-level-roadmap-list">
+              {PROFILE_LEVELS.map((tier) => {
+                const isCurrent = tier.level === levelInfo.level;
+                const isUnlocked = tier.level <= levelInfo.level;
+                return (
+                  <div
+                    key={tier.level}
+                    className={`profile-level-roadmap-row is-lvl-${tier.level}${
+                      isCurrent ? ' is-current' : isUnlocked ? ' is-unlocked' : ''
+                    }`}
+                  >
+                    <div className="profile-level-roadmap-icon">{tier.icon}</div>
+                    <div className="profile-level-roadmap-copy">
+                      <div className="profile-level-roadmap-title">
+                        <span>
+                          Level {tier.level} · {tier.name}
+                        </span>
+                        {isCurrent && (
+                          <span className="profile-level-roadmap-tag">Current</span>
+                        )}
+                      </div>
+                      <div className="profile-level-roadmap-perk">{tier.perk}</div>
+                    </div>
+                    <div className="profile-level-roadmap-req">
+                      {tier.minXp === 0 ? 'Starter' : `💎 ${formatDiamondCount(tier.minXp)}`}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

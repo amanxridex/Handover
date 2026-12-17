@@ -16426,3 +16426,791 @@ button,
   pointer-events: none;
   z-index: 4;
 }
+
+/* =====================================================================
+   PROFILE LEVELS (1 Bronze -> 10 Celestial) & PROGRESSIVE ANIMATIONS
+   ===================================================================== */
+.profile-name-row {
+  flex-wrap: wrap;
+}
+
+.profile-backdrop {
+  z-index: 1;
+}
+
+.profile-lvl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.88), rgba(217, 119, 6, 0.88));
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  transition: transform 0.14s ease;
+}
+
+.profile-lvl-pill:active {
+  transform: scale(0.95);
+}
+
+.profile-lvl-pill.is-lvl-2 {
+  background: linear-gradient(135deg, #64748b, #cbd5e1, #475569);
+  color: #0f172a;
+  border-color: rgba(241, 245, 249, 0.65);
+  animation: plvlPillBreath 2.8s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-3 {
+  background: linear-gradient(135deg, #b45309, #fde047, #d97706);
+  color: #1c1917;
+  border-color: rgba(254, 240, 138, 0.8);
+  animation: plvlPillBreath 2.4s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-4 {
+  background: linear-gradient(135deg, #0284c7, #67e8f9, #0ea5e9);
+  color: #082f49;
+  border-color: rgba(224, 242, 254, 0.85);
+  animation: plvlPillBreath 2.1s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-5 {
+  background: linear-gradient(135deg, #059669, #34d399, #047857);
+  color: #ecfdf5;
+  border-color: rgba(167, 243, 208, 0.72);
+  animation: plvlPillBreath 1.9s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-6 {
+  background: linear-gradient(135deg, #1d4ed8, #38bdf8, #4f46e5);
+  color: #ffffff;
+  border-color: rgba(147, 197, 253, 0.8);
+  animation: plvlPillBreath 1.75s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-7 {
+  background: linear-gradient(135deg, #dc2626, #fb7185, #ea580c);
+  color: #ffffff;
+  border-color: rgba(254, 202, 202, 0.82);
+  animation: plvlPillPulseFast 1.45s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-8 {
+  background: linear-gradient(135deg, #0ea5e9, #f472b6, #e0f2fe);
+  color: #0f172a;
+  border-color: #ffffff;
+  animation: plvlPillPulseFast 1.3s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-9 {
+  background: linear-gradient(135deg, #7e22ce, #ec4899, #4f46e5);
+  color: #ffffff;
+  border-color: rgba(240, 171, 252, 0.9);
+  animation: plvlPillPulseFast 1.15s ease-in-out infinite;
+}
+
+.profile-lvl-pill.is-lvl-10 {
+  background: linear-gradient(135deg, #f59e0b, #ec4899, #38bdf8, #fde047);
+  color: #0f172a;
+  border-color: #ffffff;
+  animation: plvlPillSuper 0.95s ease-in-out infinite;
+}
+
+/* Profile Level Progress Card */
+.profile-level-card {
+  position: relative;
+  margin-top: 16px;
+  padding: 13px 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  --plvl-c1: #b45309;
+  --plvl-c2: #f59e0b;
+  --plvl-c3: #fbbf24;
+}
+
+.profile-level-card.is-lvl-2 {
+  --plvl-c1: #94a3b8;
+  --plvl-c2: #e2e8f0;
+  --plvl-c3: #cbd5e1;
+  border-color: rgba(226, 232, 240, 0.34);
+}
+
+.profile-level-card.is-lvl-3 {
+  --plvl-c1: #d97706;
+  --plvl-c2: #fde047;
+  --plvl-c3: #f59e0b;
+  border-color: rgba(253, 224, 71, 0.4);
+}
+
+.profile-level-card.is-lvl-4 {
+  --plvl-c1: #0284c7;
+  --plvl-c2: #67e8f9;
+  --plvl-c3: #bae6fd;
+  border-color: rgba(103, 232, 249, 0.45);
+}
+
+.profile-level-card.is-lvl-5 {
+  --plvl-c1: #059669;
+  --plvl-c2: #34d399;
+  --plvl-c3: #a7f3d0;
+  border-color: rgba(52, 211, 153, 0.48);
+}
+
+.profile-level-card.is-lvl-6 {
+  --plvl-c1: #2563eb;
+  --plvl-c2: #38bdf8;
+  --plvl-c3: #818cf8;
+  border-color: rgba(56, 189, 248, 0.52);
+}
+
+.profile-level-card.is-lvl-7 {
+  --plvl-c1: #dc2626;
+  --plvl-c2: #fb7185;
+  --plvl-c3: #f97316;
+  border-color: rgba(251, 113, 133, 0.56);
+}
+
+.profile-level-card.is-lvl-8 {
+  --plvl-c1: #38bdf8;
+  --plvl-c2: #f472b6;
+  --plvl-c3: #ffffff;
+  border-color: rgba(244, 114, 182, 0.58);
+}
+
+.profile-level-card.is-lvl-9 {
+  --plvl-c1: #a855f7;
+  --plvl-c2: #ec4899;
+  --plvl-c3: #6366f1;
+  border-color: rgba(236, 72, 153, 0.65);
+}
+
+.profile-level-card.is-lvl-10 {
+  --plvl-c1: #fde047;
+  --plvl-c2: #f472b6;
+  --plvl-c3: #38bdf8;
+  border-color: rgba(253, 224, 71, 0.78);
+}
+
+.profile-level-card:not(.is-lvl-1)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.08) 46%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0.08) 54%,
+    transparent 80%
+  );
+  transform: translate3d(-120%, 0, 0);
+  pointer-events: none;
+  animation: plvlCardSweep 4.6s ease-in-out infinite;
+}
+
+.profile-level-card.is-lvl-4::after,
+.profile-level-card.is-lvl-5::after,
+.profile-level-card.is-lvl-6::after {
+  animation-duration: 3.1s;
+}
+
+.profile-level-card.is-lvl-7::after,
+.profile-level-card.is-lvl-8::after,
+.profile-level-card.is-lvl-9::after,
+.profile-level-card.is-lvl-10::after {
+  animation-duration: 2.1s;
+}
+
+.profile-level-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.profile-level-tier-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.profile-level-badge-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--plvl-c1), var(--plvl-c2));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.profile-level-tier-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.profile-level-tier-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.profile-level-tier-perk {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.66);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.profile-level-recv-pill {
+  flex-shrink: 0;
+  padding: 5px 9px;
+  border-radius: 9999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  color: #bae6fd;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.profile-level-bar-track {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 9px;
+  margin-top: 11px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.profile-level-bar-fill {
+  position: relative;
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, var(--plvl-c1), var(--plvl-c2), var(--plvl-c3));
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.profile-level-bar-fill:not(.is-lvl-1)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-100%, 0, 0);
+  animation: plvlBarGleam 1.9s linear infinite;
+}
+
+.profile-level-progress-meta {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.profile-level-progress-meta strong {
+  color: #ffffff;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.profile-level-metrics {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.profile-level-metric {
+  padding: 7px 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+}
+
+.profile-level-metric span {
+  display: block;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.56);
+  margin-bottom: 2px;
+}
+
+.profile-level-metric strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+/* =========================================================
+   Progressive Full-Profile Backdrop FX Overlay (Lv.2 - 10)
+   ========================================================= */
+.plvl-fx-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+  --pfx-c1: rgba(226, 232, 240, 0.34);
+  --pfx-c2: rgba(148, 163, 184, 0.24);
+  --pfx-spark: #f1f5f9;
+}
+
+.plvl-fx-layer.is-lvl-2 {
+  --pfx-c1: rgba(226, 232, 240, 0.42);
+  --pfx-c2: rgba(148, 163, 184, 0.28);
+  --pfx-spark: #e2e8f0;
+}
+
+.plvl-fx-layer.is-lvl-3 {
+  --pfx-c1: rgba(253, 224, 71, 0.46);
+  --pfx-c2: rgba(245, 158, 11, 0.3);
+  --pfx-spark: #fde047;
+}
+
+.plvl-fx-layer.is-lvl-4 {
+  --pfx-c1: rgba(103, 232, 249, 0.5);
+  --pfx-c2: rgba(56, 189, 248, 0.34);
+  --pfx-spark: #67e8f9;
+}
+
+.plvl-fx-layer.is-lvl-5 {
+  --pfx-c1: rgba(52, 211, 153, 0.54);
+  --pfx-c2: rgba(16, 185, 129, 0.36);
+  --pfx-spark: #6ee7b7;
+}
+
+.plvl-fx-layer.is-lvl-6 {
+  --pfx-c1: rgba(56, 189, 248, 0.58);
+  --pfx-c2: rgba(99, 102, 241, 0.4);
+  --pfx-spark: #93c5fd;
+}
+
+.plvl-fx-layer.is-lvl-7 {
+  --pfx-c1: rgba(251, 113, 133, 0.62);
+  --pfx-c2: rgba(249, 115, 22, 0.44);
+  --pfx-spark: #fda4af;
+}
+
+.plvl-fx-layer.is-lvl-8 {
+  --pfx-c1: rgba(244, 114, 182, 0.62);
+  --pfx-c2: rgba(56, 189, 248, 0.52);
+  --pfx-spark: #ffffff;
+}
+
+.plvl-fx-layer.is-lvl-9 {
+  --pfx-c1: rgba(236, 72, 153, 0.68);
+  --pfx-c2: rgba(168, 85, 247, 0.54);
+  --pfx-spark: #f0abfc;
+}
+
+.plvl-fx-layer.is-lvl-10 {
+  --pfx-c1: rgba(253, 224, 71, 0.72);
+  --pfx-c2: rgba(236, 72, 153, 0.58);
+  --pfx-spark: #fef08a;
+}
+
+.plvl-fx-aurora {
+  position: absolute;
+  top: -18%;
+  left: -30%;
+  width: 160%;
+  height: 75%;
+  background: radial-gradient(
+    ellipse at 50% 45%,
+    var(--pfx-c1) 0%,
+    var(--pfx-c2) 38%,
+    transparent 72%
+  );
+  transform-origin: 50% 50%;
+  animation: plvlAuroraDrift 6.4s ease-in-out infinite;
+}
+
+.plvl-fx-layer.is-lvl-6 .plvl-fx-aurora,
+.plvl-fx-layer.is-lvl-7 .plvl-fx-aurora,
+.plvl-fx-layer.is-lvl-8 .plvl-fx-aurora,
+.plvl-fx-layer.is-lvl-9 .plvl-fx-aurora,
+.plvl-fx-layer.is-lvl-10 .plvl-fx-aurora {
+  animation-duration: 3.6s;
+}
+
+.plvl-fx-rays {
+  position: absolute;
+  top: -28%;
+  left: 50%;
+  width: 160%;
+  aspect-ratio: 1;
+  margin-left: -80%;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 26deg,
+    var(--pfx-c1) 36deg,
+    transparent 48deg 112deg,
+    var(--pfx-c2) 126deg,
+    transparent 142deg 204deg,
+    var(--pfx-c1) 218deg,
+    transparent 234deg 298deg,
+    var(--pfx-c2) 314deg,
+    transparent 332deg 360deg
+  );
+  opacity: 0.45;
+  will-change: transform;
+  animation: plvlSpinCw 16s linear infinite;
+}
+
+.plvl-fx-layer.is-lvl-5 .plvl-fx-rays,
+.plvl-fx-layer.is-lvl-6 .plvl-fx-rays {
+  opacity: 0.56;
+  animation-duration: 11s;
+}
+
+.plvl-fx-layer.is-lvl-7 .plvl-fx-rays,
+.plvl-fx-layer.is-lvl-8 .plvl-fx-rays {
+  opacity: 0.65;
+  animation-duration: 7.5s;
+}
+
+.plvl-fx-layer.is-lvl-9 .plvl-fx-rays,
+.plvl-fx-layer.is-lvl-10 .plvl-fx-rays {
+  opacity: 0.78;
+  animation-duration: 4.8s;
+}
+
+.plvl-fx-vortex {
+  position: absolute;
+  top: -16%;
+  left: 50%;
+  width: 130%;
+  aspect-ratio: 1;
+  margin-left: -65%;
+  background: conic-gradient(
+    from 45deg,
+    transparent 0deg 45deg,
+    var(--pfx-c2) 72deg,
+    transparent 105deg 215deg,
+    var(--pfx-c1) 245deg,
+    transparent 285deg 360deg
+  );
+  opacity: 0.48;
+  will-change: transform;
+  animation: plvlSpinCcw 8.5s linear infinite;
+}
+
+.plvl-fx-layer.is-lvl-8 .plvl-fx-vortex,
+.plvl-fx-layer.is-lvl-9 .plvl-fx-vortex,
+.plvl-fx-layer.is-lvl-10 .plvl-fx-vortex {
+  opacity: 0.72;
+  animation-duration: 4.4s;
+}
+
+.plvl-fx-shockwave {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  width: 240px;
+  height: 240px;
+  margin-left: -120px;
+  margin-top: -120px;
+  border-radius: 9999px;
+  border: 2px solid var(--pfx-spark);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: plvlShockwave 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.plvl-fx-layer.is-lvl-10 .plvl-fx-shockwave {
+  border-width: 3px;
+  animation-duration: 1.75s;
+}
+
+.plvl-fx-meteor {
+  position: absolute;
+  top: 10%;
+  width: 96px;
+  height: 2px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent 0%, #ffffff 78%, var(--pfx-spark) 100%);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: plvlMeteorFly 3.2s linear infinite;
+}
+
+.plvl-fx-meteor.is-m1 { left: -20%; top: 14%; animation-delay: 0s; }
+.plvl-fx-meteor.is-m2 { left: -10%; top: 32%; animation-delay: 1.1s; }
+.plvl-fx-meteor.is-m3 { left: 10%; top: 22%; animation-delay: 2.1s; }
+
+.plvl-fx-spark {
+  position: absolute;
+  bottom: 24%;
+  border-radius: 9999px;
+  background: var(--pfx-spark);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: plvlSparkRise 3.4s ease-in infinite;
+}
+
+.profile-screen.is-lvl-4::after,
+.profile-screen.is-lvl-5::after,
+.profile-screen.is-lvl-6::after,
+.profile-screen.is-lvl-7::after,
+.profile-screen.is-lvl-8::after,
+.profile-screen.is-lvl-9::after,
+.profile-screen.is-lvl-10::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 28px rgba(56, 189, 248, 0.22);
+  animation: plvlScreenAura 2.6s ease-in-out infinite;
+}
+
+.profile-screen.is-lvl-7::after {
+  box-shadow: inset 0 0 34px rgba(251, 113, 133, 0.28);
+}
+
+.profile-screen.is-lvl-9::after {
+  box-shadow: inset 0 0 38px rgba(236, 72, 153, 0.34);
+  animation-duration: 1.7s;
+}
+
+.profile-screen.is-lvl-10::after {
+  box-shadow: inset 0 0 46px rgba(253, 224, 71, 0.38);
+  animation-duration: 1.25s;
+}
+
+/* 10-Level Roadmap Modal */
+.profile-level-roadmap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding: 4px 2px 16px;
+}
+
+.profile-level-roadmap-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  opacity: 0.72;
+}
+
+.profile-level-roadmap-row.is-unlocked,
+.profile-level-roadmap-row.is-current {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(56, 189, 248, 0.32);
+}
+
+.profile-level-roadmap-row.is-current {
+  border-color: #fde047;
+  background: rgba(253, 224, 71, 0.1);
+}
+
+.profile-level-roadmap-icon {
+  font-size: 20px;
+  width: 30px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.profile-level-roadmap-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-level-roadmap-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.profile-level-roadmap-tag {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: #fde047;
+  color: #0f172a;
+}
+
+.profile-level-roadmap-perk {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.66);
+  margin-top: 2px;
+}
+
+.profile-level-roadmap-req {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+/* Keyframes (strictly transform + opacity for smooth 60fps mobile rendering) */
+@keyframes plvlPillBreath {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+@keyframes plvlPillPulseFast {
+  0%, 100% { transform: scale(1); opacity: 0.94; }
+  50% { transform: scale(1.07); opacity: 1; }
+}
+
+@keyframes plvlPillSuper {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  25% { transform: scale(1.08) rotate(-1.5deg); }
+  75% { transform: scale(1.08) rotate(1.5deg); }
+}
+
+@keyframes plvlCardSweep {
+  0% { transform: translate3d(-120%, 0, 0); }
+  55%, 100% { transform: translate3d(130%, 0, 0); }
+}
+
+@keyframes plvlBarGleam {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(200%, 0, 0); }
+}
+
+@keyframes plvlAuroraDrift {
+  0%, 100% { transform: translate3d(-4%, -2%, 0) scale(1); opacity: 0.72; }
+  50% { transform: translate3d(5%, 4%, 0) scale(1.12); opacity: 1; }
+}
+
+@keyframes plvlSpinCw {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes plvlSpinCcw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+
+@keyframes plvlShockwave {
+  0% { transform: scale(0.35); opacity: 0.85; }
+  100% { transform: scale(2.25); opacity: 0; }
+}
+
+@keyframes plvlMeteorFly {
+  0% { transform: translate3d(-40px, -20px, 0) rotate(22deg); opacity: 0; }
+  12% { opacity: 0.95; }
+  45% { transform: translate3d(420px, 165px, 0) rotate(22deg); opacity: 0; }
+  100% { transform: translate3d(420px, 165px, 0) rotate(22deg); opacity: 0; }
+}
+
+@keyframes plvlSparkRise {
+  0% { transform: translate3d(0, 20px, 0) scale(0.5); opacity: 0; }
+  25% { opacity: 0.92; }
+  85% { opacity: 0.7; }
+  100% { transform: translate3d(0, -290px, 0) scale(1.15); opacity: 0; }
+}
+
+@keyframes plvlScreenAura {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+/* Light mode adjustments for Profile Levels */
+[data-theme='light'] .profile-level-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+[data-theme='light'] .profile-level-tier-btn,
+[data-theme='light'] .profile-level-tier-title,
+[data-theme='light'] .profile-level-progress-meta strong,
+[data-theme='light'] .profile-level-metric strong,
+[data-theme='light'] .profile-level-roadmap-title {
+  color: #0f172a;
+}
+
+[data-theme='light'] .profile-level-tier-perk,
+[data-theme='light'] .profile-level-progress-meta,
+[data-theme='light'] .profile-level-metric span,
+[data-theme='light'] .profile-level-roadmap-perk {
+  color: #475569;
+}
+
+[data-theme='light'] .profile-level-bar-track {
+  background: #e2e8f0;
+}
+
+[data-theme='light'] .profile-level-metric,
+[data-theme='light'] .profile-level-roadmap-row {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+
+[data-theme='light'] .profile-level-recv-pill {
+  background: #e0f2fe;
+  border-color: #bae6fd;
+  color: #0369a1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plvl-fx-aurora,
+  .plvl-fx-rays,
+  .plvl-fx-vortex,
+  .plvl-fx-shockwave,
+  .plvl-fx-meteor,
+  .plvl-fx-spark,
+  .profile-lvl-pill,
+  .profile-level-card::after,
+  .profile-level-bar-fill::after,
+  .profile-screen::after {
+    animation: none !important;
+  }
+}

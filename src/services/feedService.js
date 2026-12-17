@@ -699,6 +699,11 @@ export async function fetchUserProfileOverview(
     postsCount: 0,
     oversCount: 0,
     diamonds: null,
+    giftDiamondsSent: 0,
+    giftDiamondsReceived: 0,
+    giftingXp: 0,
+    profileLevel: 1,
+    equippedFrameId: '',
   };
   const hasId = Boolean(profileId && isUuid(profileId));
   const cleanUsername = (username || '').trim().replace(/^@+/, '');
@@ -727,6 +732,11 @@ export async function fetchUserProfileOverview(
           postsCount: redisData.postsCount ?? redisData.posts.length,
           oversCount: redisData.oversCount ?? redisData.overs.length,
           diamonds: Number.isFinite(Number(redisData.diamonds)) ? Number(redisData.diamonds) : null,
+          giftDiamondsSent: Number(redisData.giftDiamondsSent) || 0,
+          giftDiamondsReceived: Number(redisData.giftDiamondsReceived) || 0,
+          giftingXp: Number(redisData.giftingXp) || 0,
+          profileLevel: Number(redisData.profileLevel) || 1,
+          equippedFrameId: redisData.equippedFrameId || '',
         };
       }
 
@@ -775,8 +785,17 @@ export async function fetchUserProfileOverview(
           : Promise.resolve({ count: 0 });
 
         const profileDiaPromise = hasId
-          ? supabase.from('profiles').select('diamonds').eq('id', profileId).maybeSingle()
-          : supabase.from('profiles').select('diamonds').ilike('username', cleanUsername).limit(1).maybeSingle();
+          ? supabase
+              .from('profiles')
+              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .eq('id', profileId)
+              .maybeSingle()
+          : supabase
+              .from('profiles')
+              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .ilike('username', cleanUsername)
+              .limit(1)
+              .maybeSingle();
 
         const [postsRes, oversRes, followersRes, followingRes, profileDiaRes] = await Promise.all([
           postsQuery,
@@ -792,7 +811,8 @@ export async function fetchUserProfileOverview(
         const overs = Array.isArray(oversRes.data)
           ? oversRes.data.map(mapProfileOverRow)
           : [];
-        const rawDia = profileDiaRes?.data?.diamonds;
+        const pRow = profileDiaRes?.data || {};
+        const rawDia = pRow.diamonds;
 
         return {
           posts,
@@ -802,6 +822,11 @@ export async function fetchUserProfileOverview(
           postsCount: posts.length,
           oversCount: overs.length,
           diamonds: Number.isFinite(Number(rawDia)) ? Number(rawDia) : 10000,
+          giftDiamondsSent: Number(pRow.gift_diamonds_sent) || 0,
+          giftDiamondsReceived: Number(pRow.gift_diamonds_received) || 0,
+          giftingXp: Number(pRow.gifting_xp) || 0,
+          profileLevel: Number(pRow.profile_level) || 1,
+          equippedFrameId: pRow.equipped_frame_id || '',
         };
       } catch {
         return empty;
