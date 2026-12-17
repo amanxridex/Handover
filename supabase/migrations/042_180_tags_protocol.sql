@@ -268,7 +268,7 @@ begin
 
   select count(*)::bigint into v_daily_claims
   from public.daily_diamond_claims
-  where user_id = p_user_id;
+  where profile_id = p_user_id;
 
   -- Rolling 7-day grant/renewal for every non-official tag whose minimum requirement is currently met
   insert into public.user_tags (
