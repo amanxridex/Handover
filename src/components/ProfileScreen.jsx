@@ -601,10 +601,8 @@ export default function ProfileScreen({
 
       {/* Scrollable Real User Profile */}
       <div className="profile-scroll">
-        {/* User Portrait Backdrop + Progressive Blur Scrim */}
+        {/* Clean Level Aura Backdrop (no background portrait) */}
         <div className="profile-backdrop" aria-hidden="true">
-          <img src={avatarSrc} alt="" className="profile-hero-img" />
-          <img src={avatarSrc} alt="" className="profile-hero-blur" />
           <div className="profile-scrim" />
           <ProfileLevelEffectsOverlay level={levelInfo.level} />
         </div>

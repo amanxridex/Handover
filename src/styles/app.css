@@ -17952,7 +17952,9 @@ button,
   text-overflow: ellipsis;
 }
 
-.avframe-custom-svg {
+.avframe-overlay.avframe-custom-svg,
+.avframe-overlay.avframe-custom-svg.is-compact {
+  inset: 0;
   overflow: visible;
 }
 
@@ -17960,8 +17962,8 @@ button,
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 188%;
-  height: 188%;
+  width: 186%;
+  height: 186%;
   max-width: none;
   transform: translate(-50%, -50%);
   pointer-events: none;
