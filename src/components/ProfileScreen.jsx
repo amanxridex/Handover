@@ -235,13 +235,18 @@ export default function ProfileScreen({
   useEffect(() => {
     if (!activeProfileId) return undefined;
     let active = true;
-    fetchUserActiveTags(activeProfileId).then((tags) => {
-      if (active && Array.isArray(tags)) setUserTags(tags);
-    });
+    const loadTags = () => {
+      fetchUserActiveTags(activeProfileId).then((tags) => {
+        if (active && Array.isArray(tags)) setUserTags(tags);
+      });
+    };
+    loadTags();
+    window.addEventListener('focus', loadTags);
     return () => {
       active = false;
+      window.removeEventListener('focus', loadTags);
     };
-  }, [activeProfileId]);
+  }, [activeProfileId, isActive]);
 
   const bioText = isPublicView
     ? resolvedPublicUser?.bio?.trim() ||
