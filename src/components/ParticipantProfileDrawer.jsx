@@ -21,7 +21,7 @@ export default function ParticipantProfileDrawer({
 }) {
   const [profile, setProfile] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
-  const [activePack, setActivePack] = useState('vibes');
+  const [activePack, setActivePack] = useState('romance');
 
   const visibleStickers = useMemo(() => {
     if (activePack === 'all') return ROOM_STICKERS;
@@ -140,13 +140,16 @@ export default function ParticipantProfileDrawer({
                   <button
                     key={sticker.id}
                     type="button"
-                    className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${canAfford ? '' : 'is-unaffordable'}`}
-                    title={`Send ${sticker.label} (${sticker.cost} diamonds) to @${username}`}
+                    className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${sticker.isBigGift ? 'is-big-gift' : ''} ${canAfford ? '' : 'is-unaffordable'}`}
+                    title={`Send ${sticker.label} (${formatDiamondCount(sticker.cost)} diamonds) to @${username}`}
                     onClick={() => {
                       triggerLightHaptic();
                       onSendSticker(participant, sticker);
                     }}
                   >
+                    {sticker.isBigGift && (
+                      <span className="ppd-big-gift-badge">FULL ROOM</span>
+                    )}
                     <img
                       src={sticker.url}
                       alt={sticker.label}
@@ -155,7 +158,7 @@ export default function ParticipantProfileDrawer({
                       decoding="async"
                     />
                     <span className="ppd-sticker-label">{sticker.label}</span>
-                    <span className="ppd-sticker-cost">💎 {sticker.cost}</span>
+                    <span className="ppd-sticker-cost">💎 {formatDiamondCount(sticker.cost)}</span>
                   </button>
                 );
               })}

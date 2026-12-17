@@ -52,7 +52,7 @@ export default function RoomEmojiDrawer({
   const [loading, setLoading] = useState(() => !cachedEmojiGroups);
   const [query, setQuery] = useState('');
   const [activeGroup, setActiveGroup] = useState(initialGroup || 'All');
-  const [activeStickerPack, setActiveStickerPack] = useState('vibes');
+  const [activeStickerPack, setActiveStickerPack] = useState('romance');
   const [recentEmojis, setRecentEmojis] = useState(() => readRecentEmojis());
   const dragStartYRef = useRef(null);
 
@@ -253,13 +253,16 @@ export default function RoomEmojiDrawer({
                     <button
                       key={`st-${sticker.id}`}
                       type="button"
-                      className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${canAfford ? '' : 'is-unaffordable'}`}
+                      className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${sticker.isBigGift ? 'is-big-gift' : ''} ${canAfford ? '' : 'is-unaffordable'}`}
                       onClick={() => {
                         triggerLightHaptic();
                         if (onSelectSticker) onSelectSticker(sticker);
                         else onSelectEmoji?.(sticker.emoji);
                       }}
                     >
+                      {sticker.isBigGift && (
+                        <span className="ppd-big-gift-badge">FULL ROOM</span>
+                      )}
                       <img
                         src={sticker.url}
                         alt={sticker.label}
@@ -268,7 +271,7 @@ export default function RoomEmojiDrawer({
                         decoding="async"
                       />
                       <span className="ppd-sticker-label">{sticker.label}</span>
-                      <span className="ppd-sticker-cost">💎 {sticker.cost}</span>
+                      <span className="ppd-sticker-cost">💎 {formatDiamondCount(sticker.cost)}</span>
                     </button>
                   );
                 })}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BottomNav from './BottomNav';
 import RoomEmojiDrawer from './RoomEmojiDrawer';
 import RoomStickerFlightOverlay from './RoomStickerFlightOverlay';
+import FullRoomGiftOverlay from './FullRoomGiftOverlay';
 import { formatDiamondCount, getRoomStickerById } from '../data/roomStickers';
 import {
   buildRoomThemeVars,
@@ -1105,6 +1106,13 @@ export default function RoomsScreen({
           reactions={reactions}
           crScreenRef={crScreenRef}
           participantTileRefs={participantTileRefs}
+        />
+
+        {/* Full-Room Transparent Big Gift Showcase + Ambient Glow */}
+        <FullRoomGiftOverlay
+          roomId={room.id}
+          reactions={reactions}
+          participants={participants}
         />
 
         {/* Ephemeral Floating Clubhouse Reactions */}

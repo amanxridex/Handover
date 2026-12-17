@@ -110,7 +110,9 @@ const RoomStickerFlightOverlay = memo(function RoomStickerFlightOverlay({
 
       const launched = [];
       for (const r of unseen) {
-        const resolvedUrl = getRoomStickerById(r.stickerId)?.url || r.stickerUrl;
+        const meta = getRoomStickerById(r.stickerId);
+        if (meta?.isBigGift || r.isBigGift) continue;
+        const resolvedUrl = meta?.url || r.stickerUrl;
         if (!resolvedUrl) continue;
 
         const senderRect = r.userId

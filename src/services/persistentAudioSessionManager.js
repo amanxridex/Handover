@@ -829,7 +829,7 @@ class PersistentAudioSessionManagerImpl {
 
   _appendRoomReaction(reaction) {
     if (!reaction?.id) return;
-    const ttl = reaction.kind === 'sticker' ? 3200 : 2400;
+    const ttl = reaction.isBigGift ? 4400 : reaction.kind === 'sticker' ? 3200 : 2400;
     const next = [...(this.state.reactions || []).slice(-11), reaction];
     this._setState({ reactions: next });
     setTimeout(() => {
@@ -872,6 +872,8 @@ class PersistentAudioSessionManagerImpl {
           stickerUrl: emojiOrPayload.stickerUrl || '',
           stickerLabel: emojiOrPayload.stickerLabel || '',
           emoji: emojiOrPayload.emoji || '',
+          isBigGift: Boolean(emojiOrPayload.isBigGift),
+          cost: Number(emojiOrPayload.cost || 0),
           userId,
           username: currentUser?.username || 'member',
           targetUserId: emojiOrPayload.targetUserId || '',
@@ -925,6 +927,7 @@ class PersistentAudioSessionManagerImpl {
         stickerUrl: sticker.url,
         stickerLabel: sticker.label,
         emoji: sticker.emoji,
+        isBigGift: Boolean(sticker.isBigGift),
         cost,
         ...(targetParticipant?.user_id
           ? {
