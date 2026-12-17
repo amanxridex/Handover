@@ -614,9 +614,7 @@ export default function ProfileScreen({
                 title="View profile levels & rewards"
               >
                 <span aria-hidden="true">{levelInfo.icon}</span>
-                <span>
-                  Lv.{levelInfo.level} {levelInfo.name}
-                </span>
+                <span>{levelInfo.name}</span>
               </button>
             </div>
             <p className="profile-handle">@{username}</p>
@@ -823,7 +821,7 @@ export default function ProfileScreen({
                   </span>
                   <div className="profile-level-tier-copy">
                     <span className="profile-level-tier-title">
-                      Level {levelInfo.level} · {levelInfo.name}
+                      {levelInfo.name}
                     </span>
                     <span className="profile-level-tier-perk">
                       {levelInfo.perk} · All Tiers →
@@ -844,7 +842,7 @@ export default function ProfileScreen({
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={levelInfo.progressPct}
-                aria-label={`Level ${levelInfo.level} ${levelInfo.name} progress`}
+                aria-label={`${levelInfo.name} progress`}
               >
                 <div
                   className={`profile-level-bar-fill is-lvl-${levelInfo.level}`}
@@ -867,7 +865,7 @@ export default function ProfileScreen({
                     ? `Max Level Reached (${formatDiamondCount(levelInfo.giftingXp)} 💎 total gifting)`
                     : `${formatDiamondCount(levelInfo.giftingXp)} / ${formatDiamondCount(
                         levelInfo.nextLevel.minXp
-                      )} 💎 → Lv.${levelInfo.nextLevel.level} ${levelInfo.nextLevel.name}`}
+                      )} 💎 → ${levelInfo.nextLevel.name}`}
                 </span>
                 <strong>{levelInfo.progressPct}%</strong>
               </div>
@@ -1295,7 +1293,7 @@ export default function ProfileScreen({
           >
             <div className="deal-applicants-header">
               <div>
-                <h2 className="deal-applicants-title">Profile Levels (1 – 10)</h2>
+                <h2 className="deal-applicants-title">VIP Levels (1 – 10)</h2>
                 <p className="deal-applicants-sub">
                   Gifts sent & received earn Level XP (recipient gets XP, never spendable diamonds)
                 </p>
@@ -1324,9 +1322,7 @@ export default function ProfileScreen({
                     <div className="profile-level-roadmap-icon">{tier.icon}</div>
                     <div className="profile-level-roadmap-copy">
                       <div className="profile-level-roadmap-title">
-                        <span>
-                          Level {tier.level} · {tier.name}
-                        </span>
+                        <span>{tier.name}</span>
                         {isCurrent && (
                           <span className="profile-level-roadmap-tag">Current</span>
                         )}
