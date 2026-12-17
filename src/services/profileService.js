@@ -832,7 +832,22 @@ export async function searchProfilesByName({
 
 export async function fetchUserActiveTags(userId) {
   const cleanId = String(userId || '').trim();
-  if (!isSupabaseConfigured || !supabase || !isUuid(cleanId)) return [];
+  if (!isUuid(cleanId)) return [];
+  try {
+    const endpoint = resolveAwsEndpointUrl('/api/rpc/sync_and_get_user_tags');
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ p_user_id: cleanId }),
+    });
+    if (res.ok) {
+      const json = await res.json().catch(() => null);
+      if (Array.isArray(json?.data)) return json.data;
+    }
+  } catch {
+    // Fallback to supabase client below
+  }
+  if (!isSupabaseConfigured || !supabase) return [];
   try {
     const { data, error } = await supabase.rpc('sync_and_get_user_tags', {
       p_user_id: cleanId,

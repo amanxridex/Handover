@@ -29,11 +29,13 @@ let awsFullApiReady =
   AWS_ONLY_BUILD ||
   (typeof window !== 'undefined' &&
     (window.location.hostname === 'rtc.playstax.xyz' ||
+      window.location.hostname === 'handover.playstax.xyz' ||
       readBoolStorage(AWS_CAP_CACHE_KEY)));
 
 let sameOriginIsAws =
   typeof window !== 'undefined' &&
   (window.location.hostname === 'rtc.playstax.xyz' ||
+    window.location.hostname === 'handover.playstax.xyz' ||
     readBoolStorage(AWS_SAME_ORIGIN_KEY));
 
 export function getAwsApiOrigin() {
@@ -41,7 +43,11 @@ export function getAwsApiOrigin() {
   if (typeof window === 'undefined') {
     return explicit ? String(explicit).replace(/\/+$/, '') : DEFAULT_AWS_ORIGIN;
   }
-  if (sameOriginIsAws || window.location.hostname === 'rtc.playstax.xyz') {
+  if (
+    sameOriginIsAws ||
+    window.location.hostname === 'rtc.playstax.xyz' ||
+    window.location.hostname === 'handover.playstax.xyz'
+  ) {
     return '';
   }
   if (window.location.port === '5173') {
