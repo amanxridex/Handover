@@ -202,7 +202,7 @@ export default function RoomsScreen({
   const [ytResults, setYtResults] = useState([]);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytActiveVideo, setYtActiveVideo] = useState(null);
-  const ytSyncedVideo = sessionState.roomYouTube || null;
+  const ytSyncedVideo = persistentSession?.roomYouTube || null;
 
   useEffect(() => {
     if (ytSyncedVideo?.videoId) {
