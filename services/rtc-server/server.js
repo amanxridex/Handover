@@ -25,6 +25,12 @@ import {
   executeAdminAction,
   fetchAdminDashboardData,
 } from '../aws/adminDashboardService.js';
+import {
+  createStripeCheckoutOrder,
+  getPublicStripeConfig,
+  handleStripeWebhookEvent,
+  verifyAndFulfillStripeSession,
+} from '../aws/stripeService.js';
 import { readJsonRequestBody, runApiHandler } from '../aws/httpCompat.js';
 import { HandoverMediasoupEngine } from '../media/mediasoupEngine.js';
 import { attachHandoverSignalingServer } from '../signaling/wsServer.js';
@@ -148,6 +154,19 @@ async function verifySession(token) {
 function sendJson(res, status, payload) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(payload));
+}
+
+async function readRawRequestBody(req, maxBytes = 1024 * 1024) {
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 function serveStaticFile(res, filePath, cacheControl = 'public, max-age=31536000, immutable') {
@@ -424,6 +443,75 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, error ? 400 : 200, { ok: !error, error: error?.message });
     } catch (err) {
       sendJson(res, 400, { ok: false, error: err?.message || 'FEEDBACK_FAILED' });
+    }
+    return;
+  }
+
+  // Stripe INR Diamond Top-Up endpoints (Checkout, Session Verification, Config & Webhook)
+  if (url.pathname === '/api/stripe/config' && req.method === 'GET') {
+    sendJson(res, 200, getPublicStripeConfig());
+    return;
+  }
+
+  if (url.pathname === '/api/stripe/checkout' && req.method === 'POST') {
+    try {
+      const body = await readJsonRequestBody(req, 32768);
+      const token = String(
+        req.headers['x-session-token'] || body?.sessionToken || ''
+      ).trim();
+      const profileId = pgPool && token ? await verifySession(token) : null;
+      if (!profileId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const result = await createStripeCheckoutOrder({
+        pgPool,
+        profileId,
+        packId: body?.packId,
+        returnOrigin: body?.returnOrigin || req.headers.origin || '',
+      });
+      sendJson(res, result.status, result.body);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || 'STRIPE_CHECKOUT_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/stripe/verify-session' && req.method === 'POST') {
+    try {
+      const body = await readJsonRequestBody(req, 32768);
+      const token = String(
+        req.headers['x-session-token'] || body?.sessionToken || ''
+      ).trim();
+      const profileId = pgPool && token ? await verifySession(token) : null;
+      if (!profileId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const result = await verifyAndFulfillStripeSession({
+        pgPool,
+        profileId,
+        sessionId: body?.sessionId,
+      });
+      sendJson(res, result.status, result.body);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || 'STRIPE_VERIFY_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/stripe/webhook' && req.method === 'POST') {
+    try {
+      const rawBody = await readRawRequestBody(req, 1024 * 1024);
+      const sig = req.headers['stripe-signature'] || '';
+      const result = await handleStripeWebhookEvent({
+        pgPool,
+        rawBodyBuffer: rawBody,
+        signatureHeader: sig,
+      });
+      sendJson(res, result.status, result.body);
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: err?.message || 'STRIPE_WEBHOOK_FAILED' });
     }
     return;
   }

@@ -1,0 +1,403 @@
+import React, { useEffect, useState } from 'react';
+import {
+  DIAMOND_TOPUP_PACKS_INR,
+  formatInrPrice,
+} from '../data/diamondTopupPacks';
+import { formatDiamondCount } from '../data/roomStickers';
+import {
+  fetchDiamondStoreConfig,
+  fetchMyDiamondBalance,
+  fetchMyTopupOrders,
+  getCachedDiamondBalance,
+  startStripeDiamondCheckout,
+  verifyStripeDiamondSession,
+} from '../services/profileService';
+import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
+import { BackTriangleIcon } from './Icons';
+
+export function GlowingLootCrateGlyph({ size = 22 }) {
+  return (
+    <span className="lootcrate-glyph-wrap" aria-hidden="true">
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 32 32"
+        fill="none"
+        className="lootcrate-svg"
+      >
+        <defs>
+          <linearGradient id="crateGold" x1="4" y1="6" x2="28" y2="28" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#fde047" />
+            <stop offset="55%" stopColor="#f59e0b" />
+            <stop offset="100%" stopColor="#b45309" />
+          </linearGradient>
+          <linearGradient id="crateLid" x1="4" y1="5" x2="28" y2="15" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="100%" stopColor="#d97706" />
+          </linearGradient>
+        </defs>
+        <rect x="4" y="12" width="24" height="15" rx="4" fill="url(#crateGold)" />
+        <path
+          d="M3.5 11.5C3.5 8.5 5.8 6 8.8 6H23.2C26.2 6 28.5 8.5 28.5 11.5V14H3.5V11.5Z"
+          fill="url(#crateLid)"
+        />
+        <rect x="13.5" y="6" width="5" height="21" rx="1.5" fill="#7c2d12" opacity="0.45" />
+        <rect x="3.5" y="12.5" width="25" height="2.6" rx="1" fill="#78350f" opacity="0.55" />
+        <path
+          d="M16 14.5L20 18.5L16 23L12 18.5L16 14.5Z"
+          fill="#38bdf8"
+        />
+        <path
+          d="M16 14.5L20 18.5L16 19.5V14.5Z"
+          fill="#bae6fd"
+        />
+      </svg>
+      <span className="lootcrate-sparkle">✨</span>
+    </span>
+  );
+}
+
+export default function DiamondShopScreen({
+  currentUser,
+  onBack,
+  onOpenDailyRewards,
+  stripeReturn,
+  onClearStripeReturn,
+}) {
+  const [balance, setBalance] = useState(() =>
+    Number.isFinite(Number(currentUser?.diamonds))
+      ? Number(currentUser.diamonds)
+      : getCachedDiamondBalance()
+  );
+  const [storeConfig, setStoreConfig] = useState(null);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [orders, setOrders] = useState([]);
+  const [buyingPackId, setBuyingPackId] = useState('');
+  const [verifyingSession, setVerifyingSession] = useState(false);
+  const [banner, setBanner] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    if (Number.isFinite(Number(currentUser?.diamonds))) {
+      setBalance(Number(currentUser.diamonds));
+    }
+  }, [currentUser?.diamonds]);
+
+  useEffect(() => {
+    const onDiaUpdate = (e) => {
+      const next = Number(e?.detail?.diamonds ?? e?.detail);
+      if (Number.isFinite(next)) {
+        setBalance(Math.max(0, Math.floor(next)));
+      }
+    };
+    window.addEventListener('handover-diamonds-updated', onDiaUpdate);
+    return () => window.removeEventListener('handover-diamonds-updated', onDiaUpdate);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      fetchDiamondStoreConfig(),
+      fetchMyDiamondBalance(),
+      fetchMyTopupOrders(10),
+    ])
+      .then(([cfg, bal, ordersRes]) => {
+        if (!active) return;
+        if (cfg) setStoreConfig(cfg);
+        if (Number.isFinite(Number(bal))) setBalance(Number(bal));
+        if (Array.isArray(ordersRes?.orders)) setOrders(ordersRes.orders);
+        setLoadingConfig(false);
+      })
+      .catch(() => {
+        if (active) setLoadingConfig(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!stripeReturn?.status) return;
+    if (stripeReturn.status === 'cancelled') {
+      setBanner({
+        type: 'info',
+        text: 'Checkout cancelled — your account was not charged.',
+      });
+      onClearStripeReturn?.();
+      return;
+    }
+    if (stripeReturn.status === 'success' && stripeReturn.sessionId) {
+      let active = true;
+      setVerifyingSession(true);
+      verifyStripeDiamondSession(stripeReturn.sessionId)
+        .then(async (res) => {
+          if (!active) return;
+          if (res?.ok) {
+            triggerSuccessHaptic();
+            const credited = Number(res.credited || res.diamonds_amount || 0);
+            setBanner({
+              type: 'success',
+              text:
+                res.already_fulfilled
+                  ? `Payment confirmed! Your balance is ${formatDiamondCount(res.diamonds)} 💎.`
+                  : `+${formatDiamondCount(credited)} 💎 added to your wallet!`,
+            });
+            if (Number.isFinite(Number(res.diamonds))) {
+              setBalance(Number(res.diamonds));
+            }
+            const nextOrders = await fetchMyTopupOrders(10);
+            if (active && Array.isArray(nextOrders?.orders)) {
+              setOrders(nextOrders.orders);
+            }
+          } else {
+            setBanner({
+              type: 'info',
+              text: res?.pending
+                ? 'Payment is processing with Stripe — diamonds will credit automatically via webhook.'
+                : res?.error || 'Could not confirm Stripe payment yet.',
+            });
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setBanner({
+            type: 'error',
+            text: err?.message || 'Could not verify Stripe payment.',
+          });
+        })
+        .finally(() => {
+          if (active) {
+            setVerifyingSession(false);
+            onClearStripeReturn?.();
+          }
+        });
+      return () => {
+        active = false;
+      };
+    }
+  }, [stripeReturn, onClearStripeReturn]);
+
+  const handleBuyPack = async (pack) => {
+    if (!pack || buyingPackId) return;
+    triggerLightHaptic();
+    setBuyingPackId(pack.id);
+    setBanner({ type: '', text: '' });
+
+    try {
+      const checkout = await startStripeDiamondCheckout(pack.id);
+      if (checkout?.checkoutUrl) {
+        if (window.Capacitor?.isNativePlatform?.()) {
+          window.open(checkout.checkoutUrl, '_blank', 'noopener,noreferrer');
+          setBanner({
+            type: 'info',
+            text: `Stripe INR checkout opened for ${pack.title} (${formatInrPrice(pack.amountPaise)}).`,
+          });
+        } else {
+          window.location.assign(checkout.checkoutUrl);
+        }
+      } else {
+        setBanner({
+          type: 'error',
+          text: 'Stripe did not return a checkout URL.',
+        });
+      }
+    } catch (err) {
+      if (err?.code === 'STRIPE_NOT_CONFIGURED') {
+        setBanner({
+          type: 'info',
+          text:
+            'Stripe INR Checkout is wired & ready! Add your STRIPE_SECRET_KEY in AWS Lightsail .env.lightsail to accept live ₹ payments.',
+        });
+      } else {
+        setBanner({
+          type: 'error',
+          text: err?.message || 'Could not start checkout.',
+        });
+      }
+    } finally {
+      setBuyingPackId('');
+    }
+  };
+
+  const stripeConnected = Boolean(storeConfig?.configured);
+  const stripeMode = String(storeConfig?.mode || 'unconfigured').toUpperCase();
+
+  return (
+    <section className="dia-shop-screen" aria-label="Diamond Top-Up Store">
+      <header className="dia-shop-topbar">
+        <button
+          type="button"
+          className="daily-dia-back-btn"
+          onClick={() => {
+            triggerLightHaptic();
+            onBack?.();
+          }}
+          aria-label="Back to Profile"
+        >
+          <BackTriangleIcon size={18} color="#FFFFFF" />
+        </button>
+
+        <h1 className="daily-dia-heading">Diamond Store</h1>
+
+        <div className="daily-dia-balance-pill" title="Your Diamond Balance">
+          <span>💎</span>
+          <strong>{formatDiamondCount(balance)}</strong>
+        </div>
+      </header>
+
+      <div className="dia-shop-scroll">
+        {(verifyingSession || banner.text) && (
+          <div
+            className={`dia-shop-banner is-${
+              verifyingSession ? 'info' : banner.type || 'info'
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            {verifyingSession
+              ? 'Verifying Stripe INR payment...'
+              : banner.text}
+          </div>
+        )}
+
+        <div className="dia-shop-hero">
+          <div className="dia-shop-hero-left">
+            <div className="dia-shop-hero-crate">
+              <GlowingLootCrateGlyph size={40} />
+            </div>
+            <div className="dia-shop-hero-copy">
+              <div className="dia-shop-hero-badges">
+                <span className="dia-shop-currency-pill">₹ INR</span>
+                <span
+                  className={`dia-shop-stripe-pill ${
+                    stripeConnected ? 'is-connected' : 'is-awaiting'
+                  }`}
+                >
+                  {loadingConfig
+                    ? 'Stripe Checking...'
+                    : stripeConnected
+                      ? `Stripe ${stripeMode === 'LIVE' ? 'Live' : 'Test'} Connected`
+                      : 'Stripe Ready (Keys Pending)'}
+                </span>
+              </div>
+              <h2 className="dia-shop-hero-title">Top Up Diamonds</h2>
+              <p className="dia-shop-hero-sub">
+                Pay securely in Indian Rupees (₹) via UPI, Cards &amp; Netbanking
+                to send animated stickers &amp; loot gifts in Rooms.
+              </p>
+            </div>
+          </div>
+
+          {onOpenDailyRewards && (
+            <button
+              type="button"
+              className="dia-shop-daily-link"
+              onClick={() => {
+                triggerLightHaptic();
+                onOpenDailyRewards();
+              }}
+            >
+              <span>🎁 Free 30-Day Login Diamonds (Start 100 💎/day)</span>
+              <strong>Claim →</strong>
+            </button>
+          )}
+        </div>
+
+        <div className="dia-shop-section-head">
+          <span>Choose a Loot Crate Pack</span>
+          <span>Instant Credit · ₹ INR</span>
+        </div>
+
+        <div className="dia-shop-grid">
+          {DIAMOND_TOPUP_PACKS_INR.map((pack) => {
+            const isBusy = buyingPackId === pack.id;
+            return (
+              <div
+                key={pack.id}
+                className={`dia-shop-pack-card${
+                  pack.badge === 'BEST VALUE' || pack.badge === 'POPULAR'
+                    ? ' is-featured'
+                    : ''
+                }`}
+              >
+                {pack.badge && (
+                  <span
+                    className="dia-shop-pack-badge"
+                    style={{ background: pack.accent }}
+                  >
+                    {pack.badge}
+                  </span>
+                )}
+
+                <div className="dia-shop-pack-art">
+                  <img
+                    src={pack.stickerUrl}
+                    alt={pack.title}
+                    className="dia-shop-pack-img"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                </div>
+
+                <div className="dia-shop-pack-name">{pack.title}</div>
+                <div className="dia-shop-pack-diamonds">
+                  💎 {formatDiamondCount(pack.diamonds)}
+                </div>
+                <div className="dia-shop-pack-sub">{pack.subtitle}</div>
+
+                <button
+                  type="button"
+                  className="dia-shop-buy-btn"
+                  style={{ background: pack.accent }}
+                  disabled={Boolean(buyingPackId)}
+                  onClick={() => handleBuyPack(pack)}
+                >
+                  {isBusy
+                    ? 'Opening Stripe...'
+                    : `Buy · ${formatInrPrice(pack.amountPaise)}`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="dia-shop-stripe-footer">
+          <div className="dia-shop-stripe-footer-title">
+            Stripe Account Integration
+          </div>
+          <p className="dia-shop-stripe-footer-sub">
+            {stripeConnected
+              ? `Connected to Stripe (${stripeMode} mode, INR ₹). Payments are verified by Checkout + Webhook signature before crediting diamonds.`
+              : 'Stripe Checkout (/api/stripe/checkout) and Webhook (/api/stripe/webhook) are active and waiting for your STRIPE_SECRET_KEY & STRIPE_WEBHOOK_SECRET keys.'}
+          </p>
+        </div>
+
+        {orders.length > 0 && (
+          <div className="dia-shop-orders">
+            <div className="dia-shop-section-head">
+              <span>Recent Top-Up Orders</span>
+              <span>{orders.length} orders</span>
+            </div>
+            <div className="dia-shop-orders-list">
+              {orders.map((ord) => (
+                <div key={ord.id} className="dia-shop-order-row">
+                  <div className="dia-shop-order-left">
+                    <strong>+{formatDiamondCount(ord.diamonds_amount)} 💎</strong>
+                    <span>
+                      {formatInrPrice(ord.amount_paise)} ·{' '}
+                      {ord.created_at
+                        ? new Date(ord.created_at).toLocaleDateString('en-IN')
+                        : 'Recent'}
+                    </span>
+                  </div>
+                  <span className={`dia-shop-order-status is-${ord.status}`}>
+                    {String(ord.status || 'pending').toUpperCase()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

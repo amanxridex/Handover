@@ -9158,6 +9158,10 @@ button,
   border: 1px solid rgba(147, 197, 253, 0.22);
 }
 
+.profile-content-tabs.has-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .profile-content-tab {
   height: 36px;
   border: none;
@@ -15528,4 +15532,602 @@ button,
 [data-theme='light'] .daily-dia-card.is-finale .daily-dia-card-amt,
 [data-theme='light'] .daily-dia-card.is-finale .daily-dia-day-tag {
   color: #ffffff;
+}
+
+/* Profile Top Right Actions + Glowing Loot Crate Button */
+.profile-top-right-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@keyframes lootcrateGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 10px rgba(250, 204, 21, 0.55), 0 0 22px rgba(56, 189, 248, 0.35);
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(250, 204, 21, 0.9), 0 0 28px rgba(56, 189, 248, 0.65);
+    transform: translateY(-1px) scale(1.03);
+  }
+}
+
+@keyframes lootcrateSparkle {
+  0%,
+  100% {
+    transform: scale(0.92) rotate(-6deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.16) rotate(8deg);
+    opacity: 1;
+  }
+}
+
+.profile-lootcrate-btn {
+  height: 36px;
+  padding: 0 11px 0 8px;
+  border-radius: 9999px;
+  border: 1px solid rgba(253, 224, 71, 0.72);
+  background: linear-gradient(135deg, #1e1b4b 0%, #0f172a 55%, #1d4ed8 100%);
+  color: #fef08a;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  animation: lootcrateGlow 2.4s ease-in-out infinite;
+  transition: transform 0.14s ease;
+}
+
+.profile-lootcrate-btn:active {
+  transform: scale(0.92);
+}
+
+.profile-lootcrate-tag {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fef08a;
+  letter-spacing: 0.01em;
+}
+
+.lootcrate-glyph-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.lootcrate-svg {
+  display: block;
+  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.65));
+}
+
+.lootcrate-sparkle {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  font-size: 10px;
+  line-height: 1;
+  pointer-events: none;
+  animation: lootcrateSparkle 1.8s ease-in-out infinite;
+}
+
+/* Profile Store Section (under Store tab) */
+.profile-store-section {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-store-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: #111827;
+}
+
+.profile-store-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.profile-store-title {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.profile-store-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #94a3b8;
+  margin-top: 1px;
+}
+
+.profile-store-open-btn {
+  border: none;
+  border-radius: 9999px;
+  padding: 8px 13px;
+  background: #16a34a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.profile-store-open-btn:active {
+  transform: scale(0.95);
+}
+
+.profile-store-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.profile-store-pack-card {
+  position: relative;
+  border: none;
+  border-radius: 18px;
+  padding: 14px 10px 12px;
+  background: #111827;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.14s ease;
+}
+
+.profile-store-pack-card:active {
+  transform: scale(0.96);
+}
+
+.profile-store-pack-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.profile-store-pack-img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  margin-top: 2px;
+}
+
+.profile-store-pack-dia {
+  font-size: 14px;
+  font-weight: 800;
+  color: #38bdf8;
+}
+
+.profile-store-pack-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #cbd5e1;
+  text-align: center;
+}
+
+.profile-store-pack-price {
+  margin-top: 4px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffffff;
+  text-align: center;
+}
+
+/* Full-Screen Diamond Top-Up Store Screen */
+.dia-shop-screen {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #070b14;
+  color: #ffffff;
+  overflow: hidden;
+}
+
+.dia-shop-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+  background: #0b1120;
+  flex-shrink: 0;
+}
+
+.dia-shop-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px calc(32px + env(safe-area-inset-bottom, 0px));
+}
+
+.dia-shop-banner {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.dia-shop-banner.is-success {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.dia-shop-banner.is-info {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.dia-shop-banner.is-error {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
+.dia-shop-hero {
+  background: #111827;
+  border-radius: 22px;
+  padding: 16px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dia-shop-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.dia-shop-hero-crate {
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
+  background: #1e1b4b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  animation: lootcrateGlow 2.4s ease-in-out infinite;
+}
+
+.dia-shop-hero-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.dia-shop-hero-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.dia-shop-currency-pill,
+.dia-shop-stripe-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.dia-shop-currency-pill {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+.dia-shop-stripe-pill.is-connected {
+  background: #14532d;
+  color: #86efac;
+}
+
+.dia-shop-stripe-pill.is-awaiting {
+  background: #78350f;
+  color: #fde68a;
+}
+
+.dia-shop-hero-title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.dia-shop-hero-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.dia-shop-daily-link {
+  width: 100%;
+  border: none;
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: #1e293b;
+  color: #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dia-shop-daily-link strong {
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+
+.dia-shop-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.dia-shop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+  margin-bottom: 18px;
+}
+
+.dia-shop-pack-card {
+  position: relative;
+  border-radius: 20px;
+  padding: 16px 12px 13px;
+  background: #111827;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.dia-shop-pack-card.is-featured {
+  background: #172033;
+}
+
+.dia-shop-pack-badge {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.dia-shop-pack-art {
+  width: 58px;
+  height: 58px;
+  border-radius: 16px;
+  background: #1e293b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 8px;
+}
+
+.dia-shop-pack-img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+
+.dia-shop-pack-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  margin-bottom: 2px;
+}
+
+.dia-shop-pack-diamonds {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 800;
+  color: #38bdf8;
+}
+
+.dia-shop-pack-sub {
+  font-size: 11px;
+  font-weight: 500;
+  color: #94a3b8;
+  margin: 2px 0 11px;
+}
+
+.dia-shop-buy-btn {
+  margin-top: auto;
+  width: 100%;
+  border: none;
+  border-radius: 13px;
+  padding: 10px 12px;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.dia-shop-buy-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.dia-shop-buy-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.dia-shop-stripe-footer {
+  background: #111827;
+  border-radius: 18px;
+  padding: 14px;
+  margin-bottom: 18px;
+}
+
+.dia-shop-stripe-footer-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.dia-shop-stripe-footer-sub {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
+.dia-shop-orders-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dia-shop-order-row {
+  background: #111827;
+  border-radius: 14px;
+  padding: 11px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dia-shop-order-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dia-shop-order-left strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #38bdf8;
+}
+
+.dia-shop-order-left span {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.dia-shop-order-status {
+  padding: 4px 9px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+.dia-shop-order-status.is-paid {
+  background: #14532d;
+  color: #86efac;
+}
+
+.dia-shop-order-status.is-failed,
+.dia-shop-order-status.is-expired {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+[data-theme='light'] .profile-store-header,
+[data-theme='light'] .profile-store-pack-card,
+[data-theme='light'] .dia-shop-hero,
+[data-theme='light'] .dia-shop-pack-card,
+[data-theme='light'] .dia-shop-stripe-footer,
+[data-theme='light'] .dia-shop-order-row {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+[data-theme='light'] .dia-shop-pack-card.is-featured {
+  background: #eff6ff;
+}
+
+[data-theme='light'] .profile-store-title,
+[data-theme='light'] .profile-store-pack-name,
+[data-theme='light'] .dia-shop-hero-title,
+[data-theme='light'] .dia-shop-pack-name,
+[data-theme='light'] .dia-shop-stripe-footer-title {
+  color: #0f172a;
+}
+
+[data-theme='light'] .profile-store-sub,
+[data-theme='light'] .dia-shop-hero-sub,
+[data-theme='light'] .dia-shop-pack-sub,
+[data-theme='light'] .dia-shop-section-head,
+[data-theme='light'] .dia-shop-stripe-footer-sub,
+[data-theme='light'] .dia-shop-order-left span {
+  color: #475569;
+}
+
+[data-theme='light'] .dia-shop-screen {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+[data-theme='light'] .dia-shop-topbar {
+  background: #ffffff;
+}
+
+[data-theme='light'] .dia-shop-pack-art,
+[data-theme='light'] .dia-shop-daily-link {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+[data-theme='light'] .dia-shop-pack-diamonds,
+[data-theme='light'] .profile-store-pack-dia,
+[data-theme='light'] .dia-shop-order-left strong,
+[data-theme='light'] .dia-shop-daily-link strong {
+  color: #0284c7;
+}
+
+[data-theme='light'] .dia-shop-banner.is-info {
+  background: #e2e8f0;
+  color: #0f172a;
 }

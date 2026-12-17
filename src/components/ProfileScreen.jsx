@@ -22,11 +22,16 @@ import {
 import { formatDiamondCount } from '../data/roomStickers';
 import { getRewardForDay } from '../data/dailyDiamondsSchedule';
 import {
+  DIAMOND_TOPUP_PACKS_INR,
+  formatInrPrice,
+} from '../data/diamondTopupPacks';
+import {
   triggerLightHaptic,
   triggerSuccessHaptic,
 } from '../utils/nativeBridge';
 import BottomNav from './BottomNav';
 import BrandLogoMark from './BrandLogoMark';
+import { GlowingLootCrateGlyph } from './DiamondShopScreen';
 import { BackTriangleIcon, CloseXIcon } from './Icons';
 
 function GearIcon() {
@@ -60,6 +65,7 @@ export default function ProfileScreen({
   onClosePost,
   onOpenSettings,
   onOpenDailyDiamonds,
+  onOpenDiamondShop,
   tabs,
   activeTab,
   onSelectTab,
@@ -238,7 +244,7 @@ export default function ProfileScreen({
       if (next) setDailyStatus(next);
     };
     const onDiamondsUpdate = (e) => {
-      const bal = Number(e?.detail);
+      const bal = Number(e?.detail?.diamonds ?? e?.detail);
       if (Number.isFinite(bal)) setLiveMyDiamonds(bal);
     };
     window.addEventListener('handover-daily-status-updated', onDailyUpdate);
@@ -421,17 +427,34 @@ export default function ProfileScreen({
             </svg>
           </button>
         ) : (
-          <button
-            type="button"
-            className="profile-circle-btn"
-            onClick={() => {
-              triggerLightHaptic();
-              onOpenSettings?.();
-            }}
-            aria-label="Open settings"
-          >
-            <GearIcon />
-          </button>
+          <div className="profile-top-right-actions">
+            {onOpenDiamondShop && (
+              <button
+                type="button"
+                className="profile-lootcrate-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  onOpenDiamondShop();
+                }}
+                aria-label="Open Diamond Shop"
+                title="Diamond Store (₹ INR)"
+              >
+                <GlowingLootCrateGlyph size={20} />
+                <span className="profile-lootcrate-tag">Shop</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="profile-circle-btn"
+              onClick={() => {
+                triggerLightHaptic();
+                onOpenSettings?.();
+              }}
+              aria-label="Open settings"
+            >
+              <GearIcon />
+            </button>
+          </div>
         )}
       </header>
 
@@ -676,7 +699,13 @@ export default function ProfileScreen({
               const userOvers = Array.isArray(overview.overs) ? overview.overs : [];
               return (
                 <>
-                  <div className="profile-content-tabs" role="tablist" aria-label="Profile content">
+                  <div
+                    className={`profile-content-tabs${
+                      !isViewingOtherUser && onOpenDiamondShop ? ' has-three' : ''
+                    }`}
+                    role="tablist"
+                    aria-label="Profile content"
+                  >
                     <button
                       type="button"
                       role="tab"
@@ -701,9 +730,87 @@ export default function ProfileScreen({
                     >
                       Overs ({userOvers.length})
                     </button>
+                    {!isViewingOtherUser && onOpenDiamondShop && (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={contentTab === 'store'}
+                        className={`profile-content-tab is-store ${contentTab === 'store' ? 'active' : ''}`}
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setContentTab('store');
+                        }}
+                      >
+                        🎁 Store
+                      </button>
+                    )}
                   </div>
 
-                  {contentTab === 'overs' ? (
+                  {contentTab === 'store' && !isViewingOtherUser && onOpenDiamondShop ? (
+                    <div className="profile-store-section">
+                      <div className="profile-store-header">
+                        <div className="profile-store-header-left">
+                          <GlowingLootCrateGlyph size={28} />
+                          <div>
+                            <div className="profile-store-title">Diamond Store</div>
+                            <div className="profile-store-sub">
+                              Balance: 💎 {formatDiamondCount(liveMyDiamonds)} · ₹ INR via Stripe
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="profile-store-open-btn"
+                          onClick={() => {
+                            triggerLightHaptic();
+                            onOpenDiamondShop();
+                          }}
+                        >
+                          Open Shop
+                        </button>
+                      </div>
+
+                      <div className="profile-store-grid">
+                        {DIAMOND_TOPUP_PACKS_INR.map((pack) => (
+                          <button
+                            key={pack.id}
+                            type="button"
+                            className="profile-store-pack-card"
+                            onClick={() => {
+                              triggerLightHaptic();
+                              onOpenDiamondShop();
+                            }}
+                          >
+                            {pack.badge && (
+                              <span
+                                className="profile-store-pack-badge"
+                                style={{ background: pack.accent }}
+                              >
+                                {pack.badge}
+                              </span>
+                            )}
+                            <img
+                              src={pack.stickerUrl}
+                              alt={pack.title}
+                              className="profile-store-pack-img"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                            <div className="profile-store-pack-dia">
+                              💎 {formatDiamondCount(pack.diamonds)}
+                            </div>
+                            <div className="profile-store-pack-name">{pack.title}</div>
+                            <span
+                              className="profile-store-pack-price"
+                              style={{ background: pack.accent }}
+                            >
+                              {formatInrPrice(pack.amountPaise)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : contentTab === 'overs' ? (
                     loadingOverview && userOvers.length === 0 ? (
                       <div className="profile-empty-state">
                         <p className="profile-empty-sub">Loading overs...</p>

@@ -38,6 +38,7 @@ import ProfileScreen from './components/ProfileScreen';
 import ProfileSetupScreen from './components/ProfileSetupScreen';
 import RoleOnboardingFlow from './components/RoleOnboardingFlow';
 import DailyDiamondsScreen from './components/DailyDiamondsScreen';
+import DiamondShopScreen from './components/DiamondShopScreen';
 import RoomsScreen from './components/RoomsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import SignInScreen from './components/SignInScreen';
@@ -166,6 +167,7 @@ function routeForSnapshot(snap) {
     return snap.brandDealsOpen ? '/deals' : '/rooms';
   }
   if (snap.activeTab === 'profile') {
+    if (snap.diamondShopOpen) return '/shop';
     if (snap.dailyDiamondsOpen) return '/diamonds';
     return snap.settingsOpen ? '/settings' : '/profile';
   }
@@ -191,6 +193,7 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     createPage: null,
     settingsOpen: false,
     dailyDiamondsOpen: false,
+    diamondShopOpen: false,
   };
   if (!alreadyOnboarded) {
     if (path === '/signin') return { ...base, flowStep: 'signin' };
@@ -268,6 +271,9 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     };
   }
   if (path === '/search' || path === '/rooms') return { ...base, flowStep: 'main', activeTab: 'search' };
+  if (path === '/shop') {
+    return { ...base, flowStep: 'main', activeTab: 'profile', diamondShopOpen: true };
+  }
   if (path === '/diamonds') {
     return { ...base, flowStep: 'main', activeTab: 'profile', dailyDiamondsOpen: true };
   }
@@ -276,6 +282,20 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
   }
   if (path === '/profile') return { ...base, flowStep: 'main', activeTab: 'profile' };
   return { ...base, flowStep: 'main', activeTab: 'home' };
+}
+
+function captureStripeReturnFromUrl() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const sp = new URLSearchParams(window.location.search || '');
+    const status = sp.get('stripe_status') || '';
+    const sessionId = sp.get('session_id') || '';
+    const orderId = sp.get('order_id') || '';
+    if (!status) return null;
+    return { status, sessionId, orderId };
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
@@ -303,6 +323,12 @@ export default function App() {
   );
   const [dailyDiamondsOpen, setDailyDiamondsOpen] = useState(
     Boolean(initialRouteSnap.dailyDiamondsOpen)
+  );
+  const [diamondShopOpen, setDiamondShopOpen] = useState(
+    Boolean(initialRouteSnap.diamondShopOpen)
+  );
+  const [stripeReturn, setStripeReturn] = useState(() =>
+    captureStripeReturnFromUrl()
   );
   const [profileId, setProfileId] = useState(initialStored?.id || null);
   const [myDiamonds, setMyDiamonds] = useState(() => getCachedDiamondBalance());
@@ -413,6 +439,7 @@ export default function App() {
     setTransitionMode('push');
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
+    setDiamondShopOpen(false);
     setBrandDealsOpen(false);
     setSelectedDealId(null);
     setViewedUsername(null);
@@ -872,6 +899,7 @@ export default function App() {
         setNotificationsOpen(false);
         setSettingsOpen(false);
         setDailyDiamondsOpen(false);
+        setDiamondShopOpen(false);
         setCreatePage(null);
         setActiveTab('search');
       },
@@ -1074,6 +1102,7 @@ export default function App() {
       createPage,
       settingsOpen,
       dailyDiamondsOpen,
+      diamondShopOpen,
     }),
     [
       flowStep,
@@ -1092,6 +1121,7 @@ export default function App() {
       createPage,
       settingsOpen,
       dailyDiamondsOpen,
+      diamondShopOpen,
     ]
   );
 
@@ -1216,6 +1246,7 @@ export default function App() {
         setCreatePage(target.createPage || null);
         setSettingsOpen(Boolean(target.settingsOpen));
         setDailyDiamondsOpen(Boolean(target.dailyDiamondsOpen));
+        setDiamondShopOpen(Boolean(target.diamondShopOpen));
         return;
       }
 
@@ -1246,6 +1277,7 @@ export default function App() {
         createPage,
         settingsOpen,
         dailyDiamondsOpen,
+        diamondShopOpen,
       };
       window.history.pushState(
         { handoverNav: fallbackSnap },
@@ -1273,6 +1305,7 @@ export default function App() {
     createPage,
     settingsOpen,
     dailyDiamondsOpen,
+    diamondShopOpen,
   ]);
 
   const activePromo = PROMO_BY_CATEGORY.All;
@@ -1325,7 +1358,8 @@ export default function App() {
           creatorsOpen ||
           createPage ||
           settingsOpen ||
-          dailyDiamondsOpen
+          dailyDiamondsOpen ||
+          diamondShopOpen
       );
       const isAtRoot =
         (flowStep === 'main' && activeTab === 'home' && !hasOpenOverlayOrSubpage) ||
@@ -1361,6 +1395,7 @@ export default function App() {
       else if (foundersOpen) setFoundersOpen(false);
       else if (creatorsOpen) setCreatorsOpen(false);
       else if (createPage) setCreatePage(null);
+      else if (diamondShopOpen) setDiamondShopOpen(false);
       else if (dailyDiamondsOpen) setDailyDiamondsOpen(false);
       else if (settingsOpen) setSettingsOpen(false);
       else if (activeTab !== 'home') setActiveTab('home');
@@ -1388,6 +1423,7 @@ export default function App() {
     createPage,
     settingsOpen,
     dailyDiamondsOpen,
+    diamondShopOpen,
     goBackInHistory,
   ]);
 
@@ -1414,6 +1450,9 @@ export default function App() {
         } else {
           setBrandDealsOpen(false);
         }
+      } else if (activeTab === 'profile' && diamondShopOpen) {
+        setTransitionMode('pop');
+        setDiamondShopOpen(false);
       } else if (activeTab === 'profile' && dailyDiamondsOpen) {
         setTransitionMode('pop');
         setDailyDiamondsOpen(false);
@@ -1496,6 +1535,7 @@ export default function App() {
       notificationsOpen: false,
       settingsOpen: false,
       dailyDiamondsOpen: false,
+      diamondShopOpen: false,
     };
     const roomsRoot = {
       ...homeRoot,
@@ -1524,6 +1564,7 @@ export default function App() {
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
+    setDiamondShopOpen(false);
     setTransitionMode('push');
     setFlowStep('main');
   };
@@ -1641,6 +1682,7 @@ export default function App() {
       notificationsOpen: false,
       settingsOpen: false,
       dailyDiamondsOpen: false,
+      diamondShopOpen: false,
     };
     isPoppingRef.current = true;
     prevNavKeyRef.current = JSON.stringify(mainRoot);
@@ -1664,6 +1706,7 @@ export default function App() {
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
+    setDiamondShopOpen(false);
     setTransitionMode('push');
     setFlowStep('main');
   };
@@ -1745,6 +1788,7 @@ export default function App() {
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
+    setDiamondShopOpen(false);
     const resetRoot = {
       flowStep: 'onboarding',
       roleSubStep: 'role',
@@ -1758,6 +1802,7 @@ export default function App() {
       notificationsOpen: false,
       settingsOpen: false,
       dailyDiamondsOpen: false,
+      diamondShopOpen: false,
     };
     isPoppingRef.current = true;
     prevNavKeyRef.current = JSON.stringify(resetRoot);
@@ -1818,10 +1863,12 @@ export default function App() {
       ? flowStep === 'role'
         ? `role-${roleSubStep}`
         : flowStep
-      : activeTab === 'profile' && dailyDiamondsOpen
-        ? 'daily-diamonds'
-        : activeTab === 'profile' && settingsOpen
-          ? 'settings'
+      : activeTab === 'profile' && diamondShopOpen
+        ? 'diamond-shop'
+        : activeTab === 'profile' && dailyDiamondsOpen
+          ? 'daily-diamonds'
+          : activeTab === 'profile' && settingsOpen
+            ? 'settings'
         : activeTab === 'home' && createPage === 'post'
           ? 'create-post'
           : activeTab === 'home' && createPage === 'deal'
@@ -1912,6 +1959,24 @@ export default function App() {
             onBackToSetup={goBackInHistory}
             onComplete={handleRoleComplete}
           />
+        ) : activeTab === 'profile' && diamondShopOpen ? (
+          <DiamondShopScreen
+            currentUser={{
+              id: profileId,
+              name: selectedUser.name,
+              username: setupData.username,
+              avatar: setupData.avatar,
+              diamonds: myDiamonds,
+            }}
+            onBack={goBackInHistory}
+            onOpenDailyRewards={() => {
+              setTransitionMode('push');
+              setDiamondShopOpen(false);
+              setDailyDiamondsOpen(true);
+            }}
+            stripeReturn={stripeReturn}
+            onClearStripeReturn={() => setStripeReturn(null)}
+          />
         ) : activeTab === 'profile' && dailyDiamondsOpen ? (
           <DailyDiamondsScreen
             currentUser={{
@@ -1984,7 +2049,14 @@ export default function App() {
             onOpenDailyDiamonds={() => {
               setTransitionMode('push');
               setSettingsOpen(false);
+              setDiamondShopOpen(false);
               setDailyDiamondsOpen(true);
+            }}
+            onOpenDiamondShop={() => {
+              setTransitionMode('push');
+              setSettingsOpen(false);
+              setDailyDiamondsOpen(false);
+              setDiamondShopOpen(true);
             }}
             onOpenCreateDeal={() => {
               if (roleDetails?.role !== 'founder') return;
@@ -2422,7 +2494,17 @@ export default function App() {
               setTransitionMode('push');
               setActiveTab('profile');
               setSettingsOpen(false);
+              setDiamondShopOpen(false);
               setDailyDiamondsOpen(true);
+            }}
+            onOpenDiamondShop={() => {
+              setViewedUsername(null);
+              setViewedUserObj(null);
+              setTransitionMode('push');
+              setActiveTab('profile');
+              setSettingsOpen(false);
+              setDailyDiamondsOpen(false);
+              setDiamondShopOpen(true);
             }}
             showBadges={settings.showBadges}
             onClose={goBackInHistory}
@@ -2568,6 +2650,7 @@ export default function App() {
               setNotificationsOpen(false);
               setSettingsOpen(false);
               setDailyDiamondsOpen(false);
+              setDiamondShopOpen(false);
               setCreatePage(null);
               setActiveTab('search');
             }}

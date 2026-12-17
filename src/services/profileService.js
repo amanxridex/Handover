@@ -1,4 +1,8 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  isSupabaseConfigured,
+  resolveAwsEndpointUrl,
+  supabase,
+} from '../lib/supabase';
 import {
   fetchRedisEndpoint,
   invalidateCachePrefix,
@@ -233,6 +237,114 @@ export async function claimDailyDiamondsReward() {
     });
   }
   return data;
+}
+
+export async function fetchDiamondStoreConfig() {
+  try {
+    const res = await fetch(resolveAwsEndpointUrl('/api/stripe/config'), {
+      cache: 'no-store',
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json?.ok) {
+      return json;
+    }
+  } catch {
+    // Offline or pre-deploy fallback
+  }
+  return {
+    ok: true,
+    configured: false,
+    webhookConfigured: false,
+    mode: 'unconfigured',
+    currency: 'inr',
+  };
+}
+
+export async function fetchMyTopupOrders(limit = 12) {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    return { ok: false, diamonds: getCachedDiamondBalance(), orders: [] };
+  }
+  try {
+    const { data, error } = await supabase.rpc('get_my_diamond_topup_orders', {
+      p_session_token: token,
+      p_limit: limit,
+    });
+    if (!error && data?.ok) {
+      if (Number.isFinite(Number(data.diamonds))) {
+        updateCachedDiamondBalance(Number(data.diamonds));
+      }
+      return data;
+    }
+  } catch {
+    // Ignore read error
+  }
+  return { ok: false, diamonds: getCachedDiamondBalance(), orders: [] };
+}
+
+export async function startStripeDiamondCheckout(packId) {
+  const token = getStoredSessionToken();
+  if (!token) {
+    throw new Error('Sign in required to purchase diamonds.');
+  }
+  const winOrigin =
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    !(
+      window.location.protocol === 'http:' &&
+      window.location.hostname === 'localhost' &&
+      window.location.port !== '5173'
+    )
+      ? window.location.origin
+      : 'https://handover.playstax.xyz';
+
+  const res = await fetch(resolveAwsEndpointUrl('/api/stripe/checkout'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-session-token': token,
+    },
+    body: JSON.stringify({
+      packId,
+      sessionToken: token,
+      returnOrigin: winOrigin,
+    }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json?.ok) {
+    const err = new Error(
+      json?.message || json?.error || 'Could not start Stripe checkout.'
+    );
+    err.code = json?.error || 'CHECKOUT_FAILED';
+    throw err;
+  }
+  return json;
+}
+
+export async function verifyStripeDiamondSession(sessionId) {
+  const token = getStoredSessionToken();
+  if (!token || !sessionId) {
+    throw new Error('Missing session or Stripe checkout reference.');
+  }
+  const res = await fetch(resolveAwsEndpointUrl('/api/stripe/verify-session'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-session-token': token,
+    },
+    body: JSON.stringify({
+      sessionId,
+      sessionToken: token,
+    }),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(json?.error || 'Could not verify Stripe payment.');
+  }
+  if (Number.isFinite(Number(json?.diamonds))) {
+    updateCachedDiamondBalance(Number(json.diamonds));
+  }
+  return json;
 }
 
 export function persistLocalProfile(profileRecord) {
