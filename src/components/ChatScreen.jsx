@@ -1353,6 +1353,7 @@ export default function ChatScreen({
                     frameId={person.equippedFrameId || ''}
                     size={56}
                     imgClassName="chat-contact-avatar"
+                    compact
                   />
                   <span className="chat-contact-name">{person.shortName}</span>
                 </button>
