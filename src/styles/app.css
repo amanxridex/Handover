@@ -3439,6 +3439,19 @@ body,
   min-width: 0;
 }
 
+.chat-thread-profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
 .chat-thread-back {
   width: 28px;
   height: 36px;

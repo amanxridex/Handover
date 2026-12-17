@@ -904,20 +904,35 @@ export default function ChatScreen({
                 <BackChevronIcon />
               </button>
 
-              <img
-                src={activeThread.avatar}
-                alt={activeThread.name}
-                className="chat-thread-avatar"
-              />
+              <button
+                type="button"
+                className="chat-thread-profile-trigger"
+                onClick={() => {
+                  triggerLightHaptic();
+                  onOpenProfile?.({
+                    id: activeThread.id,
+                    username: activeThread.username,
+                    name: activeThread.name,
+                    avatar: activeThread.avatar,
+                  });
+                }}
+                aria-label={`Open ${activeThread.name} profile`}
+              >
+                <img
+                  src={activeThread.avatar}
+                  alt={activeThread.name}
+                  className="chat-thread-avatar"
+                />
 
-              <div className="chat-thread-title">
-                <span className="chat-thread-first">{firstName}</span>
-                {peerTyping ? (
-                  <span className="chat-thread-typing">typing...</span>
-                ) : (
-                  restName && <span className="chat-thread-last">{restName}</span>
-                )}
-              </div>
+                <div className="chat-thread-title">
+                  <span className="chat-thread-first">{firstName}</span>
+                  {peerTyping ? (
+                    <span className="chat-thread-typing">typing...</span>
+                  ) : (
+                    restName && <span className="chat-thread-last">{restName}</span>
+                  )}
+                </div>
+              </button>
             </div>
 
             <div className="chat-thread-actions">
