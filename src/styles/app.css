@@ -17100,6 +17100,49 @@ button,
   cursor: default;
 }
 
+.dia-shop-buy-btn.is-unlocked {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+  color: #6ee7b7;
+  opacity: 1;
+}
+
+.dia-vip-current-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: #111827;
+  border: 1px solid rgba(250, 204, 21, 0.24);
+}
+
+.dia-vip-current-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.dia-vip-current-copy h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.dia-vip-current-copy p {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.dia-vip-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 0 2px;
+}
+
 .dia-shop-stripe-footer {
   background: #111827;
   border-radius: 18px;

@@ -57,6 +57,23 @@ export const STRIPE_TOPUP_PACKS_INR = [
   },
 ];
 
+export const STRIPE_VIP_TIERS_INR = Array.from({ length: 12 }, (_, idx) => {
+  const level = idx + 1;
+  const priceInr = 2000 * Math.pow(2, idx);
+  return {
+    id: `vip_${level}`,
+    level,
+    title: `VIP ${level}`,
+    diamonds: 0,
+    baseDiamonds: 0,
+    bonusDiamonds: 0,
+    amountPaise: priceInr * 100,
+    priceInr,
+    currency: 'inr',
+    isVipTier: true,
+  };
+});
+
 const ALLOWED_RETURN_ORIGINS = new Set([
   'https://handover.playstax.xyz',
   'https://rtc.playstax.xyz',
@@ -66,7 +83,11 @@ const ALLOWED_RETURN_ORIGINS = new Set([
 
 export function getStripePackById(packId) {
   const clean = String(packId || '').trim().toLowerCase();
-  return STRIPE_TOPUP_PACKS_INR.find((p) => p.id === clean) || null;
+  return (
+    STRIPE_TOPUP_PACKS_INR.find((p) => p.id === clean) ||
+    STRIPE_VIP_TIERS_INR.find((v) => v.id === clean) ||
+    null
+  );
 }
 
 export function getStripeEnvConfig() {
@@ -110,6 +131,7 @@ export function getPublicStripeConfig() {
     publishableKey: cfg.publishableKey,
     currency: 'inr',
     packs: STRIPE_TOPUP_PACKS_INR,
+    vipTiers: STRIPE_VIP_TIERS_INR,
   };
 }
 
@@ -298,14 +320,25 @@ export async function createStripeCheckoutOrder({ pgPool, profileId, packId, ret
   );
   form.set('line_items[0][price_data][currency]', 'inr');
   form.set('line_items[0][price_data][unit_amount]', String(pack.amountPaise));
-  form.set(
-    'line_items[0][price_data][product_data][name]',
-    `${pack.diamonds.toLocaleString('en-IN')} Handover Diamonds (${pack.title})`
-  );
-  form.set(
-    'line_items[0][price_data][product_data][description]',
-    `Instant credit of ${pack.diamonds.toLocaleString('en-IN')} Diamonds for Handover Rooms & Stickers`
-  );
+  if (pack.isVipTier) {
+    form.set(
+      'line_items[0][price_data][product_data][name]',
+      `Handover ${pack.title} Membership`
+    );
+    form.set(
+      'line_items[0][price_data][product_data][description]',
+      `Instant upgrade to ${pack.title} profile tier, crest & VIP perks on Handover`
+    );
+  } else {
+    form.set(
+      'line_items[0][price_data][product_data][name]',
+      `${pack.diamonds.toLocaleString('en-IN')} Handover Diamonds (${pack.title})`
+    );
+    form.set(
+      'line_items[0][price_data][product_data][description]',
+      `Instant credit of ${pack.diamonds.toLocaleString('en-IN')} Diamonds for Handover Rooms & Stickers`
+    );
+  }
   form.set('line_items[0][quantity]', '1');
   form.set('metadata[order_id]', orderId);
   form.set('metadata[profile_id]', profileId);

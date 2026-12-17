@@ -7,6 +7,10 @@ import {
   DIAMOND_TOPUP_PACKS_INR,
   formatInrPrice,
 } from '../data/diamondTopupPacks';
+import {
+  getProfileLevelProgress,
+  VIP_PURCHASE_TIERS_INR,
+} from '../data/profileLevels';
 import { formatDiamondCount } from '../data/roomStickers';
 import {
   buyAndEquipAvatarFrame,
@@ -15,6 +19,7 @@ import {
   fetchMyAvatarFrames,
   fetchMyDiamondBalance,
   fetchMyTopupOrders,
+  fetchProfileGiftingStats,
   getCachedAvatarFrames,
   getCachedDiamondBalance,
   startStripeDiamondCheckout,
@@ -22,6 +27,7 @@ import {
 } from '../services/profileService';
 import avatarDefault from '../assets/avatar-default.jpg';
 import { FramedCircleAvatar } from './AvatarFrameRing';
+import VipBadgeCrest from './VipBadgeCrest';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import { BackTriangleIcon } from './Icons';
 
@@ -88,6 +94,7 @@ export default function DiamondShopScreen({
   const [shopSection, setShopSection] = useState('frames');
   const [frameState, setFrameState] = useState(() => getCachedAvatarFrames());
   const [busyFrameId, setBusyFrameId] = useState('');
+  const [myVipLevel, setMyVipLevel] = useState(1);
   const [, setCatalogVersion] = useState(0);
   const [previewFrameId, setPreviewFrameId] = useState(
     () => getCachedAvatarFrames()?.equipped_frame_id || AVATAR_FRAMES_CATALOG[0].id
@@ -129,13 +136,21 @@ export default function DiamondShopScreen({
       fetchMyDiamondBalance(),
       fetchMyTopupOrders(10),
       fetchMyAvatarFrames(),
+      currentUser?.id ? fetchProfileGiftingStats(currentUser.id) : Promise.resolve(null),
     ])
-      .then(([cfg, bal, ordersRes, framesRes]) => {
+      .then(([cfg, bal, ordersRes, framesRes, statsRes]) => {
         if (!active) return;
         if (cfg) setStoreConfig(cfg);
         if (Number.isFinite(Number(bal))) setBalance(Number(bal));
         if (Array.isArray(ordersRes?.orders)) setOrders(ordersRes.orders);
         if (framesRes) setFrameState(framesRes);
+        if (statsRes) {
+          const xp = Math.max(
+            Number(statsRes.giftingXp) || 0,
+            (Number(statsRes.giftDiamondsReceived) || 0) + (Number(statsRes.giftDiamondsSent) || 0)
+          );
+          setMyVipLevel(getProfileLevelProgress(xp).level);
+        }
         setLoadingConfig(false);
       })
       .catch(() => {
@@ -166,12 +181,19 @@ export default function DiamondShopScreen({
           if (res?.ok) {
             triggerSuccessHaptic();
             const credited = Number(res.credited || res.diamonds_amount || 0);
+            const unlockedVip = Number(res.vip_level || 0);
+            if (unlockedVip > 0) {
+              setMyVipLevel((prev) => Math.max(prev, unlockedVip));
+              setShopSection('vip');
+            }
             setBanner({
               type: 'success',
               text:
-                res.already_fulfilled
-                  ? `Payment confirmed! Your balance is ${formatDiamondCount(res.diamonds)} 💎.`
-                  : `+${formatDiamondCount(credited)} 💎 added to your wallet!`,
+                unlockedVip > 0
+                  ? `VIP ${unlockedVip} unlocked on your profile!`
+                  : res.already_fulfilled
+                    ? `Payment confirmed! Your balance is ${formatDiamondCount(res.diamonds)} 💎.`
+                    : `+${formatDiamondCount(credited)} 💎 added to your wallet!`,
             });
             if (Number.isFinite(Number(res.diamonds))) {
               setBalance(Number(res.diamonds));
@@ -417,6 +439,18 @@ export default function DiamondShopScreen({
           <button
             type="button"
             role="tab"
+            aria-selected={shopSection === 'vip'}
+            className={`dia-shop-mode-tab${shopSection === 'vip' ? ' is-active' : ''}`}
+            onClick={() => {
+              triggerLightHaptic();
+              setShopSection('vip');
+            }}
+          >
+            👑 VIP (1–12)
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={shopSection === 'topup'}
             className={`dia-shop-mode-tab${shopSection === 'topup' ? ' is-active' : ''}`}
             onClick={() => {
@@ -528,6 +562,87 @@ export default function DiamondShopScreen({
                           : isOwned
                             ? 'Equip'
                             : `💎 ${formatDiamondCount(frame.priceDiamonds)}`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : shopSection === 'vip' ? (
+          <>
+            <div className="dia-vip-current-card">
+              <VipBadgeCrest level={myVipLevel} size={48} compact />
+              <div className="dia-vip-current-copy">
+                <div className="dia-frame-preview-head">
+                  <h3>Current Tier: VIP {myVipLevel}</h3>
+                  <span className="dia-frame-tier-pill">₹ INR</span>
+                </div>
+                <p>Instant VIP upgrade · starts ₹2,000 and doubles per tier.</p>
+              </div>
+            </div>
+
+            <div className="dia-shop-section-head">
+              <span>VIP Tiers (1 – 12)</span>
+              <span>Instant Unlock · ₹ INR</span>
+            </div>
+
+            <div className="dia-shop-grid">
+              {VIP_PURCHASE_TIERS_INR.map((tier) => {
+                const isBusy = buyingPackId === tier.id;
+                const isUnlocked = myVipLevel >= tier.level;
+                return (
+                  <div
+                    key={tier.id}
+                    className={`dia-shop-pack-card dia-vip-card${
+                      tier.level === myVipLevel ? ' is-featured' : ''
+                    }`}
+                  >
+                    <div className="dia-shop-card-top">
+                      <span
+                        className="dia-shop-pack-badge"
+                        style={{
+                          background: `linear-gradient(135deg, ${tier.colors[0]}, ${tier.colors[1]})`,
+                          color: '#0b0f19',
+                        }}
+                      >
+                        VIP {tier.level}
+                      </span>
+                    </div>
+
+                    <div className="dia-vip-art">
+                      <VipBadgeCrest level={tier.level} size={56} compact />
+                    </div>
+
+                    <div className="dia-shop-pack-name">{tier.name}</div>
+                    <div className="dia-shop-pack-sub">{tier.perk}</div>
+
+                    <button
+                      type="button"
+                      className={`dia-shop-buy-btn${isUnlocked ? ' is-unlocked' : ''}`}
+                      style={
+                        isUnlocked
+                          ? undefined
+                          : {
+                              background: `linear-gradient(135deg, ${tier.colors[0]}, ${tier.colors[1]})`,
+                              color: '#0b0f19',
+                            }
+                      }
+                      disabled={isUnlocked || Boolean(buyingPackId)}
+                      onClick={() =>
+                        handleBuyPack({
+                          id: tier.id,
+                          title: tier.name,
+                          amountPaise: tier.amountPaise,
+                        })
+                      }
+                    >
+                      {isUnlocked
+                        ? myVipLevel === tier.level
+                          ? 'Active VIP'
+                          : 'Unlocked'
+                        : isBusy
+                          ? 'Opening...'
+                          : formatInrPrice(tier.amountPaise)}
                     </button>
                   </div>
                 );

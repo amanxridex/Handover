@@ -89,6 +89,24 @@ export const PROFILE_LEVELS = [
     colors: ['#fde047', '#f472b6', '#38bdf8'],
     perk: 'Max Supernova Rainbow-Gold Profile Storm',
   },
+  {
+    level: 11,
+    name: 'VIP 11',
+    tierKey: 'vip11',
+    minXp: 80000000,
+    icon: '🔱',
+    colors: ['#f43f5e', '#f59e0b', '#fde047'],
+    perk: 'Celestial Sovereign Aura & VIP 11 Crest',
+  },
+  {
+    level: 12,
+    name: 'VIP 12',
+    tierKey: 'vip12',
+    minXp: 120000000,
+    icon: '🌌',
+    colors: ['#ffffff', '#38bdf8', '#facc15'],
+    perk: 'Eternal Emperor Halo & Max VIP 12 Crest',
+  },
 ];
 
 export function computeLevelIndexForXp(giftingXp) {
@@ -151,3 +169,18 @@ export function getVipBadgeForLevel(level) {
   const lvl = Math.max(1, Math.min(12, Math.floor(Number(level) || 1)));
   return `/vip-badges/VIP${lvl}.png`;
 }
+
+export const VIP_PURCHASE_TIERS_INR = PROFILE_LEVELS.map((tier, idx) => {
+  const priceInr = 2000 * Math.pow(2, idx);
+  return {
+    id: `vip_${tier.level}`,
+    level: tier.level,
+    name: tier.name,
+    perk: tier.perk,
+    colors: tier.colors,
+    minXp: tier.minXp,
+    priceInr,
+    amountPaise: priceInr * 100,
+    badgeUrl: `/vip-badges/VIP${tier.level}.png`,
+  };
+});
