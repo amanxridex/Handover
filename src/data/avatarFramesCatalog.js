@@ -1,0 +1,98 @@
+export const AVATAR_FRAMES_CATALOG = [
+  {
+    id: 'prism_halo',
+    name: 'Prism Halo',
+    tier: 'RARE',
+    priceDiamonds: 600,
+    tagline: 'Rainbow sweep + flashing lens glints',
+    colors: ['#38bdf8', '#c084fc', '#f472b6'],
+    crestSticker: '',
+  },
+  {
+    id: 'cyber_circuit',
+    name: 'Cyber Circuit',
+    tier: 'EPIC',
+    priceDiamonds: 900,
+    tagline: 'Counter-rotating HUD arcs & neon nodes',
+    colors: ['#00f0ff', '#6366f1', '#22d3ee'],
+    crestSticker: '',
+  },
+  {
+    id: 'lightning_surge',
+    name: 'Lightning Surge',
+    tier: 'EPIC',
+    priceDiamonds: 1200,
+    tagline: 'High-voltage flashing thunder bolts',
+    colors: ['#fde047', '#38bdf8', '#2563eb'],
+    crestSticker: '/stickers/lightning.webp',
+  },
+  {
+    id: 'solar_flare',
+    name: 'Solar Flare',
+    tier: 'EPIC',
+    priceDiamonds: 1500,
+    tagline: 'Spinning plasma corona & ember bursts',
+    colors: ['#fb923c', '#ef4444', '#fde047'],
+    crestSticker: '/stickers/fire.webp',
+  },
+  {
+    id: 'neon_glitch',
+    name: 'Neon Cyber Strobe',
+    tier: 'LEGENDARY',
+    priceDiamonds: 1800,
+    tagline: 'RGB cyber split strobe gamer ring',
+    colors: ['#ec4899', '#06b6d4', '#facc15'],
+    crestSticker: '',
+  },
+  {
+    id: 'golden_laurel',
+    name: 'Champion Gold Crest',
+    tier: 'LEGENDARY',
+    priceDiamonds: 2500,
+    tagline: 'Gilded royal wings & flashing gold dust',
+    colors: ['#fbbf24', '#fef08a', '#d97706'],
+    crestSticker: '/stickers/crown.webp',
+  },
+  {
+    id: 'galaxy_vortex',
+    name: 'Galaxy Vortex',
+    tier: 'MYTHIC',
+    priceDiamonds: 3200,
+    tagline: 'Spiral cosmic nebula & flashing starfield',
+    colors: ['#818cf8', '#e879f9', '#38bdf8'],
+    crestSticker: '/stickers/sparkle-star.webp',
+  },
+  {
+    id: 'void_eclipse',
+    name: 'Void Eclipse',
+    tier: 'MYTHIC',
+    priceDiamonds: 4000,
+    tagline: 'Ultraviolet shockwave & dark corona',
+    colors: ['#a855f7', '#ec4899', '#312e81'],
+    crestSticker: '',
+  },
+  {
+    id: 'audio_equalizer',
+    name: 'RGB Beat Ring',
+    tier: 'VIP',
+    priceDiamonds: 5000,
+    tagline: '24-band flashing radial DJ visualizer',
+    colors: ['#22c55e', '#38bdf8', '#a855f7'],
+    crestSticker: '',
+  },
+  {
+    id: 'dragon_inferno',
+    name: 'Dragon Sovereign',
+    tier: 'GRANDMASTER',
+    priceDiamonds: 7500,
+    tagline: 'Imperial flashing crimson-gold crest',
+    colors: ['#ef4444', '#facc15', '#fb923c'],
+    crestSticker: '/stickers/dragon.webp',
+  },
+];
+
+export function getAvatarFrameById(frameId) {
+  const clean = String(frameId || '').trim().toLowerCase();
+  if (!clean) return null;
+  return AVATAR_FRAMES_CATALOG.find((f) => f.id === clean) || null;
+}

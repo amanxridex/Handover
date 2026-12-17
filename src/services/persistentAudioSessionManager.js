@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  broadcastRoomAvatarFrame,
   broadcastRoomChatMessage,
   broadcastRoomReaction,
   broadcastRoomSpeakingState,
@@ -111,6 +112,23 @@ class PersistentAudioSessionManagerImpl {
         this._flushPendingSyncOps();
         if (this.state.roomId && this.state.sessionType !== SESSION_TYPES.NONE) {
           this.syncRoomState();
+        }
+      });
+      window.addEventListener('handover-avatar-frames-updated', (e) => {
+        const nextFrameId = String(e?.detail?.equipped_frame_id || '');
+        if (
+          this.state.roomId &&
+          this.state.myUserId &&
+          this.state.sessionType !== SESSION_TYPES.NONE
+        ) {
+          this._patchParticipantFields(this.state.myUserId, {
+            equipped_frame_id: nextFrameId,
+          });
+          broadcastRoomAvatarFrame(
+            this.state.roomId,
+            this.state.myUserId,
+            nextFrameId
+          );
         }
       });
     }
@@ -753,6 +771,12 @@ class PersistentAudioSessionManagerImpl {
         });
         return;
       }
+      if (ev?.type === 'frame_updated' && ev.userId) {
+        this._patchParticipantFields(ev.userId, {
+          equipped_frame_id: String(ev.equippedFrameId || ''),
+        });
+        return;
+      }
       if (ev?.type === 'room_ended') {
         this.onToast?.('This room has ended.');
         this._finalizeRoomLocalCleanup();
@@ -1086,7 +1110,9 @@ class PersistentAudioSessionManagerImpl {
 
     this._lastRoomSig = JSON.stringify({
       myRole,
-      participants: participants.map((p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}`),
+      participants: participants.map(
+        (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.equipped_frame_id || ''}`
+      ),
       jr: (initialData?.join_requests || []).map((j) => j.id),
       sr: (initialData?.speaker_requests || []).map((s) => s.id),
       msr: initialData?.my_speaker_request?.id || '',
@@ -1168,7 +1194,9 @@ class PersistentAudioSessionManagerImpl {
 
       const nextSig = JSON.stringify({
         myRole: nextRole,
-        participants: participants.map((p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}`),
+        participants: participants.map(
+          (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.equipped_frame_id || ''}`
+        ),
         jr: (data.join_requests || []).map((j) => j.id),
         sr: (data.speaker_requests || []).map((s) => s.id),
         msr: data.my_speaker_request?.id || '',

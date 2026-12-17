@@ -44,6 +44,8 @@ import {
 } from '../services/persistentAudioSessionManager';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
+import { AvatarFrameOverlay, FramedCircleAvatar } from './AvatarFrameRing';
+import { getCachedAvatarFrames } from '../services/profileService';
 
 function RoomListSkeleton() {
   return (
@@ -132,6 +134,9 @@ export default function RoomsScreen({
   const [callMinimized, setCallMinimized] = useState(false);
   const [returnRoomId, setReturnRoomId] = useState(null);
   const [nowTick, setNowTick] = useState(Date.now());
+  const [myEquippedFrameId, setMyEquippedFrameId] = useState(
+    () => getCachedAvatarFrames()?.equipped_frame_id || ''
+  );
 
   const roomsScrollRef = useRef(null);
   const pullStartYRef = useRef(null);
@@ -158,6 +163,12 @@ export default function RoomsScreen({
   // Load live rooms immediately + subscribe to real-time global lobby updates (<5ms via WebSocket)
   useEffect(() => {
     refreshPublicRooms();
+    const onFramesUpdate = (e) => {
+      if (e?.detail && typeof e.detail === 'object') {
+        setMyEquippedFrameId(String(e.detail.equipped_frame_id || ''));
+      }
+    };
+    window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
     const unsubLobby = subscribeRoomsLobbyEvents(() => {
       refreshPublicRooms({ force: true });
     });
@@ -988,12 +999,17 @@ export default function RoomsScreen({
                     setProfileDrawerUserId(person.user_id);
                   }}
                 >
-                  <div className={`cr-stage-avatar-ring ${speaking ? 'is-speaking' : ''}`}>
+                  <div
+                    className={`cr-stage-avatar-ring ${speaking ? 'is-speaking' : ''}${
+                      person.equipped_frame_id ? ' has-frame' : ''
+                    }`}
+                  >
                     <img
                       src={person.avatar_url || avatarDefault}
                       alt={person.full_name}
                       className="cr-stage-avatar"
                     />
+                    <AvatarFrameOverlay frameId={person.equipped_frame_id} />
                     {incomingStickerUrl && (
                       <div key={incomingSticker.id} className="cr-avatar-sticker-pop" aria-hidden="true">
                         <img src={incomingStickerUrl} alt="" className="cr-avatar-sticker-img" />
@@ -1052,12 +1068,17 @@ export default function RoomsScreen({
                       setProfileDrawerUserId(person.user_id);
                     }}
                   >
-                    <div className="cr-member-avatar-wrap">
+                    <div
+                      className={`cr-member-avatar-wrap${
+                        person.equipped_frame_id ? ' has-frame' : ''
+                      }`}
+                    >
                       <img
                         src={person.avatar_url || avatarDefault}
                         alt={person.full_name}
                         className="cr-member-avatar"
                       />
+                      <AvatarFrameOverlay frameId={person.equipped_frame_id} />
                       {incomingStickerUrl && (
                         <div key={incomingSticker.id} className="cr-avatar-sticker-pop" aria-hidden="true">
                           <img src={incomingStickerUrl} alt="" className="cr-avatar-sticker-img" />
@@ -1969,10 +1990,13 @@ export default function RoomsScreen({
 
         <header className="rooms-header">
           <div className="rooms-header-left">
-            <img
+            <FramedCircleAvatar
               src={currentUser?.avatar || avatarDefault}
               alt={currentUser?.fullName || 'Your avatar'}
-              className="rooms-user-avatar"
+              frameId={myEquippedFrameId}
+              size={44}
+              compact
+              imgClassName="rooms-user-avatar"
             />
             <div className="rooms-header-text">
               <span className="rooms-welcome">
@@ -2099,16 +2123,28 @@ export default function RoomsScreen({
                   {speakers.length > 0 ? (
                     <div className="cr-lobby-speakers-row">
                       <div className="cr-lobby-avatars-stack">
-                        {speakers.slice(0, 3).map((sp) => (
-                          <img
-                            key={sp.user_id || sp.username}
-                            src={sp.avatar_url || avatarDefault}
-                            alt={sp.full_name || sp.username}
-                            className="cr-lobby-speaker-avatar"
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        ))}
+                        {speakers.slice(0, 3).map((sp) => {
+                          const spFrame =
+                            sp.equipped_frame_id ||
+                            (sp.user_id === room.host_id
+                              ? room.host_equipped_frame_id
+                              : '');
+                          return (
+                            <span
+                              key={sp.user_id || sp.username}
+                              className="cr-lobby-speaker-avatar-wrap"
+                            >
+                              <img
+                                src={sp.avatar_url || avatarDefault}
+                                alt={sp.full_name || sp.username}
+                                className="cr-lobby-speaker-avatar"
+                                loading="lazy"
+                                decoding="async"
+                              />
+                              <AvatarFrameOverlay frameId={spFrame} compact />
+                            </span>
+                          );
+                        })}
                       </div>
                       <div className="cr-lobby-speakers-names">
                         {speakers.slice(0, 3).map((sp) => (

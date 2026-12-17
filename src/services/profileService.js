@@ -347,6 +347,122 @@ export async function verifyStripeDiamondSession(sessionId) {
   return json;
 }
 
+const AVATAR_FRAMES_STORAGE_KEY = 'handover_avatar_frames_v1';
+
+export function getCachedAvatarFrames() {
+  try {
+    const raw = window.localStorage.getItem(AVATAR_FRAMES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        equipped_frame_id: String(parsed.equipped_frame_id || ''),
+        owned_frame_ids: Array.isArray(parsed.owned_frame_ids)
+          ? parsed.owned_frame_ids
+          : [],
+      };
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { equipped_frame_id: '', owned_frame_ids: [] };
+}
+
+function cacheAvatarFrames(frameData) {
+  if (!frameData || typeof frameData !== 'object') return;
+  const normalized = {
+    equipped_frame_id: String(frameData.equipped_frame_id || ''),
+    owned_frame_ids: Array.isArray(frameData.owned_frame_ids)
+      ? frameData.owned_frame_ids
+      : [],
+  };
+  try {
+    window.localStorage.setItem(
+      AVATAR_FRAMES_STORAGE_KEY,
+      JSON.stringify(normalized)
+    );
+    window.dispatchEvent(
+      new CustomEvent('handover-avatar-frames-updated', { detail: normalized })
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export async function fetchMyAvatarFrames() {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    return getCachedAvatarFrames();
+  }
+  try {
+    const { data, error } = await supabase.rpc('get_my_avatar_frames', {
+      p_session_token: token,
+    });
+    if (!error && data?.ok) {
+      if (Number.isFinite(Number(data.diamonds))) {
+        updateCachedDiamondBalance(Number(data.diamonds));
+      }
+      cacheAvatarFrames(data);
+      return data;
+    }
+  } catch {
+    // Fallback to cached frame state
+  }
+  return getCachedAvatarFrames();
+}
+
+export async function buyAndEquipAvatarFrame(frameId, autoEquip = true) {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    throw new Error('Sign in required to buy avatar frames.');
+  }
+  const { data, error } = await supabase.rpc('buy_and_equip_avatar_frame', {
+    p_session_token: token,
+    p_frame_id: frameId,
+    p_auto_equip: Boolean(autoEquip),
+  });
+  if (error) {
+    throw new Error(error.message || 'Could not purchase frame.');
+  }
+  if (!data?.ok) {
+    const err = new Error(data?.error || 'Could not purchase frame.');
+    err.code = data?.error;
+    err.required = data?.required;
+    err.diamonds = data?.diamonds;
+    throw err;
+  }
+  if (Number.isFinite(Number(data.diamonds))) {
+    updateCachedDiamondBalance(Number(data.diamonds));
+  }
+  cacheAvatarFrames(data);
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
+  return data;
+}
+
+export async function equipAvatarFrame(frameId = null) {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    throw new Error('Sign in required to update your avatar frame.');
+  }
+  const { data, error } = await supabase.rpc('equip_avatar_frame', {
+    p_session_token: token,
+    p_frame_id: frameId || null,
+  });
+  if (error) {
+    throw new Error(error.message || 'Could not equip avatar frame.');
+  }
+  if (!data?.ok) {
+    throw new Error(data?.error || 'Could not equip avatar frame.');
+  }
+  if (Number.isFinite(Number(data.diamonds))) {
+    updateCachedDiamondBalance(Number(data.diamonds));
+  }
+  cacheAvatarFrames(data);
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
+  return data;
+}
+
 export function persistLocalProfile(profileRecord) {
   let preservedDiamonds = profileRecord?.diamonds ?? profileRecord?.setupData?.diamonds;
   if (!Number.isFinite(Number(preservedDiamonds))) {
@@ -428,6 +544,7 @@ export function clearStoredOnboardingState() {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem(SESSION_TOKEN_KEY);
     window.localStorage.removeItem(DAILY_REWARD_STATUS_KEY);
+    window.localStorage.removeItem(AVATAR_FRAMES_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }

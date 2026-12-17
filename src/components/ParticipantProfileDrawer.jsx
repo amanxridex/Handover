@@ -3,6 +3,7 @@ import { formatDiamondCount, ROOM_STICKERS, STICKER_PACKS } from '../data/roomSt
 import { getRoomParticipantProfile } from '../services/privateCallsService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
+import { AvatarFrameOverlay } from './AvatarFrameRing';
 
 export default function ParticipantProfileDrawer({
   roomId,
@@ -62,6 +63,8 @@ export default function ParticipantProfileDrawer({
   const online = profile ? Boolean(profile.online) : true;
   const roleLabel = (profile?.room_role || participant.role || 'listener').toUpperCase();
   const isBusy = Boolean(profile?.is_busy) && !isPendingToThisUser;
+  const equippedFrameId =
+    participant?.equipped_frame_id || profile?.equipped_frame_id || '';
 
   return (
     <div
@@ -80,6 +83,7 @@ export default function ParticipantProfileDrawer({
         <div className="ppd-top-row">
           <div className="ppd-avatar-wrap">
             <img src={avatar} alt={displayName} className="ppd-avatar" />
+            <AvatarFrameOverlay frameId={equippedFrameId} />
             {online && <span className="ppd-online-dot" aria-label="Online" />}
           </div>
           <div className="ppd-identity">

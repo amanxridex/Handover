@@ -11,14 +11,19 @@ import {
   getCachedProfileOverview,
 } from '../services/feedService';
 import {
+  buyAndEquipAvatarFrame,
   checkIsFollowingProfile,
+  equipAvatarFrame,
   fetchDailyDiamondStatus,
+  fetchMyAvatarFrames,
   fetchMyDiamondBalance,
   fetchPublicProfileByUsername,
+  getCachedAvatarFrames,
   getCachedDailyDiamondStatus,
   getCachedDiamondBalance,
   toggleFollowProfile,
 } from '../services/profileService';
+import { AVATAR_FRAMES_CATALOG } from '../data/avatarFramesCatalog';
 import { formatDiamondCount } from '../data/roomStickers';
 import { getRewardForDay } from '../data/dailyDiamondsSchedule';
 import {
@@ -31,6 +36,7 @@ import {
 } from '../utils/nativeBridge';
 import BottomNav from './BottomNav';
 import BrandLogoMark from './BrandLogoMark';
+import { FramedCircleAvatar } from './AvatarFrameRing';
 import { GlowingLootCrateGlyph } from './DiamondShopScreen';
 import { BackTriangleIcon, CloseXIcon } from './Icons';
 
@@ -95,7 +101,10 @@ export default function ProfileScreen({
       oversCount: 0,
     }
   );
-  const [contentTab, setContentTab] = useState('posts'); // posts | overs
+  const [contentTab, setContentTab] = useState('posts'); // posts | overs | store
+  const [storeSubTab, setStoreSubTab] = useState('frames'); // frames | topup
+  const [frameState, setFrameState] = useState(() => getCachedAvatarFrames());
+  const [busyFrameId, setBusyFrameId] = useState('');
   const [selectedOver, setSelectedOver] = useState(null);
   const [liveMyDiamonds, setLiveMyDiamonds] = useState(() =>
     Number.isFinite(Number(currentUser?.diamonds))
@@ -231,6 +240,11 @@ export default function ProfileScreen({
           setDailyStatus(ds);
         }
       });
+      fetchMyAvatarFrames().then((fs) => {
+        if (active && fs) {
+          setFrameState(fs);
+        }
+      });
     }
     return () => {
       active = false;
@@ -247,11 +261,18 @@ export default function ProfileScreen({
       const bal = Number(e?.detail?.diamonds ?? e?.detail);
       if (Number.isFinite(bal)) setLiveMyDiamonds(bal);
     };
+    const onFramesUpdate = (e) => {
+      if (e?.detail && typeof e.detail === 'object') {
+        setFrameState(e.detail);
+      }
+    };
     window.addEventListener('handover-daily-status-updated', onDailyUpdate);
     window.addEventListener('handover-diamonds-updated', onDiamondsUpdate);
+    window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
     return () => {
       window.removeEventListener('handover-daily-status-updated', onDailyUpdate);
       window.removeEventListener('handover-diamonds-updated', onDiamondsUpdate);
+      window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
     };
   }, [isViewingOtherUser]);
 
@@ -746,71 +767,196 @@ export default function ProfileScreen({
                     )}
                   </div>
 
-                  {contentTab === 'store' && !isViewingOtherUser && onOpenDiamondShop ? (
-                    <div className="profile-store-section">
-                      <div className="profile-store-header">
-                        <div className="profile-store-header-left">
-                          <GlowingLootCrateGlyph size={28} />
-                          <div>
-                            <div className="profile-store-title">Diamond Store</div>
-                            <div className="profile-store-sub">
-                              Balance: 💎 {formatDiamondCount(liveMyDiamonds)} · ₹ INR via Stripe
+                  {contentTab === 'store' && !isViewingOtherUser && onOpenDiamondShop ? (() => {
+                    const ownedSet = new Set(frameState?.owned_frame_ids || []);
+                    const eqFrameId = String(frameState?.equipped_frame_id || '');
+                    const handleProfileFrameTap = async (frame) => {
+                      if (busyFrameId) return;
+                      triggerLightHaptic();
+                      setBusyFrameId(frame.id);
+                      try {
+                        if (eqFrameId === frame.id) {
+                          const r = await equipAvatarFrame(null);
+                          setFrameState(r);
+                          showToast(`Removed ${frame.name}`);
+                        } else if (ownedSet.has(frame.id)) {
+                          const r = await equipAvatarFrame(frame.id);
+                          setFrameState(r);
+                          triggerSuccessHaptic();
+                          showToast(`${frame.name} applied in Rooms!`);
+                        } else {
+                          const r = await buyAndEquipAvatarFrame(frame.id, true);
+                          setFrameState(r);
+                          if (Number.isFinite(Number(r.diamonds))) {
+                            setLiveMyDiamonds(Number(r.diamonds));
+                          }
+                          triggerSuccessHaptic();
+                          showToast(`${frame.name} bought & applied!`);
+                        }
+                      } catch (err) {
+                        if (err?.code === 'INSUFFICIENT_DIAMONDS') {
+                          showToast(`Need ${formatDiamondCount(err.required || frame.priceDiamonds)} 💎 — Top up ₹`);
+                          setStoreSubTab('topup');
+                        } else {
+                          showToast(err?.message || 'Could not update frame');
+                        }
+                      } finally {
+                        setBusyFrameId('');
+                      }
+                    };
+
+                    return (
+                      <div className="profile-store-section">
+                        <div className="profile-store-header">
+                          <div className="profile-store-header-left">
+                            <FramedCircleAvatar
+                              src={avatarSrc}
+                              alt={displayName}
+                              frameId={eqFrameId}
+                              size={44}
+                              compact
+                            />
+                            <div>
+                              <div className="profile-store-title">Handover Store</div>
+                              <div className="profile-store-sub">
+                                Balance: 💎 {formatDiamondCount(liveMyDiamonds)} · Frames &amp; ₹ Top-Up
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="profile-store-open-btn"
-                          onClick={() => {
-                            triggerLightHaptic();
-                            onOpenDiamondShop();
-                          }}
-                        >
-                          Open Shop
-                        </button>
-                      </div>
-
-                      <div className="profile-store-grid">
-                        {DIAMOND_TOPUP_PACKS_INR.map((pack) => (
                           <button
-                            key={pack.id}
                             type="button"
-                            className="profile-store-pack-card"
+                            className="profile-store-open-btn"
                             onClick={() => {
                               triggerLightHaptic();
                               onOpenDiamondShop();
                             }}
                           >
-                            {pack.badge && (
-                              <span
-                                className="profile-store-pack-badge"
-                                style={{ background: pack.accent }}
-                              >
-                                {pack.badge}
-                              </span>
-                            )}
-                            <img
-                              src={pack.stickerUrl}
-                              alt={pack.title}
-                              className="profile-store-pack-img"
-                              loading="lazy"
-                              decoding="async"
-                            />
-                            <div className="profile-store-pack-dia">
-                              💎 {formatDiamondCount(pack.diamonds)}
-                            </div>
-                            <div className="profile-store-pack-name">{pack.title}</div>
-                            <span
-                              className="profile-store-pack-price"
-                              style={{ background: pack.accent }}
-                            >
-                              {formatInrPrice(pack.amountPaise)}
-                            </span>
+                            Full Shop
                           </button>
-                        ))}
+                        </div>
+
+                        <div className="profile-store-subtabs" role="tablist" aria-label="Store categories">
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={storeSubTab === 'frames'}
+                            className={`profile-store-subtab${storeSubTab === 'frames' ? ' is-active' : ''}`}
+                            onClick={() => {
+                              triggerLightHaptic();
+                              setStoreSubTab('frames');
+                            }}
+                          >
+                            ✨ Buy Frames (💎)
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={storeSubTab === 'topup'}
+                            className={`profile-store-subtab${storeSubTab === 'topup' ? ' is-active' : ''}`}
+                            onClick={() => {
+                              triggerLightHaptic();
+                              setStoreSubTab('topup');
+                            }}
+                          >
+                            💎 Top-Up (₹)
+                          </button>
+                        </div>
+
+                        {storeSubTab === 'frames' ? (
+                          <div className="profile-store-grid">
+                            {AVATAR_FRAMES_CATALOG.map((frame) => {
+                              const isOwned = ownedSet.has(frame.id);
+                              const isEq = eqFrameId === frame.id;
+                              const isBusy = busyFrameId === frame.id;
+                              return (
+                                <button
+                                  key={frame.id}
+                                  type="button"
+                                  className={`profile-store-pack-card${isEq ? ' is-equipped' : ''}`}
+                                  disabled={Boolean(busyFrameId)}
+                                  onClick={() => handleProfileFrameTap(frame)}
+                                >
+                                  <span
+                                    className="profile-store-pack-badge"
+                                    style={{ background: isEq ? '#16a34a' : frame.colors[0] }}
+                                  >
+                                    {isEq ? 'ACTIVE' : isOwned ? 'OWNED' : frame.tier}
+                                  </span>
+                                  <div style={{ margin: '4px 0' }}>
+                                    <FramedCircleAvatar
+                                      src={avatarSrc}
+                                      alt={frame.name}
+                                      frameId={frame.id}
+                                      size={58}
+                                    />
+                                  </div>
+                                  <div className="profile-store-pack-name">{frame.name}</div>
+                                  <span
+                                    className="profile-store-pack-price"
+                                    style={{
+                                      background: isEq
+                                        ? '#14532d'
+                                        : isOwned
+                                          ? '#1d4ed8'
+                                          : frame.colors[0],
+                                    }}
+                                  >
+                                    {isBusy
+                                      ? '...'
+                                      : isEq
+                                        ? '✓ Equipped'
+                                        : isOwned
+                                          ? 'Equip'
+                                          : `💎 ${formatDiamondCount(frame.priceDiamonds)}`}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="profile-store-grid">
+                            {DIAMOND_TOPUP_PACKS_INR.map((pack) => (
+                              <button
+                                key={pack.id}
+                                type="button"
+                                className="profile-store-pack-card"
+                                onClick={() => {
+                                  triggerLightHaptic();
+                                  onOpenDiamondShop();
+                                }}
+                              >
+                                {pack.badge && (
+                                  <span
+                                    className="profile-store-pack-badge"
+                                    style={{ background: pack.accent }}
+                                  >
+                                    {pack.badge}
+                                  </span>
+                                )}
+                                <img
+                                  src={pack.stickerUrl}
+                                  alt={pack.title}
+                                  className="profile-store-pack-img"
+                                  loading="lazy"
+                                  decoding="async"
+                                />
+                                <div className="profile-store-pack-dia">
+                                  💎 {formatDiamondCount(pack.diamonds)}
+                                </div>
+                                <div className="profile-store-pack-name">{pack.title}</div>
+                                <span
+                                  className="profile-store-pack-price"
+                                  style={{ background: pack.accent }}
+                                >
+                                  {formatInrPrice(pack.amountPaise)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
-                    </div>
-                  ) : contentTab === 'overs' ? (
+                    );
+                  })() : contentTab === 'overs' ? (
                     loadingOverview && userOvers.length === 0 ? (
                       <div className="profile-empty-state">
                         <p className="profile-empty-sub">Loading overs...</p>

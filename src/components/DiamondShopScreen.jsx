@@ -1,17 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AVATAR_FRAMES_CATALOG,
+  getAvatarFrameById,
+} from '../data/avatarFramesCatalog';
+import {
   DIAMOND_TOPUP_PACKS_INR,
   formatInrPrice,
 } from '../data/diamondTopupPacks';
 import { formatDiamondCount } from '../data/roomStickers';
 import {
+  buyAndEquipAvatarFrame,
+  equipAvatarFrame,
   fetchDiamondStoreConfig,
+  fetchMyAvatarFrames,
   fetchMyDiamondBalance,
   fetchMyTopupOrders,
+  getCachedAvatarFrames,
   getCachedDiamondBalance,
   startStripeDiamondCheckout,
   verifyStripeDiamondSession,
 } from '../services/profileService';
+import avatarDefault from '../assets/avatar-default.jpg';
+import { FramedCircleAvatar } from './AvatarFrameRing';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import { BackTriangleIcon } from './Icons';
 
@@ -75,6 +85,12 @@ export default function DiamondShopScreen({
   const [buyingPackId, setBuyingPackId] = useState('');
   const [verifyingSession, setVerifyingSession] = useState(false);
   const [banner, setBanner] = useState({ type: '', text: '' });
+  const [shopSection, setShopSection] = useState('frames');
+  const [frameState, setFrameState] = useState(() => getCachedAvatarFrames());
+  const [busyFrameId, setBusyFrameId] = useState('');
+  const [previewFrameId, setPreviewFrameId] = useState(
+    () => getCachedAvatarFrames()?.equipped_frame_id || AVATAR_FRAMES_CATALOG[0].id
+  );
 
   useEffect(() => {
     if (Number.isFinite(Number(currentUser?.diamonds))) {
@@ -90,7 +106,16 @@ export default function DiamondShopScreen({
       }
     };
     window.addEventListener('handover-diamonds-updated', onDiaUpdate);
-    return () => window.removeEventListener('handover-diamonds-updated', onDiaUpdate);
+    const onFramesUpdate = (e) => {
+      if (e?.detail && typeof e.detail === 'object') {
+        setFrameState(e.detail);
+      }
+    };
+    window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    return () => {
+      window.removeEventListener('handover-diamonds-updated', onDiaUpdate);
+      window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    };
   }, []);
 
   useEffect(() => {
@@ -99,12 +124,14 @@ export default function DiamondShopScreen({
       fetchDiamondStoreConfig(),
       fetchMyDiamondBalance(),
       fetchMyTopupOrders(10),
+      fetchMyAvatarFrames(),
     ])
-      .then(([cfg, bal, ordersRes]) => {
+      .then(([cfg, bal, ordersRes, framesRes]) => {
         if (!active) return;
         if (cfg) setStoreConfig(cfg);
         if (Number.isFinite(Number(bal))) setBalance(Number(bal));
         if (Array.isArray(ordersRes?.orders)) setOrders(ordersRes.orders);
+        if (framesRes) setFrameState(framesRes);
         setLoadingConfig(false);
       })
       .catch(() => {
@@ -117,6 +144,7 @@ export default function DiamondShopScreen({
 
   useEffect(() => {
     if (!stripeReturn?.status) return;
+    setShopSection('topup');
     if (stripeReturn.status === 'cancelled') {
       setBanner({
         type: 'info',
@@ -218,6 +246,72 @@ export default function DiamondShopScreen({
     }
   };
 
+  const handleFrameAction = async (frame) => {
+    if (!frame || busyFrameId) return;
+    triggerLightHaptic();
+    setPreviewFrameId(frame.id);
+    const ownedSet = new Set(frameState?.owned_frame_ids || []);
+    const isOwned = ownedSet.has(frame.id);
+    const isEquipped = frameState?.equipped_frame_id === frame.id;
+
+    setBusyFrameId(frame.id);
+    setBanner({ type: '', text: '' });
+    try {
+      if (isEquipped) {
+        const res = await equipAvatarFrame(null);
+        setFrameState(res);
+        setBanner({ type: 'info', text: `Unequipped ${frame.name}.` });
+      } else if (isOwned) {
+        const res = await equipAvatarFrame(frame.id);
+        setFrameState(res);
+        triggerSuccessHaptic();
+        setBanner({ type: 'success', text: `${frame.name} equipped on your Room circle!` });
+      } else {
+        const res = await buyAndEquipAvatarFrame(frame.id, true);
+        setFrameState(res);
+        if (Number.isFinite(Number(res.diamonds))) {
+          setBalance(Number(res.diamonds));
+        }
+        triggerSuccessHaptic();
+        setBanner({
+          type: 'success',
+          text: `${frame.name} unlocked & equipped on your Room circle!`,
+        });
+      }
+    } catch (err) {
+      if (err?.code === 'INSUFFICIENT_DIAMONDS') {
+        setBanner({
+          type: 'info',
+          text: `Need ${formatDiamondCount(err.required || frame.priceDiamonds)} 💎 for ${frame.name}. Top up Diamonds in Rupees (₹) below!`,
+        });
+        setShopSection('topup');
+      } else {
+        setBanner({ type: 'error', text: err?.message || 'Could not update frame.' });
+      }
+    } finally {
+      setBusyFrameId('');
+    }
+  };
+
+  const handleUnequipFrame = async () => {
+    if (busyFrameId || !frameState?.equipped_frame_id) return;
+    triggerLightHaptic();
+    setBusyFrameId('unequip');
+    try {
+      const res = await equipAvatarFrame(null);
+      setFrameState(res);
+      setBanner({ type: 'info', text: 'Avatar frame removed.' });
+    } catch (err) {
+      setBanner({ type: 'error', text: err?.message || 'Could not remove frame.' });
+    } finally {
+      setBusyFrameId('');
+    }
+  };
+
+  const myAvatarSrc = currentUser?.avatar || avatarDefault;
+  const ownedFrameSet = new Set(frameState?.owned_frame_ids || []);
+  const equippedFrameId = String(frameState?.equipped_frame_id || '');
+  const activePreviewMeta = getAvatarFrameById(previewFrameId || equippedFrameId);
   const stripeConnected = Boolean(storeConfig?.configured);
   const stripeMode = String(storeConfig?.mode || 'unconfigured').toUpperCase();
 
@@ -302,10 +396,137 @@ export default function DiamondShopScreen({
           )}
         </div>
 
-        <div className="dia-shop-section-head">
-          <span>Choose a Loot Crate Pack</span>
-          <span>Instant Credit · ₹ INR</span>
+        <div className="dia-shop-mode-tabs" role="tablist" aria-label="Store categories">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={shopSection === 'frames'}
+            className={`dia-shop-mode-tab${shopSection === 'frames' ? ' is-active' : ''}`}
+            onClick={() => {
+              triggerLightHaptic();
+              setShopSection('frames');
+            }}
+          >
+            ✨ Flashing Frames ({AVATAR_FRAMES_CATALOG.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={shopSection === 'topup'}
+            className={`dia-shop-mode-tab${shopSection === 'topup' ? ' is-active' : ''}`}
+            onClick={() => {
+              triggerLightHaptic();
+              setShopSection('topup');
+            }}
+          >
+            💎 Buy Diamonds (₹)
+          </button>
         </div>
+
+        {shopSection === 'frames' ? (
+          <>
+            <div className="dia-frame-preview-card">
+              <FramedCircleAvatar
+                src={myAvatarSrc}
+                alt={currentUser?.name || 'Your Avatar'}
+                frameId={activePreviewMeta?.id || equippedFrameId}
+                size={84}
+              />
+              <div className="dia-frame-preview-copy">
+                <span className="dia-frame-tier-pill">
+                  {activePreviewMeta?.tier || 'ROOM STYLE'}
+                </span>
+                <h3>{activePreviewMeta?.name || 'Circular Room Avatar'}</h3>
+                <p>
+                  {equippedFrameId && equippedFrameId === activePreviewMeta?.id
+                    ? 'Active on your circle profile in every Room'
+                    : activePreviewMeta?.tagline || 'Tap any frame below to preview or equip'}
+                </p>
+                {equippedFrameId && (
+                  <button
+                    type="button"
+                    className="dia-frame-unequip-btn"
+                    disabled={Boolean(busyFrameId)}
+                    onClick={handleUnequipFrame}
+                  >
+                    Remove Equipped Frame
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="dia-shop-section-head">
+              <span>Special Flashing Game Frames</span>
+              <span>Applied in Live Rooms</span>
+            </div>
+
+            <div className="dia-shop-grid">
+              {AVATAR_FRAMES_CATALOG.map((frame) => {
+                const isOwned = ownedFrameSet.has(frame.id);
+                const isEquipped = equippedFrameId === frame.id;
+                const isBusy = busyFrameId === frame.id;
+                return (
+                  <div
+                    key={frame.id}
+                    className={`dia-shop-pack-card dia-frame-card${
+                      isEquipped ? ' is-equipped' : isOwned ? ' is-owned' : ''
+                    }`}
+                    onClick={() => setPreviewFrameId(frame.id)}
+                  >
+                    <span
+                      className="dia-shop-pack-badge"
+                      style={{ background: isEquipped ? '#16a34a' : frame.colors[0] }}
+                    >
+                      {isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : frame.tier}
+                    </span>
+
+                    <div className="dia-frame-card-avatar">
+                      <FramedCircleAvatar
+                        src={myAvatarSrc}
+                        alt={frame.name}
+                        frameId={frame.id}
+                        size={70}
+                      />
+                    </div>
+
+                    <div className="dia-shop-pack-name">{frame.name}</div>
+                    <div className="dia-shop-pack-sub">{frame.tagline}</div>
+
+                    <button
+                      type="button"
+                      className="dia-shop-buy-btn"
+                      style={{
+                        background: isEquipped
+                          ? '#14532d'
+                          : isOwned
+                            ? '#1d4ed8'
+                            : frame.colors[0],
+                      }}
+                      disabled={Boolean(busyFrameId)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleFrameAction(frame);
+                      }}
+                    >
+                      {isBusy
+                        ? 'Updating...'
+                        : isEquipped
+                          ? '✓ Equipped (Tap to Remove)'
+                          : isOwned
+                            ? 'Equip in Rooms'
+                            : `Buy · 💎 ${formatDiamondCount(frame.priceDiamonds)}`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="dia-shop-section-head">
+              <span>Choose a Loot Crate Pack</span>
+              <span>Instant Credit · ₹ INR</span>
+            </div>
 
         <div className="dia-shop-grid">
           {DIAMOND_TOPUP_PACKS_INR.map((pack) => {
@@ -371,31 +592,33 @@ export default function DiamondShopScreen({
           </p>
         </div>
 
-        {orders.length > 0 && (
-          <div className="dia-shop-orders">
-            <div className="dia-shop-section-head">
-              <span>Recent Top-Up Orders</span>
-              <span>{orders.length} orders</span>
-            </div>
-            <div className="dia-shop-orders-list">
-              {orders.map((ord) => (
-                <div key={ord.id} className="dia-shop-order-row">
-                  <div className="dia-shop-order-left">
-                    <strong>+{formatDiamondCount(ord.diamonds_amount)} 💎</strong>
-                    <span>
-                      {formatInrPrice(ord.amount_paise)} ·{' '}
-                      {ord.created_at
-                        ? new Date(ord.created_at).toLocaleDateString('en-IN')
-                        : 'Recent'}
-                    </span>
-                  </div>
-                  <span className={`dia-shop-order-status is-${ord.status}`}>
-                    {String(ord.status || 'pending').toUpperCase()}
-                  </span>
+            {orders.length > 0 && (
+              <div className="dia-shop-orders">
+                <div className="dia-shop-section-head">
+                  <span>Recent Top-Up Orders</span>
+                  <span>{orders.length} orders</span>
                 </div>
-              ))}
-            </div>
-          </div>
+                <div className="dia-shop-orders-list">
+                  {orders.map((ord) => (
+                    <div key={ord.id} className="dia-shop-order-row">
+                      <div className="dia-shop-order-left">
+                        <strong>+{formatDiamondCount(ord.diamonds_amount)} 💎</strong>
+                        <span>
+                          {formatInrPrice(ord.amount_paise)} ·{' '}
+                          {ord.created_at
+                            ? new Date(ord.created_at).toLocaleDateString('en-IN')
+                            : 'Recent'}
+                        </span>
+                      </div>
+                      <span className={`dia-shop-order-status is-${ord.status}`}>
+                        {String(ord.status || 'pending').toUpperCase()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>

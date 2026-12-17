@@ -286,6 +286,17 @@ export function broadcastRoomReaction(roomId, reactionObj) {
   }).catch(() => {});
 }
 
+export function broadcastRoomAvatarFrame(roomId, userId, equippedFrameId) {
+  if (!roomId || !userId) return;
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'frame_updated',
+    roomId,
+    userId,
+    equippedFrameId: String(equippedFrameId || ''),
+  }).catch(() => {});
+  notifyRoomsLobby({ type: 'frame_updated', roomId });
+}
+
 export async function updateAudioRoomMicState(roomId, isMuted, isSpeaking = false, userId = null) {
   const token = requireSession();
   broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
