@@ -1912,34 +1912,25 @@ export default function RoomsScreen({
         )}
         {seatActionModal && isMod && (
           <div
-            className="cr-sheet-backdrop"
+            className="cr-seat-modal-backdrop"
             onClick={() => !seatActionBusy && setSeatActionModal(null)}
             role="presentation"
           >
             <div
-              className="cr-mod-sheet cr-seat-action-sheet"
+              className="cr-seat-modal-sheet"
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-label={`Seat ${seatActionModal.seatIndex + 1} Options`}
             >
-              <div className="cr-mod-sheet-header">
-                <strong>
-                  Seat {seatActionModal.seatIndex + 1} ·{' '}
-                  {seatActionModal.locked ? 'Locked' : 'Unlocked'}
-                </strong>
-                <button
-                  type="button"
-                  className="cr-mod-close"
-                  onClick={() => setSeatActionModal(null)}
-                  disabled={seatActionBusy}
-                >
-                  Cancel
-                </button>
+              <div className="sheet-handle" />
+              <div className="cr-seat-modal-title">
+                Seat {seatActionModal.seatIndex + 1} ·{' '}
+                {seatActionModal.locked ? 'Locked' : 'Unlocked'}
               </div>
-              <div className="cr-mod-actions-grid">
+              <div className="cr-seat-modal-actions">
                 <button
                   type="button"
-                  className="cr-mod-sheet-btn is-primary"
+                  className="cr-seat-modal-btn is-primary"
                   disabled={seatActionBusy}
                   onClick={async () => {
                     triggerLightHaptic();
@@ -1974,7 +1965,7 @@ export default function RoomsScreen({
                 {!seatActionModal.locked && (
                   <button
                     type="button"
-                    className="cr-mod-sheet-btn"
+                    className="cr-seat-modal-btn"
                     disabled={seatActionBusy}
                     onClick={async () => {
                       triggerLightHaptic();
@@ -1996,7 +1987,7 @@ export default function RoomsScreen({
                 )}
                 <button
                   type="button"
-                  className="cr-mod-sheet-btn"
+                  className="cr-seat-modal-btn is-cancel"
                   disabled={seatActionBusy}
                   onClick={() => setSeatActionModal(null)}
                 >

@@ -20,17 +20,17 @@ const FRAG_SRC = `
     vec2 px = v_uv * u_res;
     float colW = u_res.x / 5.0;
     float rowH = u_res.y / 2.0;
-    float radius = min(colW, rowH) * 0.34;
+    float radius = min(colW * 0.34, rowH * 0.28);
     vec4 outColor = vec4(0.0);
 
     for (int i = 0; i < 10; i++) {
       float c = mod(float(i), 5.0);
       float r = floor(float(i) / 5.0);
-      // WebGL Y=0 is bottom, row 0 is top
-      vec2 center = vec2((c + 0.5) * colW, u_res.y - (r + 0.41) * rowH);
+      // Align with top 48px circle inside each 5x2 grid cell (WebGL Y=0 is bottom)
+      vec2 center = vec2((c + 0.5) * colW, r < 0.5 ? u_res.y * 0.78 : u_res.y * 0.27);
       vec2 dvec = px - center;
       float dist = length(dvec);
-      if (dist > radius * 1.45) continue;
+      if (dist > radius * 1.55) continue;
 
       vec3 st = u_seats[i];
       float isLocked = st.x;
