@@ -1075,6 +1075,9 @@ export default function RoomsScreen({
     const isReconnecting =
       persistentSession.connectionState === SESSION_STATES.RECONNECTING;
     const reactions = persistentSession.reactions || [];
+    const activeVipEntrance =
+      reactions.find((r) => r?.kind === 'vip_entrance') || null;
+    const flyingReactions = reactions.filter((r) => r?.kind !== 'vip_entrance');
     const activeStickersByTarget = new Map();
     for (const r of reactions) {
       if (r?.kind === 'sticker' && r.targetUserId) {
@@ -1693,9 +1696,9 @@ export default function RoomsScreen({
         />
 
         {/* Ephemeral Floating Clubhouse Reactions */}
-        {reactions.length > 0 && (
+        {flyingReactions.length > 0 && (
           <div className="cr-reactions-float" aria-hidden="true">
-            {reactions.map((r) => {
+            {flyingReactions.map((r) => {
               const sUrl =
                 r.kind === 'sticker'
                   ? getRoomStickerById(r.stickerId)?.url || r.stickerUrl
@@ -1711,9 +1714,24 @@ export default function RoomsScreen({
                     @{r.username}
                     {r.targetUsername ? ` → @${r.targetUsername}` : ''}
                   </em>
-                </span>
+                </span >
               );
             })}
+          </div>
+        )}
+
+        {/* VIP 8 Room Entrance Effect (plays once when a VIP 8 member enters) */}
+        {activeVipEntrance && (
+          <div className="cr-vip-entrance-overlay" aria-hidden="true">
+            <img
+              key={activeVipEntrance.id}
+              src={`${activeVipEntrance.entranceUrl || '/vip-entrances/vip8-entrance.gif'}?play=${encodeURIComponent(activeVipEntrance.id)}`}
+              alt=""
+              className="cr-vip-entrance-gif"
+            />
+            <div className="cr-vip-entrance-banner">
+              👑 VIP {activeVipEntrance.vipLevel || 8} @{activeVipEntrance.username || 'member'} entered the room
+            </div>
           </div>
         )}
 

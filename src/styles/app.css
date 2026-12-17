@@ -17166,6 +17166,42 @@ button,
   margin-top: 10px;
 }
 
+.cr-vip-entrance-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: rgba(3, 7, 18, 0.25);
+}
+
+.cr-vip-entrance-gif {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cr-vip-entrance-banner {
+  position: absolute;
+  top: calc(max(env(safe-area-inset-top, 0px), 16px) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #1b2434 0%, #0d121d 100%);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fde68a;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+}
+
 .dia-shop-stripe-footer {
   background: #111827;
   border-radius: 18px;

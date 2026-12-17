@@ -23,10 +23,12 @@ import {
   updateVoiceCallMediaState,
 } from './callEngine';
 import {
+  fetchProfileGiftingStats,
   getCachedDiamondBalance,
   getStoredSessionToken,
   updateCachedDiamondBalance,
 } from './profileService';
+import { getProfileLevelProgress } from '../data/profileLevels';
 import { AudioRoomWebRtcClient } from '../utils/roomWebRtc';
 import { PrivateCallWebRtcClient } from '../utils/privateCallWebRtc';
 import { audioSessionNativeBridge } from '../utils/audioSessionNativeBridge';
@@ -931,7 +933,15 @@ class PersistentAudioSessionManagerImpl {
 
   _appendRoomReaction(reaction) {
     if (!reaction?.id) return;
-    const ttl = reaction.isBigGift ? 4400 : reaction.kind === 'sticker' ? 3200 : 2400;
+    if ((this.state.reactions || []).some((r) => r.id === reaction.id)) return;
+    const ttl =
+      reaction.kind === 'vip_entrance'
+        ? 5100
+        : reaction.isBigGift
+          ? 4400
+          : reaction.kind === 'sticker'
+            ? 3200
+            : 2400;
     const next = [...(this.state.reactions || []).slice(-11), reaction];
     this._setState({ reactions: next });
     setTimeout(() => {
@@ -939,6 +949,43 @@ class PersistentAudioSessionManagerImpl {
         reactions: (this.state.reactions || []).filter((r) => r.id !== reaction.id),
       });
     }, ttl);
+  }
+
+  async _announceVipEntranceIfEligible(roomId, userId, participants = []) {
+    if (!roomId || !userId || String(roomId).startsWith('creating-')) return;
+    const key = `${roomId}:${this.state.startedAtMs || 0}`;
+    if (this._announcedEntranceRoomKey === key) return;
+    this._announcedEntranceRoomKey = key;
+
+    try {
+      const me = (participants || []).find((p) => p.user_id === userId) || null;
+      let vipLevel = Number(me?.profile_level || 0) || 0;
+      if (!vipLevel) {
+        const stats = await fetchProfileGiftingStats(userId).catch(() => null);
+        if (stats) {
+          vipLevel =
+            Number(stats.profileLevel || 0) ||
+            getProfileLevelProgress(stats.giftingXp || 0).level;
+        }
+      }
+      if (vipLevel !== 8) return;
+      if (this.state.roomId !== roomId) return;
+
+      const entrance = {
+        id: `ve-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: 'vip_entrance',
+        vipLevel: 8,
+        entranceUrl: '/vip-entrances/vip8-entrance.gif',
+        userId,
+        username: me?.username || 'vip8',
+        fullName: me?.full_name || 'VIP 8 Member',
+        ts: Date.now(),
+      };
+      this._appendRoomReaction(entrance);
+      broadcastRoomReaction(roomId, entrance);
+    } catch {
+      // Non-fatal
+    }
   }
 
   sendRoomChatMessage(text, currentUser = null) {
@@ -1273,6 +1320,7 @@ class PersistentAudioSessionManagerImpl {
     });
 
     this._syncNativeNotification();
+    this._announceVipEntranceIfEligible(roomId, userId, participants);
   }
 
   async syncRoomState() {
@@ -1704,6 +1752,7 @@ class PersistentAudioSessionManagerImpl {
     this._setState({ playbackMuted: next });
     audioSessionNativeBridge.setPlaybackMuted(next).catch(() => {});
     this._syncNativeNotification();
+    this._announceVipEntranceIfEligible(roomId, userId, participants);
   }
 
   async togglePlaybackMuted() {
@@ -1720,6 +1769,7 @@ class PersistentAudioSessionManagerImpl {
       await callNativeBridge.setAudioRoute(normalized).catch(() => {});
     }
     this._syncNativeNotification();
+    this._announceVipEntranceIfEligible(roomId, userId, participants);
   }
 
   async cycleAudioRoute() {
