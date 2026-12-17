@@ -18293,10 +18293,15 @@ button,
 }
 
 .rajpanel-shell {
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  width: 100%;
   max-width: 480px;
   margin: 0 auto;
-  padding: 14px 12px 40px;
+  padding: 14px 12px 64px;
   background: #070b14;
   color: #f8fafc;
   font-family: inherit;
@@ -18548,8 +18553,6 @@ button,
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 52dvh;
-  overflow-y: auto;
 }
 
 .rajpanel-tag-row {
