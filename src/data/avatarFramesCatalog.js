@@ -1,139 +1,516 @@
+// Auto-generated 33 SVG frames catalog (all starting at 100,000+ diamonds)
 const CUSTOM_SVG_URLS = {
-  meridian: '/frames/Meridian.svg',
-  regalia: '/frames/Regalia.svg',
-  seraph: '/frames/Seraph.svg',
+  "meridian": "/frames/Meridian.svg",
+  "regalia": "/frames/Regalia.svg",
+  "seraph": "/frames/Seraph.svg",
+  "circuit": "/frames/Circuit.svg",
+  "cosmos": "/frames/Cosmos.svg",
+  "crosshair": "/frames/Crosshair.svg",
+  "eclipse": "/frames/Eclipse.svg",
+  "empress": "/frames/Empress.svg",
+  "equalizer": "/frames/Equalizer.svg",
+  "firebird": "/frames/Firebird.svg",
+  "glacier": "/frames/Glacier.svg",
+  "imperial": "/frames/Imperial.svg",
+  "inferno": "/frames/Inferno.svg",
+  "leviathan": "/frames/Leviathan.svg",
+  "marquise": "/frames/Marquise.svg",
+  "moonveil": "/frames/Moonveil.svg",
+  "nightfall": "/frames/Nightfall.svg",
+  "orchid": "/frames/Orchid.svg",
+  "paladin": "/frames/Paladin.svg",
+  "polaris": "/frames/Polaris.svg",
+  "prism": "/frames/Prism.svg",
+  "pulse": "/frames/Pulse.svg",
+  "rosette": "/frames/Rosette.svg",
+  "sakura": "/frames/Sakura.svg",
+  "sandstorm": "/frames/Sandstorm.svg",
+  "solstice": "/frames/Solstice.svg",
+  "sovereign": "/frames/Sovereign.svg",
+  "sylph": "/frames/Sylph.svg",
+  "thunder": "/frames/Thunder.svg",
+  "tidal_lotus": "/frames/Tidal-Lotus.svg",
+  "valkyrie": "/frames/Valkyrie.svg",
+  "whirlpool": "/frames/Whirlpool.svg",
+  "wildvine": "/frames/Wildvine.svg",
 };
 
 export const AVATAR_FRAMES_CATALOG = [
   {
-    id: 'meridian',
-    name: 'Meridian',
-    tier: 'MYTHIC',
-    priceDiamonds: 60000,
-    tagline: 'Celestial Meridian animated SVG frame',
-    colors: ['#38bdf8', '#818cf8', '#e0f2fe'],
-    crestSticker: '',
-    svgUrl: '/frames/Meridian.svg',
+    "id": "meridian",
+    "name": "Meridian",
+    "tier": "RARE",
+    "priceDiamonds": 100000,
+    "tagline": "Meridian animated SVG frame",
+    "colors": [
+      "#38bdf8",
+      "#818cf8",
+      "#e0f2fe"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Meridian.svg"
   },
   {
-    id: 'regalia',
-    name: 'Regalia',
-    tier: 'LEGENDARY',
-    priceDiamonds: 75000,
-    tagline: 'Royal Regalia animated SVG frame',
-    colors: ['#fbbf24', '#f59e0b', '#fef08a'],
-    crestSticker: '',
-    svgUrl: '/frames/Regalia.svg',
+    "id": "regalia",
+    "name": "Regalia",
+    "tier": "RARE",
+    "priceDiamonds": 125000,
+    "tagline": "Regalia animated SVG frame",
+    "colors": [
+      "#fbbf24",
+      "#f59e0b",
+      "#fef08a"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Regalia.svg"
   },
   {
-    id: 'seraph',
-    name: 'Seraph',
-    tier: 'MYTHIC',
-    priceDiamonds: 90000,
-    tagline: 'Radiant Seraph animated SVG frame',
-    colors: ['#f472b6', '#c084fc', '#fde047'],
-    crestSticker: '',
-    svgUrl: '/frames/Seraph.svg',
+    "id": "seraph",
+    "name": "Seraph",
+    "tier": "RARE",
+    "priceDiamonds": 150000,
+    "tagline": "Seraph animated SVG frame",
+    "colors": [
+      "#f472b6",
+      "#c084fc",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Seraph.svg"
   },
   {
-    id: 'prism_halo',
-    name: 'Prism Halo',
-    tier: 'RARE',
-    priceDiamonds: 6000,
-    tagline: 'Triple holographic prism rings & diamond glints',
-    colors: ['#38bdf8', '#c084fc', '#f472b6'],
-    crestSticker: '',
+    "id": "circuit",
+    "name": "Circuit",
+    "tier": "RARE",
+    "priceDiamonds": 175000,
+    "tagline": "Circuit animated SVG frame",
+    "colors": [
+      "#22d3ee",
+      "#3b82f6",
+      "#6366f1"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Circuit.svg"
   },
   {
-    id: 'cyber_circuit',
-    name: 'Cyber Circuit',
-    tier: 'EPIC',
-    priceDiamonds: 9000,
-    tagline: 'Counter-rotating HUD brackets & laser nodes',
-    colors: ['#00f0ff', '#6366f1', '#22d3ee'],
-    crestSticker: '',
+    "id": "cosmos",
+    "name": "Cosmos",
+    "tier": "RARE",
+    "priceDiamonds": 200000,
+    "tagline": "Cosmos animated SVG frame",
+    "colors": [
+      "#fb7185",
+      "#f43f5e",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Cosmos.svg"
   },
   {
-    id: 'lightning_surge',
-    name: 'Lightning Surge',
-    tier: 'EPIC',
-    priceDiamonds: 12000,
-    tagline: 'High-voltage plasma arc & thunderbolts',
-    colors: ['#fde047', '#38bdf8', '#2563eb'],
-    crestSticker: '/stickers/lightning.webp',
+    "id": "crosshair",
+    "name": "Crosshair",
+    "tier": "RARE",
+    "priceDiamonds": 225000,
+    "tagline": "Crosshair animated SVG frame",
+    "colors": [
+      "#34d399",
+      "#10b981",
+      "#a7f3d0"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Crosshair.svg"
   },
   {
-    id: 'solar_flare',
-    name: 'Solar Flare',
-    tier: 'EPIC',
-    priceDiamonds: 15000,
-    tagline: 'Blazing solar corona spikes & molten embers',
-    colors: ['#fb923c', '#ef4444', '#fde047'],
-    crestSticker: '/stickers/fire.webp',
+    "id": "eclipse",
+    "name": "Eclipse",
+    "tier": "RARE",
+    "priceDiamonds": 300000,
+    "tagline": "Eclipse animated SVG frame",
+    "colors": [
+      "#a855f7",
+      "#ec4899",
+      "#38bdf8"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Eclipse.svg"
   },
   {
-    id: 'neon_glitch',
-    name: 'Neon Cyber Strobe',
-    tier: 'LEGENDARY',
-    priceDiamonds: 18000,
-    tagline: 'Chromatic RGB strobe rings & neon shards',
-    colors: ['#ec4899', '#06b6d4', '#facc15'],
-    crestSticker: '',
+    "id": "empress",
+    "name": "Empress",
+    "tier": "EPIC",
+    "priceDiamonds": 325000,
+    "tagline": "Empress animated SVG frame",
+    "colors": [
+      "#fb923c",
+      "#ef4444",
+      "#facc15"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Empress.svg"
   },
   {
-    id: 'golden_laurel',
-    name: 'Champion Gold Crest',
-    tier: 'LEGENDARY',
-    priceDiamonds: 25000,
-    tagline: '24K gilded royal wings & diamond crown',
-    colors: ['#fbbf24', '#fef08a', '#d97706'],
-    crestSticker: '/stickers/crown.webp',
+    "id": "equalizer",
+    "name": "Equalizer",
+    "tier": "EPIC",
+    "priceDiamonds": 350000,
+    "tagline": "Equalizer animated SVG frame",
+    "colors": [
+      "#38bdf8",
+      "#818cf8",
+      "#e0f2fe"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Equalizer.svg"
   },
   {
-    id: 'galaxy_vortex',
-    name: 'Galaxy Vortex',
-    tier: 'MYTHIC',
-    priceDiamonds: 32000,
-    tagline: 'Cosmic spiral nebula & orbiting starfield',
-    colors: ['#818cf8', '#e879f9', '#38bdf8'],
-    crestSticker: '/stickers/sparkle-star.webp',
+    "id": "firebird",
+    "name": "Firebird",
+    "tier": "EPIC",
+    "priceDiamonds": 375000,
+    "tagline": "Firebird animated SVG frame",
+    "colors": [
+      "#fbbf24",
+      "#f59e0b",
+      "#fef08a"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Firebird.svg"
   },
   {
-    id: 'void_eclipse',
-    name: 'Void Eclipse',
-    tier: 'MYTHIC',
-    priceDiamonds: 40000,
-    tagline: 'Ultraviolet shockwave & dark matter corona',
-    colors: ['#a855f7', '#ec4899', '#312e81'],
-    crestSticker: '',
+    "id": "glacier",
+    "name": "Glacier",
+    "tier": "EPIC",
+    "priceDiamonds": 400000,
+    "tagline": "Glacier animated SVG frame",
+    "colors": [
+      "#f472b6",
+      "#c084fc",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Glacier.svg"
   },
   {
-    id: 'audio_equalizer',
-    name: 'RGB Beat Ring',
-    tier: 'VIP',
-    priceDiamonds: 50000,
-    tagline: '24-band flashing radial DJ bass visualizer',
-    colors: ['#22c55e', '#38bdf8', '#a855f7'],
-    crestSticker: '',
+    "id": "imperial",
+    "name": "Imperial",
+    "tier": "EPIC",
+    "priceDiamonds": 425000,
+    "tagline": "Imperial animated SVG frame",
+    "colors": [
+      "#22d3ee",
+      "#3b82f6",
+      "#6366f1"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Imperial.svg"
   },
   {
-    id: 'dragon_inferno',
-    name: 'Dragon Sovereign',
-    tier: 'GRANDMASTER',
-    priceDiamonds: 75000,
-    tagline: 'Imperial crimson-gold dragon horns & flame aura',
-    colors: ['#ef4444', '#facc15', '#fb923c'],
-    crestSticker: '/stickers/dragon.webp',
+    "id": "inferno",
+    "name": "Inferno",
+    "tier": "EPIC",
+    "priceDiamonds": 500000,
+    "tagline": "Inferno animated SVG frame",
+    "colors": [
+      "#fb7185",
+      "#f43f5e",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Inferno.svg"
   },
+  {
+    "id": "leviathan",
+    "name": "Leviathan",
+    "tier": "EPIC",
+    "priceDiamonds": 525000,
+    "tagline": "Leviathan animated SVG frame",
+    "colors": [
+      "#34d399",
+      "#10b981",
+      "#a7f3d0"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Leviathan.svg"
+  },
+  {
+    "id": "marquise",
+    "name": "Marquise",
+    "tier": "LEGENDARY",
+    "priceDiamonds": 550000,
+    "tagline": "Marquise animated SVG frame",
+    "colors": [
+      "#a855f7",
+      "#ec4899",
+      "#38bdf8"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Marquise.svg"
+  },
+  {
+    "id": "moonveil",
+    "name": "Moonveil",
+    "tier": "LEGENDARY",
+    "priceDiamonds": 575000,
+    "tagline": "Moonveil animated SVG frame",
+    "colors": [
+      "#fb923c",
+      "#ef4444",
+      "#facc15"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Moonveil.svg"
+  },
+  {
+    "id": "nightfall",
+    "name": "Nightfall",
+    "tier": "LEGENDARY",
+    "priceDiamonds": 600000,
+    "tagline": "Nightfall animated SVG frame",
+    "colors": [
+      "#38bdf8",
+      "#818cf8",
+      "#e0f2fe"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Nightfall.svg"
+  },
+  {
+    "id": "orchid",
+    "name": "Orchid",
+    "tier": "LEGENDARY",
+    "priceDiamonds": 625000,
+    "tagline": "Orchid animated SVG frame",
+    "colors": [
+      "#fbbf24",
+      "#f59e0b",
+      "#fef08a"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Orchid.svg"
+  },
+  {
+    "id": "paladin",
+    "name": "Paladin",
+    "tier": "LEGENDARY",
+    "priceDiamonds": 700000,
+    "tagline": "Paladin animated SVG frame",
+    "colors": [
+      "#f472b6",
+      "#c084fc",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Paladin.svg"
+  },
+  {
+    "id": "polaris",
+    "name": "Polaris",
+    "tier": "LEGENDARY",
+    "priceDiamonds": 725000,
+    "tagline": "Polaris animated SVG frame",
+    "colors": [
+      "#22d3ee",
+      "#3b82f6",
+      "#6366f1"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Polaris.svg"
+  },
+  {
+    "id": "prism",
+    "name": "Prism",
+    "tier": "MYTHIC",
+    "priceDiamonds": 750000,
+    "tagline": "Prism animated SVG frame",
+    "colors": [
+      "#fb7185",
+      "#f43f5e",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Prism.svg"
+  },
+  {
+    "id": "pulse",
+    "name": "Pulse",
+    "tier": "MYTHIC",
+    "priceDiamonds": 775000,
+    "tagline": "Pulse animated SVG frame",
+    "colors": [
+      "#34d399",
+      "#10b981",
+      "#a7f3d0"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Pulse.svg"
+  },
+  {
+    "id": "rosette",
+    "name": "Rosette",
+    "tier": "MYTHIC",
+    "priceDiamonds": 800000,
+    "tagline": "Rosette animated SVG frame",
+    "colors": [
+      "#a855f7",
+      "#ec4899",
+      "#38bdf8"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Rosette.svg"
+  },
+  {
+    "id": "sakura",
+    "name": "Sakura",
+    "tier": "MYTHIC",
+    "priceDiamonds": 825000,
+    "tagline": "Sakura animated SVG frame",
+    "colors": [
+      "#fb923c",
+      "#ef4444",
+      "#facc15"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Sakura.svg"
+  },
+  {
+    "id": "sandstorm",
+    "name": "Sandstorm",
+    "tier": "MYTHIC",
+    "priceDiamonds": 900000,
+    "tagline": "Sandstorm animated SVG frame",
+    "colors": [
+      "#38bdf8",
+      "#818cf8",
+      "#e0f2fe"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Sandstorm.svg"
+  },
+  {
+    "id": "solstice",
+    "name": "Solstice",
+    "tier": "MYTHIC",
+    "priceDiamonds": 925000,
+    "tagline": "Solstice animated SVG frame",
+    "colors": [
+      "#fbbf24",
+      "#f59e0b",
+      "#fef08a"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Solstice.svg"
+  },
+  {
+    "id": "sovereign",
+    "name": "Sovereign",
+    "tier": "MYTHIC",
+    "priceDiamonds": 950000,
+    "tagline": "Sovereign animated SVG frame",
+    "colors": [
+      "#f472b6",
+      "#c084fc",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Sovereign.svg"
+  },
+  {
+    "id": "sylph",
+    "name": "Sylph",
+    "tier": "GRANDMASTER",
+    "priceDiamonds": 975000,
+    "tagline": "Sylph animated SVG frame",
+    "colors": [
+      "#22d3ee",
+      "#3b82f6",
+      "#6366f1"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Sylph.svg"
+  },
+  {
+    "id": "thunder",
+    "name": "Thunder",
+    "tier": "GRANDMASTER",
+    "priceDiamonds": 1000000,
+    "tagline": "Thunder animated SVG frame",
+    "colors": [
+      "#fb7185",
+      "#f43f5e",
+      "#fde047"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Thunder.svg"
+  },
+  {
+    "id": "tidal_lotus",
+    "name": "Tidal Lotus",
+    "tier": "GRANDMASTER",
+    "priceDiamonds": 1025000,
+    "tagline": "Tidal Lotus animated SVG frame",
+    "colors": [
+      "#34d399",
+      "#10b981",
+      "#a7f3d0"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Tidal-Lotus.svg"
+  },
+  {
+    "id": "valkyrie",
+    "name": "Valkyrie",
+    "tier": "GRANDMASTER",
+    "priceDiamonds": 1100000,
+    "tagline": "Valkyrie animated SVG frame",
+    "colors": [
+      "#a855f7",
+      "#ec4899",
+      "#38bdf8"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Valkyrie.svg"
+  },
+  {
+    "id": "whirlpool",
+    "name": "Whirlpool",
+    "tier": "GRANDMASTER",
+    "priceDiamonds": 1125000,
+    "tagline": "Whirlpool animated SVG frame",
+    "colors": [
+      "#fb923c",
+      "#ef4444",
+      "#facc15"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Whirlpool.svg"
+  },
+  {
+    "id": "wildvine",
+    "name": "Wildvine",
+    "tier": "GRANDMASTER",
+    "priceDiamonds": 1150000,
+    "tagline": "Wildvine animated SVG frame",
+    "colors": [
+      "#38bdf8",
+      "#818cf8",
+      "#e0f2fe"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Wildvine.svg"
+  }
 ];
 
 export function applyLiveFramesCatalog(liveFrames = []) {
   if (!Array.isArray(liveFrames) || liveFrames.length === 0) return;
-  const enriched = liveFrames.map((f) => ({
-    ...f,
-    svgUrl: f.svgUrl || CUSTOM_SVG_URLS[String(f.id || '').toLowerCase()] || '',
-  }));
-  AVATAR_FRAMES_CATALOG.splice(0, AVATAR_FRAMES_CATALOG.length, ...enriched);
+  const enriched = liveFrames
+    .filter((f) => CUSTOM_SVG_URLS[String(f.id || '').toLowerCase()])
+    .map((f) => ({
+      ...f,
+      svgUrl: CUSTOM_SVG_URLS[String(f.id || '').toLowerCase()],
+    }));
+  if (enriched.length > 0) {
+    AVATAR_FRAMES_CATALOG.splice(0, AVATAR_FRAMES_CATALOG.length, ...enriched);
+  }
 }
 
 export function getAvatarFrameById(frameId) {
