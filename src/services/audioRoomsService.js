@@ -1,4 +1,4 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured, resolveAwsEndpointUrl, supabase } from '../lib/supabase';
 import {
   fetchRedisEndpoint,
   getCachedValue,
@@ -331,4 +331,78 @@ export async function getMyAudioRoomNotifications() {
   });
   if (error || !Array.isArray(data)) return [];
   return data;
+}
+
+export async function updateAudioRoomAppearance(roomId, { theme = null, background_url = null } = {}) {
+  const token = requireSession();
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'room_appearance',
+    roomId,
+    ...(theme !== null ? { theme } : {}),
+    ...(background_url !== null ? { background_url } : {}),
+  }).catch(() => {});
+
+  const { data, error } = await supabase.rpc('update_audio_room_appearance', {
+    p_session_token: token,
+    p_room_id: roomId,
+    p_theme: theme,
+    p_background_url: background_url,
+  });
+  if (error) throw new Error(error.message || 'UPDATE_ROOM_APPEARANCE_FAILED');
+  return data;
+}
+
+export async function uploadRoomBackgroundImage(file, actorId = 'roomhost') {
+  if (!file || !String(file.type || '').startsWith('image/')) {
+    throw new Error('Please choose a valid image file.');
+  }
+  const safeActor = String(actorId || 'roomhost').replace(/[^a-zA-Z0-9_-]/g, '') || 'roomhost';
+  const ext = (file.name?.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+
+  // 1. Prefer direct Cloudflare R2 presigned PUT upload
+  try {
+    const presignRes = await fetch(resolveAwsEndpointUrl('/api/overs-upload'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: `roombg-${Date.now()}.${ext}`,
+        contentType: file.type || 'image/jpeg',
+        actorId: safeActor,
+      }),
+    });
+    if (presignRes.ok) {
+      const presign = await presignRes.json().catch(() => null);
+      if (presign?.ok && presign.uploadUrl && presign.publicUrl) {
+        const putRes = await fetch(presign.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': file.type || 'application/octet-stream' },
+          body: file,
+        });
+        if (putRes.ok) {
+          return { publicUrl: presign.publicUrl, storage: 'r2' };
+        }
+      }
+    }
+  } catch {
+    // Fall back to direct AWS media endpoint below
+  }
+
+  // 2. Fallback to AWS server /api/storage/overs
+  const uploadRes = await fetch(resolveAwsEndpointUrl('/api/storage/overs'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-file-ext': ext,
+      'x-actor-id': safeActor,
+    },
+    body: file,
+  });
+  if (!uploadRes.ok) {
+    throw new Error('Could not upload room background image.');
+  }
+  const upJson = await uploadRes.json().catch(() => null);
+  if (!upJson?.ok || !upJson.publicUrl) {
+    throw new Error('Upload failed.');
+  }
+  return { publicUrl: upJson.publicUrl, storage: upJson.storage || 'aws' };
 }

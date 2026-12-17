@@ -739,6 +739,13 @@ class PersistentAudioSessionManagerImpl {
         this._appendRoomReaction(ev.reaction);
         return;
       }
+      if (ev?.type === 'room_appearance') {
+        this.applyOptimisticRoomAppearance({
+          ...(ev.theme !== undefined ? { theme: ev.theme } : {}),
+          ...(ev.background_url !== undefined ? { background_url: ev.background_url } : {}),
+        });
+        return;
+      }
       if (ev?.type === 'room_ended') {
         this.onToast?.('This room has ended.');
         this._finalizeRoomLocalCleanup();
@@ -849,6 +856,33 @@ class PersistentAudioSessionManagerImpl {
         };
     this._appendRoomReaction(reaction);
     broadcastRoomReaction(roomId, reaction);
+  }
+
+  applyOptimisticRoomAppearance(patch = {}) {
+    if (!this.state.roomData?.room) return;
+    const prevRoom = this.state.roomData.room;
+    const nextRoom = {
+      ...prevRoom,
+      ...(patch.theme !== undefined && patch.theme !== null ? { theme: patch.theme } : {}),
+      ...(patch.background_url !== undefined && patch.background_url !== null
+        ? { background_url: patch.background_url }
+        : {}),
+    };
+    const nextRoomData = {
+      ...this.state.roomData,
+      room: nextRoom,
+    };
+    this._lastRoomSig = JSON.stringify({
+      myRole: this.state.myRole || 'listener',
+      participants: (this.state.participants || []).map((p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}`),
+      jr: (nextRoomData.join_requests || []).map((j) => j.id),
+      sr: (nextRoomData.speaker_requests || []).map((s) => s.id),
+      msr: nextRoomData.my_speaker_request?.id || '',
+      msrSt: nextRoomData.my_speaker_request?.status || '',
+      theme: nextRoom.theme || 'obsidian-ink',
+      bg: nextRoom.background_url || '',
+    });
+    this._setState({ roomData: nextRoomData });
   }
 
   applyOptimisticModeration(targetUserId, action) {
@@ -963,6 +997,8 @@ class PersistentAudioSessionManagerImpl {
       sr: (initialData?.speaker_requests || []).map((s) => s.id),
       msr: initialData?.my_speaker_request?.id || '',
       msrSt: initialData?.my_speaker_request?.status || '',
+      theme: room.theme || 'obsidian-ink',
+      bg: room.background_url || '',
     });
 
     this._setState({
@@ -1042,6 +1078,8 @@ class PersistentAudioSessionManagerImpl {
         sr: (data.speaker_requests || []).map((s) => s.id),
         msr: data.my_speaker_request?.id || '',
         msrSt: data.my_speaker_request?.status || '',
+        theme: data.room.theme || 'obsidian-ink',
+        bg: data.room.background_url || '',
       });
       if (nextSig === this._lastRoomSig && prevRole === nextRole) {
         return;

@@ -2,6 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BottomNav from './BottomNav';
 import RoomEmojiDrawer from './RoomEmojiDrawer';
 import { getRoomStickerById } from '../data/roomStickers';
+import {
+  buildRoomThemeVars,
+  DEFAULT_ROOM_THEME_ID,
+  getRoomBackgroundByUrl,
+  getRoomThemeById,
+  ROOM_BACKGROUNDS,
+  ROOM_THEMES,
+} from '../data/roomAppearance';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import ParticipantProfileDrawer from './ParticipantProfileDrawer';
 import PrivateCallScreen from './PrivateCallScreen';
@@ -24,6 +32,8 @@ import {
   searchAudioRooms,
   subscribeRoomsLobbyEvents,
   subscribeUserRoomNotifications,
+  updateAudioRoomAppearance,
+  uploadRoomBackgroundImage,
 } from '../services/audioRoomsService';
 import {
   persistentAudioSessionManager,
@@ -99,6 +109,9 @@ export default function RoomsScreen({
   const [roomChatOpen, setRoomChatOpen] = useState(false);
   const [emojiDrawerOpen, setEmojiDrawerOpen] = useState(false);
   const [roomDockDrawerOpen, setRoomDockDrawerOpen] = useState(false);
+  const [appearanceTab, setAppearanceTab] = useState('backgrounds');
+  const [uploadingRoomBg, setUploadingRoomBg] = useState(false);
+  const bgUploadInputRef = useRef(null);
   const [roomChatDraft, setRoomChatDraft] = useState('');
   const [lastReadChatCount, setLastReadChatCount] = useState(0);
   const [profileDrawerUserId, setProfileDrawerUserId] = useState(null);
@@ -595,6 +608,49 @@ export default function RoomsScreen({
     });
   };
 
+  const handleUpdateRoomAppearance = async ({ theme = null, background_url = null }) => {
+    if (!liveRoomId || !liveState?.room) return;
+    const role = liveState.my_role || 'listener';
+    if (role !== 'host' && role !== 'admin') {
+      showToast('Only host and admins can change background or theme.');
+      return;
+    }
+    const prevTheme = liveState.room.theme || DEFAULT_ROOM_THEME_ID;
+    const prevBg = liveState.room.background_url || '';
+    triggerLightHaptic();
+    persistentAudioSessionManager.applyOptimisticRoomAppearance({ theme, background_url });
+    try {
+      await updateAudioRoomAppearance(liveRoomId, { theme, background_url });
+    } catch (err) {
+      persistentAudioSessionManager.applyOptimisticRoomAppearance({
+        theme: prevTheme,
+        background_url: prevBg,
+      });
+      showToast(err?.message || 'Could not update room appearance.');
+    }
+  };
+
+  const handleCustomRoomBgUpload = async (event) => {
+    const file = event.target?.files?.[0];
+    if (event.target) event.target.value = '';
+    if (!file || !liveRoomId || !liveState?.room) return;
+    const role = liveState.my_role || 'listener';
+    if (role !== 'host' && role !== 'admin') {
+      showToast('Only host and admins can add a background.');
+      return;
+    }
+    setUploadingRoomBg(true);
+    try {
+      const { publicUrl } = await uploadRoomBackgroundImage(file, currentUser?.id);
+      await handleUpdateRoomAppearance({ background_url: publicUrl });
+      showToast('Room background updated.');
+    } catch (err) {
+      showToast(err?.message || 'Could not upload background image.');
+    } finally {
+      setUploadingRoomBg(false);
+    }
+  };
+
   const handleCallEnded = useCallback(
     (originRoomId) => {
       setCallMinimized(false);
@@ -673,8 +729,24 @@ export default function RoomsScreen({
       }
     }
 
+    const activeThemeId = room.theme || DEFAULT_ROOM_THEME_ID;
+    const activeTheme = getRoomThemeById(activeThemeId);
+    const activeBackgroundUrl = String(room.background_url || '').trim();
+    const activeBackgroundMeta = getRoomBackgroundByUrl(activeBackgroundUrl);
+    const roomThemeVars = buildRoomThemeVars(activeThemeId, Boolean(activeBackgroundUrl));
+
     return (
-      <div ref={crScreenRef} className="cr-screen">
+      <div
+        ref={crScreenRef}
+        className={`cr-screen ${activeBackgroundUrl ? 'has-room-bg' : ''} ${activeTheme.isLight ? 'is-light-theme' : ''}`}
+        style={roomThemeVars}
+      >
+        {activeBackgroundUrl && (
+          <div className="cr-room-bg-layer" aria-hidden="true">
+            <img src={activeBackgroundUrl} alt="" className="cr-room-bg-img" />
+            <div className="cr-room-bg-scrim" />
+          </div>
+        )}
         <header className="cr-topbar">
           <button
             type="button"
@@ -1288,7 +1360,7 @@ export default function RoomsScreen({
           </div>
         </div>
 
-        {/* Pulled-Up Room Controls, Chat & Emojis Drawer */}
+        {/* Pulled-Up Room Controls, Themes & 9:16 Backgrounds Drawer */}
         {roomDockDrawerOpen && (
           <div
             className="cr-chat-backdrop"
@@ -1299,12 +1371,17 @@ export default function RoomsScreen({
               className="cr-dock-drawer-sheet"
               onClick={(e) => e.stopPropagation()}
               onTouchStart={(e) => {
-                dockSheetDragStartYRef.current = e.touches?.[0]?.clientY ?? null;
+                const el = e.currentTarget;
+                if (el.scrollTop <= 2) {
+                  dockSheetDragStartYRef.current = e.touches?.[0]?.clientY ?? null;
+                } else {
+                  dockSheetDragStartYRef.current = null;
+                }
               }}
               onTouchMove={(e) => {
                 if (dockSheetDragStartYRef.current === null) return;
                 const y = e.touches?.[0]?.clientY;
-                if (y !== undefined && y - dockSheetDragStartYRef.current > 52) {
+                if (y !== undefined && y - dockSheetDragStartYRef.current > 64) {
                   dockSheetDragStartYRef.current = null;
                   setRoomDockDrawerOpen(false);
                 }
@@ -1405,6 +1482,148 @@ export default function RoomsScreen({
                   <strong>Room #{room.room_code}</strong>
                   <span>Tap to copy invite code</span>
                 </button>
+              </div>
+
+              <div className="cr-appearance-section">
+                <div className="cr-appearance-head">
+                  <span className="cr-appearance-title">Room Look</span>
+                  {isMod && (
+                    <div className="cr-appearance-tabs" role="tablist" aria-label="Room appearance mode">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={appearanceTab === 'backgrounds'}
+                        className={`cr-appearance-tab ${appearanceTab === 'backgrounds' ? 'is-active' : ''}`}
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setAppearanceTab('backgrounds');
+                        }}
+                      >
+                        Backgrounds (8)
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={appearanceTab === 'themes'}
+                        className={`cr-appearance-tab ${appearanceTab === 'themes' ? 'is-active' : ''}`}
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setAppearanceTab('themes');
+                        }}
+                      >
+                        Themes (8)
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {isMod ? (
+                  appearanceTab === 'backgrounds' ? (
+                    <>
+                      <input
+                        ref={bgUploadInputRef}
+                        type="file"
+                        accept="image/*"
+                        hidden
+                        onChange={handleCustomRoomBgUpload}
+                      />
+                      <div className="cr-bg-picker-grid">
+                        <button
+                          type="button"
+                          className={`cr-bg-tile is-none ${!activeBackgroundUrl ? 'is-selected' : ''}`}
+                          onClick={() => handleUpdateRoomAppearance({ background_url: '' })}
+                        >
+                          {!activeBackgroundUrl && <span className="cr-bg-check-pill">✓</span>}
+                          <span aria-hidden="true" style={{ fontSize: 18, fontWeight: 700 }}>∅</span>
+                          <span className="cr-bg-tile-label">Default</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="cr-bg-tile is-upload"
+                          disabled={uploadingRoomBg}
+                          onClick={() => {
+                            triggerLightHaptic();
+                            bgUploadInputRef.current?.click();
+                          }}
+                        >
+                          <span aria-hidden="true" style={{ fontSize: 20, fontWeight: 700 }}>
+                            {uploadingRoomBg ? '…' : '+'}
+                          </span>
+                          <span className="cr-bg-tile-label">
+                            {uploadingRoomBg ? 'Uploading' : 'Add Photo'}
+                          </span>
+                        </button>
+
+                        {ROOM_BACKGROUNDS.map((bg) => {
+                          const isSelected = activeBackgroundUrl === bg.url;
+                          return (
+                            <button
+                              key={bg.id}
+                              type="button"
+                              className={`cr-bg-tile ${isSelected ? 'is-selected' : ''}`}
+                              style={{ background: bg.swatch }}
+                              onClick={() => handleUpdateRoomAppearance({ background_url: bg.url })}
+                            >
+                              <img
+                                src={bg.url}
+                                alt={bg.label}
+                                loading="lazy"
+                                className="cr-bg-thumb-img"
+                              />
+                              {isSelected && <span className="cr-bg-check-pill">✓</span>}
+                              <span className="cr-bg-tile-label">{bg.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="cr-theme-picker-grid">
+                      {ROOM_THEMES.map((t) => {
+                        const isSelected = activeThemeId === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className={`cr-theme-tile ${isSelected ? 'is-selected' : ''}`}
+                            style={{ background: t.canvas, color: t.text }}
+                            onClick={() => handleUpdateRoomAppearance({ theme: t.id })}
+                          >
+                            <div className="cr-theme-tile-top">
+                              <div className="cr-theme-swatches" aria-hidden="true">
+                                <span className="cr-theme-swatch-dot" style={{ background: t.surface }} />
+                                <span className="cr-theme-swatch-dot" style={{ background: t.pillBg }} />
+                                <span className="cr-theme-swatch-dot" style={{ background: t.accent }} />
+                              </div>
+                              {isSelected && (
+                                <span
+                                  className="cr-theme-active-pill"
+                                  style={{ background: t.accent, color: t.accentText }}
+                                >
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <span className="cr-theme-tile-name">{t.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="cr-appearance-readonly">
+                    <strong>
+                      {activeTheme.label} ·{' '}
+                      {activeBackgroundMeta
+                        ? activeBackgroundMeta.label
+                        : activeBackgroundUrl
+                          ? 'Custom Background'
+                          : 'Solid Canvas'}
+                    </strong>
+                    <span>Only the host and admins can change or add backgrounds and themes.</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
