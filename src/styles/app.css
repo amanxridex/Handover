@@ -3015,21 +3015,23 @@ body,
   right: 0;
   bottom: 0;
   width: 100%;
-  padding: 8px 24px max(env(safe-area-inset-bottom, 0px), 16px);
+  padding: 0;
+  margin: 0;
   pointer-events: none;
   z-index: 10;
 }
 
 .feed-bottom-nav {
   pointer-events: auto;
-  height: 60px;
-  border-radius: 9999px;
-  background: #000000;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
-  padding: 0 14px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 60px;
+  height: auto;
+  border-radius: 18px 18px 0 0;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 -8px 28px rgba(2, 6, 23, 0.55);
+  padding: 8px 10px max(env(safe-area-inset-bottom, 0px), 10px);
 }
 
 .feed-nav-item .nav-label {
@@ -3425,14 +3427,15 @@ body,
 
 .chat-bottom-nav {
   pointer-events: auto;
-  height: 60px;
-  border-radius: 9999px;
-  background: #000000;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
-  padding: 0 14px;
+  width: 100%;
+  max-width: 100%;
+  min-height: 60px;
+  height: auto;
+  border-radius: 18px 18px 0 0;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 -8px 28px rgba(2, 6, 23, 0.55);
+  padding: 8px 10px max(env(safe-area-inset-bottom, 0px), 10px);
 }
 
 /* Conversation Thread View (Warm Amber-Orange Surface + Black Dock) */
