@@ -180,6 +180,8 @@ export async function fetchAdminDashboardData({
         p.instagram_handle,
         p.onboarding_completed,
         p.created_at,
+        coalesce(p.diamonds, 5000)::int AS diamonds,
+        coalesce(p.profile_level, 1)::int AS profile_level,
         (p.avatar_url IS NOT NULL AND length(p.avatar_url) > 0) AS has_avatar,
         coalesce((SELECT count(*) FROM public.follows f WHERE f.following_id = p.id), 0)::int AS followers_count,
         coalesce((SELECT count(*) FROM public.follows f WHERE f.follower_id = p.id), 0)::int AS following_count,
@@ -587,6 +589,78 @@ export async function executeAdminAction({
       'handover:rooms:public:v1'
     );
     return { ok: true, action, deleted };
+  }
+
+  if (action === 'grant_diamonds') {
+    const userId = String(body?.userId || '').trim();
+    if (!UUID_RE.test(userId)) {
+      throw new Error('INVALID_USER_ID');
+    }
+    const amount = Math.floor(Number(body?.amount) || 0);
+    if (!Number.isFinite(amount) || amount < 1 || amount > 10000000) {
+      throw new Error('INVALID_DIAMOND_AMOUNT');
+    }
+
+    const client = await pgPool.connect();
+    let updated = null;
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('handover.trusted_rpc', '1', true)`);
+      const { rows } = await client.query(
+        `UPDATE public.profiles
+         SET diamonds = coalesce(diamonds, 0) + $2
+         WHERE id = $1
+         RETURNING id, username, full_name, diamonds`,
+        [userId, amount]
+      );
+      updated = rows[0] || null;
+      if (!updated) {
+        await client.query('ROLLBACK');
+        throw new Error('USER_NOT_FOUND');
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // Ignore rollback error
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    const cleanUsername = String(updated.username || '').trim().toLowerCase();
+    const keysToDelete = [
+      `handover:profile:overview:v3:${userId}`,
+      ...(cleanUsername
+        ? [
+            `handover:profile:overview:v3:${cleanUsername}`,
+            `handover:profile:public:v2:${cleanUsername}`,
+          ]
+        : []),
+    ];
+    await redisDeleteKeys(...keysToDelete);
+
+    const nextDiamonds = Number(updated.diamonds) || 0;
+    signaling?.publishEvent?.(`notif:${userId}`, 'new_notification', {
+      type: 'diamond_topup',
+      userId,
+      diamonds: nextDiamonds,
+      added: amount,
+      actorName: 'Handover Admin',
+      ts: Date.now(),
+    });
+
+    return {
+      ok: true,
+      action,
+      userId,
+      username: updated.username || '',
+      fullName: updated.full_name || '',
+      diamonds: nextDiamonds,
+      added: amount,
+    };
   }
 
   throw new Error('UNSUPPORTED_ADMIN_ACTION');

@@ -631,6 +631,25 @@ export default function App() {
       `notif:${profileId}`,
       'new_notification',
       (payload) => {
+        if (payload?.type === 'diamond_topup' && Number.isFinite(Number(payload.diamonds))) {
+          const nextBal = Math.max(0, Math.floor(Number(payload.diamonds)));
+          const addedAmt = Math.max(0, Math.floor(Number(payload.added) || 0));
+          updateCachedDiamondBalance(nextBal);
+          setMyDiamonds(nextBal);
+          invalidateCachePrefix('profile:overview:');
+          invalidateCachePrefix('profile:public:');
+          if (addedAmt > 0) {
+            dispatchIncomingAlert({
+              id: `dia-topup-${payload.ts || Date.now()}`,
+              type: 'diamond_topup',
+              actor: 'Handover',
+              text: `+${addedAmt.toLocaleString('en-US')} 💎 credited to your wallet!`,
+              avatar: '',
+              ts: payload.ts || Date.now(),
+            });
+          }
+          return;
+        }
         if (payload?.type && (payload?.actorName || payload?.actorId)) {
           const rtTag = `rt-${payload.type}-${payload.postId || payload.actorId || Date.now()}`;
           if (!seenNotifIdsRef.current.has(rtTag)) {

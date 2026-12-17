@@ -158,6 +158,8 @@ export default function AdminDashboard() {
   const [toastMsg, setToastMsg] = useState('');
   const [confirmEndAll, setConfirmEndAll] = useState(false);
   const [contentView, setContentView] = useState('posts');
+  const [topupUser, setTopupUser] = useState(null);
+  const [topupAmount, setTopupAmount] = useState('50000');
   const [data, setData] = useState(null);
 
   const showToast = useCallback((msg) => {
@@ -768,9 +770,11 @@ export default function AdminDashboard() {
                     <th>Role</th>
                     <th>Company / Sector</th>
                     <th>Phone</th>
+                    <th>Diamonds</th>
                     <th>Activity</th>
                     <th>Device</th>
                     <th>Joined</th>
+                    <th>Top-Up</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -813,6 +817,9 @@ export default function AdminDashboard() {
                         <div style={{ color: '#94a3b8', fontSize: 11.5 }}>{u.sector || ''}</div>
                       </td>
                       <td>{u.phone || '—'}</td>
+                      <td style={{ whiteSpace: 'nowrap', fontWeight: 700, color: '#38bdf8' }}>
+                        💎 {fmtInt(u.diamonds ?? 0)}
+                      </td>
                       <td>
                         <span style={{ whiteSpace: 'nowrap' }}>
                           {u.posts_count}p · {u.overs_count}o · {u.followers_count}f
@@ -828,6 +835,18 @@ export default function AdminDashboard() {
                         )}
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(u.created_at)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="adminy-btn is-primary"
+                          onClick={() => {
+                            setTopupUser(u);
+                            setTopupAmount('50000');
+                          }}
+                        >
+                          + 💎
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1361,6 +1380,96 @@ export default function AdminDashboard() {
           </section>
         )}
       </div>
+
+      {topupUser && (
+        <div
+          className="adminy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin Diamond Top-Up"
+          onClick={() => {
+            if (busyAction !== 'grant_diamonds') setTopupUser(null);
+          }}
+        >
+          <div className="adminy-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="adminy-card-head">
+              <div>
+                <h2 style={{ margin: 0, fontSize: 17, color: '#fff' }}>
+                  Credit Diamonds to @{topupUser.username || topupUser.full_name}
+                </h2>
+                <p style={{ margin: '4px 0 0', fontSize: 12.5, color: '#94a3b8' }}>
+                  Current balance: <strong style={{ color: '#38bdf8' }}>💎 {fmtInt(topupUser.diamonds ?? 0)}</strong> · Updates user in real time
+                </p>
+              </div>
+              <button
+                type="button"
+                className="adminy-btn"
+                onClick={() => setTopupUser(null)}
+                disabled={busyAction === 'grant_diamonds'}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="adminy-preset-row">
+              {[1000, 10000, 50000, 100000, 500000].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  className={`adminy-chip ${Number(topupAmount) === amt ? 'active' : ''}`}
+                  onClick={() => setTopupAmount(String(amt))}
+                >
+                  +{fmtInt(amt)} 💎
+                </button>
+              ))}
+            </div>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span className="adminy-label">Custom Diamond Amount</span>
+              <input
+                type="number"
+                min="1"
+                max="10000000"
+                step="1"
+                className="adminy-lock-input"
+                value={topupAmount}
+                onChange={(e) => setTopupAmount(e.target.value)}
+                placeholder="Enter diamonds (e.g. 50000)"
+              />
+            </label>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <button
+                type="button"
+                className="adminy-btn"
+                onClick={() => setTopupUser(null)}
+                disabled={busyAction === 'grant_diamonds'}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="adminy-btn is-primary"
+                disabled={busyAction === 'grant_diamonds' || !(Number(topupAmount) >= 1)}
+                onClick={async () => {
+                  const amt = Math.floor(Number(topupAmount) || 0);
+                  if (amt < 1) return;
+                  const target = topupUser;
+                  await runAction(
+                    { action: 'grant_diamonds', userId: target.id, amount: amt },
+                    `Credited +${fmtInt(amt)} 💎 to @${target.username || target.full_name} (realtime push sent)`
+                  );
+                  setTopupUser(null);
+                }}
+              >
+                {busyAction === 'grant_diamonds'
+                  ? 'Crediting...'
+                  : `Credit +${fmtInt(Math.max(0, Math.floor(Number(topupAmount) || 0)))} 💎`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toastMsg && (
         <div className="adminy-toast" role="status">

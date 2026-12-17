@@ -131,6 +131,12 @@ class PersistentAudioSessionManagerImpl {
           );
         }
       });
+      window.addEventListener('handover-diamonds-updated', (e) => {
+        const nextDia = Number(e?.detail?.diamonds ?? e?.detail);
+        if (Number.isFinite(nextDia) && this.state.myDiamonds !== nextDia) {
+          this._setState({ myDiamonds: Math.max(0, Math.floor(nextDia)) });
+        }
+      });
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {

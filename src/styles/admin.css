@@ -603,3 +603,33 @@
   font-size: 14px;
   margin-top: 4px;
 }
+
+.adminy-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(2, 6, 23, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.adminy-modal-card {
+  width: 100%;
+  max-width: 440px;
+  border-radius: 18px;
+  background: #0f172a;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.adminy-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
