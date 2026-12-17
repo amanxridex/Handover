@@ -7,10 +7,13 @@ import { checkAndApplyAppUpdate } from './utils/appUpdater';
 import { initNativeShell, isNativePlatform } from './utils/nativeBridge';
 
 const AdminDashboard = React.lazy(() => import('./components/AdminDashboard'));
+const RajTagPanel = React.lazy(() => import('./components/RajTagPanel'));
 const isAdminRoute =
   typeof window !== 'undefined' && /^\/adminyash(?:\/|$)/i.test(window.location.pathname || '');
+const isRajPanelRoute =
+  typeof window !== 'undefined' && /^\/rajpanel(?:\/|$)/i.test(window.location.pathname || '');
 
-if (!isAdminRoute) {
+if (!isAdminRoute && !isRajPanelRoute) {
   initNativeShell();
 }
 
@@ -108,7 +111,17 @@ if (!isAdminRoute && 'serviceWorker' in navigator && import.meta.env.PROD && !is
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ErrorBoundary>
-      {isAdminRoute ? (
+      {isRajPanelRoute ? (
+        <Suspense
+          fallback={
+            <div style={{ minHeight: '100%', background: '#070a12', color: '#e2e8f0', padding: 24, fontFamily: 'sans-serif' }}>
+              Loading RajPanel...
+            </div>
+          }
+        >
+          <RajTagPanel />
+        </Suspense>
+      ) : isAdminRoute ? (
         <Suspense
           fallback={
             <div style={{ minHeight: '100%', background: '#070a12', color: '#e2e8f0', padding: 24, fontFamily: 'sans-serif' }}>

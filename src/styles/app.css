@@ -18199,6 +18199,411 @@ button,
 }
 
 /* =====================================================================
+   PROFILE TAGS SHOWCASE & /RAJPANEL CHROME MOBILE ADMIN
+   ===================================================================== */
+.profile-ref-tags-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.profile-ref-tag-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  transition: transform 0.14s ease;
+}
+
+.profile-ref-tag-btn:active {
+  transform: scale(0.95);
+}
+
+.profile-ref-tag-svg {
+  height: 26px;
+  width: auto;
+  display: block;
+}
+
+.profile-tag-modal-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 8px 0 4px;
+}
+
+.profile-tag-modal-svg {
+  height: 38px;
+  width: auto;
+}
+
+.profile-tag-modal-body h3 {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.profile-tag-modal-cat {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.profile-tag-modal-req {
+  margin: 0;
+  font-size: 13px;
+  color: #cbd5e1;
+}
+
+.profile-tag-modal-exp {
+  font-size: 11.5px;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+
+.rajpanel-shell {
+  min-height: 100dvh;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 14px 12px 40px;
+  background: #070b14;
+  color: #f8fafc;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rajpanel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rajpanel-header h1,
+.rajpanel-login h1 {
+  margin: 4px 0 0;
+  font-size: 19px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.rajpanel-badge {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.28);
+  color: #93c5fd;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.rajpanel-logout {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+  padding: 6px 12px;
+  background: #111827;
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rajpanel-card {
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 18px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.rajpanel-login input,
+.rajpanel-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: #070b14;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.rajpanel-login button {
+  height: 44px;
+  border: none;
+  border-radius: 12px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.rajpanel-err {
+  color: #f87171;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.rajpanel-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.rajpanel-muted {
+  font-size: 12px;
+  color: #64748b;
+  margin: 0;
+}
+
+.rajpanel-users-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.rajpanel-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 9999px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #131c31;
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.rajpanel-user-chip.is-selected {
+  background: #2563eb;
+  border-color: #60a5fa;
+  color: #ffffff;
+}
+
+.rajpanel-user-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+.rajpanel-sel-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rajpanel-sel-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 9999px;
+  object-fit: cover;
+}
+
+.rajpanel-sel-meta {
+  display: flex;
+  flex-direction: column;
+}
+
+.rajpanel-sel-meta strong {
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.rajpanel-sel-meta span {
+  font-size: 11.5px;
+  color: #94a3b8;
+}
+
+.rajpanel-active-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rajpanel-active-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  background: #131c31;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.rajpanel-tag-svg {
+  height: 22px;
+  width: auto;
+}
+
+.rajpanel-tag-exp {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.rajpanel-revoke-btn {
+  border: none;
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.rajpanel-grant-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rajpanel-duration-select {
+  height: 30px;
+  border-radius: 9999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: #131c31;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 0 10px;
+}
+
+.rajpanel-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.rajpanel-filter-pill {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 9999px;
+  padding: 5px 11px;
+  background: #131c31;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.rajpanel-filter-pill.active {
+  background: #ffffff;
+  color: #0b1120;
+  border-color: #ffffff;
+}
+
+.rajpanel-tags-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 52dvh;
+  overflow-y: auto;
+}
+
+.rajpanel-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #131c31;
+}
+
+.rajpanel-tag-svg-lg {
+  height: 26px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.rajpanel-tag-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rajpanel-tag-info strong {
+  font-size: 12.5px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.rajpanel-tag-info span {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.rajpanel-official-chip {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.rajpanel-grant-btn {
+  border: none;
+  border-radius: 9999px;
+  padding: 6px 12px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.rajpanel-grant-btn.is-owned {
+  background: rgba(220, 38, 38, 0.24);
+  color: #fca5a5;
+}
+
+.rajpanel-toast {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9999;
+  padding: 8px 16px;
+  border-radius: 9999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+/* =====================================================================
    BIG GIFT STICKER PACKS & FULL-ROOM TRANSPARENT GLOW SHOWCASE
    ===================================================================== */
 .ppd-sticker-btn.is-big-gift {

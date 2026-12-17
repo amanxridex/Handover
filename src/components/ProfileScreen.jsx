@@ -17,6 +17,7 @@ import {
   fetchMyDiamondBalance,
   fetchProfileGiftingStats,
   fetchPublicProfileByUsername,
+  fetchUserActiveTags,
   getCachedAvatarFrames,
   getCachedDailyDiamondStatus,
   getCachedDiamondBalance,
@@ -99,6 +100,8 @@ export default function ProfileScreen({
   );
   const [contentTab, setContentTab] = useState('posts'); // posts | overs
   const [selectedOver, setSelectedOver] = useState(null);
+  const [userTags, setUserTags] = useState([]);
+  const [selectedTagInfo, setSelectedTagInfo] = useState(null);
   const [myEquippedFrameId, setMyEquippedFrameId] = useState(() =>
     String(getCachedAvatarFrames()?.equipped_frame_id || '')
   );
@@ -228,6 +231,17 @@ export default function ProfileScreen({
       window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
     };
   }, [isViewingOtherUser]);
+
+  useEffect(() => {
+    if (!activeProfileId) return undefined;
+    let active = true;
+    fetchUserActiveTags(activeProfileId).then((tags) => {
+      if (active && Array.isArray(tags)) setUserTags(tags);
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId]);
 
   const bioText = isPublicView
     ? resolvedPublicUser?.bio?.trim() ||
@@ -783,6 +797,29 @@ export default function ProfileScreen({
                   🎁 {formatDiamondCount(giftReceived)} 💎
                 </span>
               </div>
+
+              {userTags.length > 0 && (
+                <div className="profile-ref-tags-wrap" aria-label="Profile Tags">
+                  {userTags.map((tag) => (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      className="profile-ref-tag-btn"
+                      onClick={() => {
+                        triggerLightHaptic();
+                        setSelectedTagInfo(tag);
+                      }}
+                      title={`${tag.name} (${tag.category})`}
+                    >
+                      <img
+                        src={tag.svg_url}
+                        alt={tag.name}
+                        className="profile-ref-tag-svg"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 3-Column Stats Card (Following | Followers | Posts) */}
@@ -1347,6 +1384,52 @@ export default function ProfileScreen({
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+      {selectedTagInfo && (
+        <div
+          className="cr-seat-modal-backdrop"
+          onClick={() => setSelectedTagInfo(null)}
+          role="presentation"
+        >
+          <div
+            className="cr-seat-modal-sheet"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label={selectedTagInfo.name}
+          >
+            <div className="sheet-handle" />
+            <div className="profile-tag-modal-body">
+              <img
+                src={selectedTagInfo.svg_url}
+                alt={selectedTagInfo.name}
+                className="profile-tag-modal-svg"
+              />
+              <h3>{selectedTagInfo.name}</h3>
+              <span className="profile-tag-modal-cat">
+                {selectedTagInfo.category} ·{' '}
+                {selectedTagInfo.is_official_only ? 'Official Badge' : '7-Day Rolling Tag'}
+              </span>
+              <p className="profile-tag-modal-req">{selectedTagInfo.req_label}</p>
+              <div className="profile-tag-modal-exp">
+                {selectedTagInfo.expires_at
+                  ? `Expires: ${new Date(selectedTagInfo.expires_at).toLocaleDateString('en-IN', {
+                      day: 'numeric',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })} (renews +7d when active)`
+                  : 'Permanent Official Badge'}
+              </div>
+              <button
+                type="button"
+                className="cr-seat-modal-btn is-primary"
+                onClick={() => setSelectedTagInfo(null)}
+              >
+                Done
+              </button>
             </div>
           </div>
         </div>

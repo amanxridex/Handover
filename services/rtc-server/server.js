@@ -792,6 +792,83 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === '/api/rajpanel/users' && req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = adminAuth.authenticateRequest(req);
+    if (!session) {
+      sendJson(res, 401, { ok: false, error: 'ADMIN_AUTH_REQUIRED' });
+      return;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const q = String(url.searchParams.get('q') || '').trim().replace(/^@/, '');
+      const like = `%${q}%`;
+      const rowsRes = await pgPool.query(
+        q
+          ? `select id, full_name, username, role, diamonds, profile_level,
+               public.compact_media_ref(avatar_url, id, 'avatar') as avatar_url,
+               public.sync_and_get_user_tags(id) as tags
+             from public.profiles
+             where username ilike $1 or full_name ilike $1 or id::text = $2
+             order by created_at desc limit 25`
+          : `select id, full_name, username, role, diamonds, profile_level,
+               public.compact_media_ref(avatar_url, id, 'avatar') as avatar_url,
+               public.sync_and_get_user_tags(id) as tags
+             from public.profiles
+             order by created_at desc limit 25`,
+        q ? [like, q] : []
+      );
+      sendJson(res, 200, { ok: true, users: rowsRes.rows || [] });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'USER_SEARCH_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/rajpanel/tags' && req.method === 'POST') {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = adminAuth.authenticateRequest(req);
+    if (!session) {
+      sendJson(res, 401, { ok: false, error: 'ADMIN_AUTH_REQUIRED' });
+      return;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const body = await readJsonRequestBody(req);
+      const action = String(body?.action || 'grant').trim().toLowerCase();
+      const userId = String(body?.userId || '').trim();
+      const tagId = String(body?.tagId || '').trim();
+      const days =
+        body?.days === null || body?.days === undefined || body?.days === ''
+          ? null
+          : Number(body.days);
+      if (!userId || !tagId) {
+        sendJson(res, 400, { ok: false, error: 'USER_AND_TAG_REQUIRED' });
+        return;
+      }
+      const rpcRes =
+        action === 'revoke'
+          ? await pgPool.query(
+              'select public.admin_revoke_user_tag($1::uuid, $2::text) as tags',
+              [userId, tagId]
+            )
+          : await pgPool.query(
+              'select public.admin_grant_user_tag($1::uuid, $2::text, $3::integer) as tags',
+              [userId, tagId, Number.isFinite(days) && days > 0 ? Math.floor(days) : null]
+            );
+      sendJson(res, 200, { ok: true, tags: rpcRes.rows?.[0]?.tags || [] });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'TAG_UPDATE_FAILED' });
+    }
+    return;
+  }
+
   if (url.pathname === '/api/adminyash') {
     res.setHeader('Cache-Control', 'no-store');
     const adminSession = adminAuth.authenticateRequest(req);

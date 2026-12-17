@@ -830,6 +830,20 @@ export async function searchProfilesByName({
   );
 }
 
+export async function fetchUserActiveTags(userId) {
+  const cleanId = String(userId || '').trim();
+  if (!isSupabaseConfigured || !supabase || !isUuid(cleanId)) return [];
+  try {
+    const { data, error } = await supabase.rpc('sync_and_get_user_tags', {
+      p_user_id: cleanId,
+    });
+    if (error || !Array.isArray(data)) return [];
+    return data;
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchPublicProfileByUsername(username, { force = false } = {}) {
   const clean = String(username || '').trim().replace(/^@+/, '').toLowerCase();
   if (!clean || !isSupabaseConfigured || !supabase) {
