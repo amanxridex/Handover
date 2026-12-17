@@ -24,8 +24,10 @@ import {
   subscribePrivateCallUserEvents,
 } from '../services/privateCallsService';
 import {
+  deleteAudioRoom,
   getCachedPublicAudioRooms,
   getMyAudioRoomNotifications,
+  listMyAudioRooms,
   listPublicAudioRooms,
   moderateRoomParticipant,
   requestPrivateRoomJoin,
@@ -38,6 +40,7 @@ import {
   takeAudioRoomSeat,
   toggleAudioRoomSeatLock,
   updateAudioRoomAppearance,
+  updateAudioRoomSettings,
   uploadRoomBackgroundImage,
 } from '../services/audioRoomsService';
 import {
@@ -125,6 +128,20 @@ export default function RoomsScreen({
   const [profileDrawerUserId, setProfileDrawerUserId] = useState(null);
   const [seatActionModal, setSeatActionModal] = useState(null);
   const [seatActionBusy, setSeatActionBusy] = useState(false);
+  const [myRoomsOpen, setMyRoomsOpen] = useState(false);
+  const [myRooms, setMyRooms] = useState([]);
+  const [loadingMyRooms, setLoadingMyRooms] = useState(false);
+  const [reopeningRoomId, setReopeningRoomId] = useState('');
+  const [roomSettingsTarget, setRoomSettingsTarget] = useState(null);
+  const [roomSettingsForm, setRoomSettingsForm] = useState({
+    name: '',
+    bio: '',
+    avatar_url: '',
+    visibility: 'public',
+  });
+  const [roomSettingsBusy, setRoomSettingsBusy] = useState(false);
+  const [uploadingRoomAvatar, setUploadingRoomAvatar] = useState(false);
+  const roomAvatarInputRef = useRef(null);
   const dockPullStartYRef = useRef(null);
   const dockDraggedOpenRef = useRef(false);
   const chatSheetDragStartYRef = useRef(null);
@@ -161,6 +178,129 @@ export default function RoomsScreen({
       setRoomToast((prev) => (prev === msg ? '' : prev));
     }, 2600);
   }, []);
+
+  const refreshMyRooms = useCallback(async () => {
+    setLoadingMyRooms(true);
+    try {
+      const list = await listMyAudioRooms();
+      setMyRooms(Array.isArray(list) ? list : []);
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    } finally {
+      setLoadingMyRooms(false);
+    }
+  }, []);
+
+  const handleOpenRoomLauncher = async () => {
+    triggerLightHaptic();
+    const list = await refreshMyRooms();
+    if (list.length === 0) {
+      setCreateError('');
+      setCreateOpen(true);
+    } else {
+      setMyRoomsOpen(true);
+    }
+  };
+
+  const openRoomSettingsModal = (targetRoom) => {
+    if (!targetRoom) return;
+    triggerLightHaptic();
+    setRoomSettingsTarget(targetRoom);
+    setRoomSettingsForm({
+      name: targetRoom.name || '',
+      bio: targetRoom.bio || '',
+      avatar_url: targetRoom.avatar_url || '',
+      visibility: targetRoom.visibility === 'private' ? 'private' : 'public',
+    });
+  };
+
+  const handleReopenSavedRoom = async (savedRoom) => {
+    if (!savedRoom?.id || reopeningRoomId) return;
+    triggerLightHaptic();
+    setReopeningRoomId(savedRoom.id);
+    try {
+      await persistentAudioSessionManager.reopenAndEnterRoom({
+        room: savedRoom,
+        currentUser,
+        forceEndCall: true,
+      });
+      setMyRoomsOpen(false);
+      refreshPublicRooms({ force: true });
+    } catch (err) {
+      showToast(err?.message || 'Unable to open room');
+    } finally {
+      setReopeningRoomId('');
+    }
+  };
+
+  const handleRoomAvatarUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingRoomAvatar(true);
+    try {
+      const res = await uploadRoomBackgroundImage(file, `roomavatar-${currentUser?.id || 'host'}`);
+      if (res?.publicUrl) {
+        setRoomSettingsForm((prev) => ({ ...prev, avatar_url: res.publicUrl }));
+        showToast('Room picture uploaded! Tap Save.');
+      }
+    } catch (err) {
+      showToast(err?.message || 'Could not upload room picture');
+    } finally {
+      setUploadingRoomAvatar(false);
+    }
+  };
+
+  const handleSaveRoomSettings = async (e) => {
+    e.preventDefault();
+    if (!roomSettingsTarget?.id || roomSettingsBusy) return;
+    const cleanName = roomSettingsForm.name.trim();
+    if (!cleanName) {
+      showToast('Room name cannot be empty.');
+      return;
+    }
+    setRoomSettingsBusy(true);
+    try {
+      await updateAudioRoomSettings(roomSettingsTarget.id, {
+        name: cleanName,
+        bio: roomSettingsForm.bio.trim(),
+        avatar_url: roomSettingsForm.avatar_url.trim(),
+        visibility: roomSettingsForm.visibility,
+      });
+      await Promise.all([
+        refreshMyRooms(),
+        refreshPublicRooms({ force: true }),
+        liveRoomId === roomSettingsTarget.id
+          ? persistentAudioSessionManager.syncRoomState()
+          : Promise.resolve(),
+      ]);
+      showToast('Room settings saved');
+      setRoomSettingsTarget(null);
+    } catch (err) {
+      showToast(err?.message || 'Failed to save room settings');
+    } finally {
+      setRoomSettingsBusy(false);
+    }
+  };
+
+  const handleDeleteSavedRoom = async () => {
+    if (!roomSettingsTarget?.id || roomSettingsBusy || roomSettingsTarget.is_permanent) return;
+    setRoomSettingsBusy(true);
+    try {
+      await deleteAudioRoom(roomSettingsTarget.id);
+      if (liveRoomId === roomSettingsTarget.id) {
+        await persistentAudioSessionManager.endRoomForEveryone().catch(() => {});
+      }
+      await Promise.all([refreshMyRooms(), refreshPublicRooms({ force: true })]);
+      showToast('Room deleted');
+      setRoomSettingsTarget(null);
+    } catch (err) {
+      showToast(err?.message || 'Failed to delete room');
+    } finally {
+      setRoomSettingsBusy(false);
+    }
+  };
 
   const refreshPublicRooms = useCallback(async ({ force = false } = {}) => {
     const list = await listPublicAudioRooms({ force });
@@ -742,10 +882,18 @@ export default function RoomsScreen({
             }}
             aria-label="All rooms (keep listening)"
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <img
+              src={
+                room.avatar_url ||
+                participants.find((p) => p.role === 'host')?.avatar_url ||
+                avatarDefault
+              }
+              alt={room.name}
+              className="cr-room-topbar-avatar"
+            />
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M6 9L12 15L18 9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span>All rooms</span>
           </button>
 
           <div className="cr-room-meta-pill">
@@ -765,29 +913,46 @@ export default function RoomsScreen({
             </button>
           </div>
 
-          {myRole === 'host' && !room.is_permanent ? (
-            <button
-              type="button"
-              className="cr-end-top-btn"
-              onClick={handleEndLiveRoom}
-              aria-label="End room for everyone"
-            >
-              End
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="pcall-min-btn"
-              onClick={() => {
-                triggerLightHaptic();
-                persistentAudioSessionManager.setMinimized(true);
-              }}
-              aria-label="Minimize audio room"
-            >
-              Minimize
-            </button>
-          )}
+          <div className="cr-topbar-right-group">
+            {myRole === 'host' && (
+              <button
+                type="button"
+                className="cr-settings-top-btn"
+                onClick={() => openRoomSettingsModal(room)}
+                aria-label="Room settings"
+                title="Room Settings"
+              >
+                ⚙
+              </button>
+            )}
+            {myRole === 'host' && !room.is_permanent ? (
+              <button
+                type="button"
+                className="cr-end-top-btn"
+                onClick={handleEndLiveRoom}
+                aria-label="End room for everyone"
+              >
+                End
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="pcall-min-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  persistentAudioSessionManager.setMinimized(true);
+                }}
+                aria-label="Minimize audio room"
+              >
+                Min
+              </button>
+            )}
+          </div>
         </header>
+
+        {room.bio ? (
+          <div className="cr-room-bio-strip">{room.bio}</div>
+        ) : null}
 
         <div className="cr-status-strip">
           <span>
@@ -2230,12 +2395,8 @@ export default function RoomsScreen({
           <button
             type="button"
             className="rooms-bell-btn"
-            onClick={() => {
-              triggerLightHaptic();
-              setCreateError('');
-              setCreateOpen(true);
-            }}
-            aria-label="Start a room"
+            onClick={handleOpenRoomLauncher}
+            aria-label="Open or create a room"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M12 5V19M5 12H19" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
@@ -2420,13 +2581,9 @@ export default function RoomsScreen({
             <button
               type="button"
               className="rooms-empty-cta"
-              onClick={() => {
-                triggerLightHaptic();
-                setCreateError('');
-                setCreateOpen(true);
-              }}
+              onClick={handleOpenRoomLauncher}
             >
-              + Start a Room
+              + Open or Start a Room
             </button>
           </div>
         )}
@@ -2484,6 +2641,185 @@ export default function RoomsScreen({
       )}
 
       {/* Create Room Modal */}
+      {/* Saved Host Rooms Chooser Sheet */}
+      {myRoomsOpen && (
+        <div
+          className="rooms-create-backdrop"
+          onClick={() => setMyRoomsOpen(false)}
+          role="presentation"
+        >
+          <div className="rooms-create-sheet rooms-myrooms-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="rooms-create-header">
+              <h2>Your Rooms</h2>
+              <button
+                type="button"
+                className="rooms-create-cancel"
+                onClick={() => setMyRoomsOpen(false)}
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="rooms-myrooms-list">
+              {loadingMyRooms && myRooms.length === 0 ? (
+                <p className="rooms-private-sub">Loading your rooms...</p>
+              ) : (
+                myRooms.map((mr) => (
+                  <div key={mr.id} className="rooms-myroom-row">
+                    <img
+                      src={mr.avatar_url || currentUser?.avatar || avatarDefault}
+                      alt={mr.name}
+                      className="rooms-myroom-avatar"
+                    />
+                    <div className="rooms-myroom-meta">
+                      <div className="rooms-myroom-title-row">
+                        <strong>{mr.name}</strong>
+                        <span className={`rooms-myroom-status ${mr.status === 'live' ? 'is-live' : ''}`}>
+                          {mr.status === 'live' ? 'LIVE' : 'Saved'}
+                        </span>
+                      </div>
+                      <span className="rooms-myroom-code">
+                        #{mr.room_code}{mr.bio ? ` · ${mr.bio}` : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="rooms-myroom-settings-btn"
+                      onClick={() => {
+                        setMyRoomsOpen(false);
+                        openRoomSettingsModal(mr);
+                      }}
+                      aria-label={`Settings for ${mr.name}`}
+                    >
+                      ⚙
+                    </button>
+                    <button
+                      type="button"
+                      className="rooms-myroom-open-btn"
+                      disabled={Boolean(reopeningRoomId)}
+                      onClick={() => handleReopenSavedRoom(mr)}
+                    >
+                      {reopeningRoomId === mr.id ? '...' : 'Open'}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="rooms-create-submit"
+              onClick={() => {
+                setMyRoomsOpen(false);
+                setCreateError('');
+                setCreateOpen(true);
+              }}
+            >
+              + Create New Room
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Room Settings Modal (Edit Name, Bio, Room Profile Picture, Delete) */}
+      {roomSettingsTarget && (
+        <div
+          className="rooms-create-backdrop"
+          onClick={() => !roomSettingsBusy && setRoomSettingsTarget(null)}
+          role="presentation"
+        >
+          <form
+            className="rooms-create-sheet"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveRoomSettings}
+          >
+            <div className="sheet-handle" />
+            <div className="rooms-create-header">
+              <h2>Room Settings</h2>
+              <button
+                type="button"
+                className="rooms-create-cancel"
+                disabled={roomSettingsBusy}
+                onClick={() => setRoomSettingsTarget(null)}
+              >
+                Cancel
+              </button>
+            </div>
+
+            <div className="rooms-settings-avatar-row">
+              <img
+                src={roomSettingsForm.avatar_url || currentUser?.avatar || avatarDefault}
+                alt="Room profile"
+                className="rooms-settings-avatar-preview"
+              />
+              <input
+                ref={roomAvatarInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handleRoomAvatarUpload}
+              />
+              <button
+                type="button"
+                className="rooms-settings-avatar-btn"
+                disabled={uploadingRoomAvatar || roomSettingsBusy}
+                onClick={() => roomAvatarInputRef.current?.click()}
+              >
+                {uploadingRoomAvatar ? 'Uploading...' : 'Change Room Picture'}
+              </button>
+            </div>
+
+            <label className="rooms-create-label">
+              <span>Room Name</span>
+              <input
+                type="text"
+                maxLength={60}
+                value={roomSettingsForm.name}
+                onChange={(e) =>
+                  setRoomSettingsForm((prev) => ({ ...prev, name: e.target.value }))
+                }
+                placeholder="Room name"
+                className="rooms-create-input"
+              />
+            </label>
+
+            <label className="rooms-create-label">
+              <span>Room Bio</span>
+              <input
+                type="text"
+                maxLength={140}
+                value={roomSettingsForm.bio}
+                onChange={(e) =>
+                  setRoomSettingsForm((prev) => ({ ...prev, bio: e.target.value }))
+                }
+                placeholder="What is this room about?"
+                className="rooms-create-input"
+              />
+            </label>
+
+            <button
+              type="submit"
+              className="rooms-create-submit"
+              disabled={roomSettingsBusy || !roomSettingsForm.name.trim()}
+            >
+              {roomSettingsBusy ? 'Saving...' : 'Save Settings'}
+            </button>
+
+            {!roomSettingsTarget.is_permanent && (
+              <button
+                type="button"
+                className="rooms-settings-delete-btn"
+                disabled={roomSettingsBusy}
+                onClick={handleDeleteSavedRoom}
+              >
+                Delete Room
+              </button>
+            )}
+          </form>
+        </div>
+      )}
+
       {createOpen && (
         <div className="rooms-create-backdrop" onClick={() => setCreateOpen(false)} role="presentation">
           <form className="rooms-create-sheet" onClick={(e) => e.stopPropagation()} onSubmit={handleCreateRoom}>

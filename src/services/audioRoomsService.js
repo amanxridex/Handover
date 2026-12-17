@@ -446,6 +446,66 @@ export async function takeAudioRoomSeat(roomId, seatIndex) {
   return data;
 }
 
+export async function listMyAudioRooms() {
+  const token = getStoredSessionToken();
+  if (!token) return [];
+  const { data, error } = await supabase.rpc('list_my_audio_rooms', {
+    p_session_token: token,
+  });
+  if (error || !Array.isArray(data)) return [];
+  return data;
+}
+
+export async function reopenAudioRoom(roomId) {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('reopen_audio_room', {
+    p_session_token: token,
+    p_room_id: roomId,
+  });
+  if (error) throw new Error(error.message || 'REOPEN_ROOM_FAILED');
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
+  broadcastLobbyEvent('room_created', { roomId });
+  return data;
+}
+
+export async function updateAudioRoomSettings(
+  roomId,
+  { name = null, bio = null, avatar_url = null, visibility = null } = {}
+) {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('update_audio_room_settings', {
+    p_session_token: token,
+    p_room_id: roomId,
+    p_name: name,
+    p_bio: bio,
+    p_avatar_url: avatar_url,
+    p_visibility: visibility,
+  });
+  if (error) throw new Error(error.message || 'UPDATE_ROOM_SETTINGS_FAILED');
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'room_settings',
+    roomId,
+    ...(data?.room || {}),
+  }).catch(() => {});
+  return data;
+}
+
+export async function deleteAudioRoom(roomId) {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('delete_audio_room', {
+    p_session_token: token,
+    p_room_id: roomId,
+  });
+  if (error) throw new Error(error.message || 'DELETE_ROOM_FAILED');
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
+  broadcastLobbyEvent('room_ended', { roomId });
+  return data;
+}
+
 export async function uploadRoomBackgroundImage(file, actorId = 'roomhost') {
   if (!file || !String(file.type || '').startsWith('image/')) {
     throw new Error('Please choose a valid image file.');

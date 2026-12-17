@@ -75,6 +75,14 @@ export default async function handler(req, res) {
         .eq('id', id)
         .maybeSingle();
       rawValue = data?.image_url || '';
+    } else if (kind === 'room') {
+      if (!UUID_RE.test(id)) return sendSvgFallback(res);
+      const { data } = await supabase
+        .from('audio_rooms')
+        .select('avatar_url')
+        .eq('id', id)
+        .maybeSingle();
+      rawValue = data?.avatar_url || '';
     } else if (kind === 'over_thumb') {
       if (!UUID_RE.test(id)) return sendSvgFallback(res);
       const { data } = await supabase

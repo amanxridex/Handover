@@ -10,6 +10,7 @@ import {
   joinAudioRoom,
   leaveAudioRoom,
   moderateRoomParticipant,
+  reopenAudioRoom,
   spendDiamondsForRoomSticker,
   subscribeAudioRoomEvents,
   subscribeUserRoomNotifications,
@@ -411,6 +412,42 @@ class PersistentAudioSessionManagerImpl {
     }
   }
 
+  async reopenAndEnterRoom({ room, currentUser = null, forceEndCall = false }) {
+    const userId = currentUser?.id;
+    if (!room?.id) throw new Error('ROOM_REQUIRED');
+    if (!userId) throw new Error('UNAUTHORIZED');
+
+    if (this.state.sessionType === SESSION_TYPES.PRIVATE_VOICE_CALL) {
+      if (!forceEndCall) {
+        return { ok: false, requiresConfirmation: 'ACTIVE_CALL' };
+      }
+      await this.endPrivateCallSession('switched_to_room');
+    }
+
+    if (
+      (this.state.sessionType === SESSION_TYPES.PUBLIC_ROOM ||
+        this.state.sessionType === SESSION_TYPES.PRIVATE_ROOM) &&
+      this.state.roomId
+    ) {
+      this._detachPreviousRoomInBackground(this.state.roomId);
+    }
+
+    this._teardownMediaClientsOnly();
+    this._lastRoomSig = '';
+    const startedAtMs = Date.now();
+    const reopened = await reopenAudioRoom(room.id);
+    this._setupRoomRealtimeAndRtc(room.id, userId);
+    this.roomRtc?.unlockPlayback?.();
+    await this._activateRoomSession({
+      roomId: room.id,
+      userId,
+      initialData: reopened.room_state,
+      minimized: false,
+      startedAtMs,
+    });
+    return { ok: true, reopened };
+  }
+
   async createAndEnterRoom({
     name,
     visibility = 'public',
@@ -774,6 +811,19 @@ class PersistentAudioSessionManagerImpl {
         this.applyOptimisticRoomAppearance({
           ...(ev.theme !== undefined ? { theme: ev.theme } : {}),
           ...(ev.background_url !== undefined ? { background_url: ev.background_url } : {}),
+        });
+        return;
+      }
+      if (ev?.type === 'room_settings') {
+        this.setState({
+          ...this.state,
+          room: {
+            ...(this.state.room || {}),
+            ...(ev.name !== undefined ? { name: ev.name } : {}),
+            ...(ev.bio !== undefined ? { bio: ev.bio } : {}),
+            ...(ev.avatar_url !== undefined ? { avatar_url: ev.avatar_url } : {}),
+            ...(ev.visibility !== undefined ? { visibility: ev.visibility } : {}),
+          },
         });
         return;
       }
