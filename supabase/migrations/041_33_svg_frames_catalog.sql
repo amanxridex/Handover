@@ -4,10 +4,6 @@
 delete from public.avatar_frame_catalog
 where id in ('prism_halo', 'cyber_circuit', 'lightning_surge', 'solar_flare', 'neon_glitch', 'golden_laurel', 'galaxy_vortex', 'void_eclipse', 'audio_equalizer', 'dragon_inferno');
 
-update public.profiles
-set equipped_frame_id = null
-where equipped_frame_id in ('prism_halo', 'cyber_circuit', 'lightning_surge', 'solar_flare', 'neon_glitch', 'golden_laurel', 'galaxy_vortex', 'void_eclipse', 'audio_equalizer', 'dragon_inferno');
-
 insert into public.avatar_frame_catalog (
   id, name, tier, price_diamonds, tagline, colors, crest_sticker, is_active, sort_order
 ) values
