@@ -812,7 +812,7 @@ export default function ProfileScreen({
                       title={`${tag.name} (${tag.category})`}
                     >
                       <img
-                        src={tag.svg_url}
+                        src={tag.svg_url || tag.svgUrl}
                         alt={tag.name}
                         className="profile-ref-tag-svg"
                       />

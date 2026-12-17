@@ -347,7 +347,7 @@ export default function RajTagPanel() {
             <div className="rajpanel-active-tags">
               {activeUserTags.map((t) => (
                 <div key={t.id} className="rajpanel-active-tag-pill">
-                  <img src={t.svg_url} alt={t.name} className="rajpanel-tag-svg" />
+                  <img src={t.svgUrl || t.svg_url} alt={t.name} className="rajpanel-tag-svg" />
                   <span className="rajpanel-tag-exp">{formatExpiry(t.expires_at)}</span>
                   <button
                     type="button"
@@ -413,7 +413,7 @@ export default function RajTagPanel() {
             const busy = busyTagId === t.id;
             return (
               <div key={t.id} className="rajpanel-tag-row">
-                <img src={t.svg_url} alt={t.name} className="rajpanel-tag-svg-lg" />
+                <img src={t.svgUrl || t.svg_url} alt={t.name} className="rajpanel-tag-svg-lg" />
                 <div className="rajpanel-tag-info">
                   <strong>
                     {t.name}{' '}
