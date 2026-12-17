@@ -120,9 +120,13 @@ export function computeLevelIndexForXp(giftingXp) {
   return idx;
 }
 
-export function getProfileLevelProgress(giftingXp) {
+export function getProfileLevelProgress(giftingXp, explicitLevel = null) {
   const xp = Math.max(0, Math.floor(Number(giftingXp) || 0));
-  const idx = computeLevelIndexForXp(xp);
+  const parsedExplicit = Number(explicitLevel);
+  const idx =
+    Number.isFinite(parsedExplicit) && parsedExplicit >= 1 && parsedExplicit <= PROFILE_LEVELS.length
+      ? Math.floor(parsedExplicit) - 1
+      : computeLevelIndexForXp(xp);
   const current = PROFILE_LEVELS[idx];
   const next = PROFILE_LEVELS[idx + 1] || null;
 
@@ -187,19 +191,16 @@ export async function getCachedVipVideoSrc(videoUrl) {
     try {
       if ('caches' in window) {
         const cache = await window.caches.open('handover-vip-videos-v1');
-        let resp = await cache.match(videoUrl);
-        if (!resp) {
-          resp = await fetch(videoUrl, { cache: 'force-cache' });
-          if (resp && resp.ok) {
-            await cache.put(videoUrl, resp.clone()).catch(() => {});
-          }
-        }
-        if (resp && resp.ok) {
-          const blob = await resp.blob();
+        const cachedResp = await cache.match(videoUrl);
+        if (cachedResp && cachedResp.ok) {
+          const blob = await cachedResp.blob();
           const objUrl = URL.createObjectURL(blob);
           vipVideoBlobMemoryCache.set(videoUrl, objUrl);
           return objUrl;
         }
+        // Not cached yet: stream directly via HTTP 206 byte-range immediately
+        // and warm CacheStorage in the background without blocking or remounting <video>.
+        cache.add(videoUrl).catch(() => {});
       }
     } catch {
       // Fallback to direct HTTP range-stream URL

@@ -605,9 +605,26 @@ export default function ProfileScreen({
         0
     ) || 0
   );
-  const levelInfo = getProfileLevelProgress(giftingXp);
+  const explicitProfileLevel =
+    Number(
+      giftingStats.profileLevel ??
+        overview?.profileLevel ??
+        resolvedPublicUser?.profileLevel ??
+        profileUser?.profileLevel ??
+        profileUser?.profile_level ??
+        (!isViewingOtherUser ? (currentUser?.profile_level ?? currentUser?.profileLevel) : null) ??
+        0
+    ) || null;
+  const hasResolvedVipStage = Boolean(
+    explicitProfileLevel ||
+      giftingXp > 0 ||
+      (!loadingProfile && !loadingOverview)
+  );
+  const levelInfo = getProfileLevelProgress(giftingXp, explicitProfileLevel);
   const vipBackdropUrl = getVipBackdropForLevel(levelInfo.level);
-  const vipVideoRawUrl = getVipBackdropVideoForLevel(levelInfo.level);
+  const vipVideoRawUrl = hasResolvedVipStage
+    ? getVipBackdropVideoForLevel(levelInfo.level)
+    : null;
 
   useEffect(() => {
     let active = true;
@@ -617,10 +634,9 @@ export default function ProfileScreen({
         active = false;
       };
     }
-    setVipVideoSrc(vipVideoRawUrl);
-    getCachedVipVideoSrc(vipVideoRawUrl).then((cachedSrc) => {
-      if (active && cachedSrc) {
-        setVipVideoSrc(cachedSrc);
+    getCachedVipVideoSrc(vipVideoRawUrl).then((resolvedSrc) => {
+      if (active) {
+        setVipVideoSrc(resolvedSrc || vipVideoRawUrl);
       }
     });
     return () => {
@@ -655,12 +671,11 @@ export default function ProfileScreen({
     >
       {/* Full-Stage VIP Level Backdrop (Reveals first, stays behind pulled-up profile drawer) */}
       <div className={`profile-vip-stage is-lvl-${levelInfo.level} is-${drawerPhase}`} aria-hidden="true">
-        {vipVideoRawUrl ? (
+        {hasResolvedVipStage && vipVideoRawUrl ? (
           <video
             ref={vipVideoRef}
-            key={vipVideoSrc || vipVideoRawUrl}
+            key={vipVideoRawUrl}
             src={vipVideoSrc || vipVideoRawUrl}
-            poster={vipBackdropUrl}
             className="profile-vip-backdrop-img profile-vip-backdrop-video"
             autoPlay
             loop
@@ -668,13 +683,13 @@ export default function ProfileScreen({
             muted={vipMuted}
             preload="auto"
           />
-        ) : (
+        ) : hasResolvedVipStage ? (
           <img
             src={vipBackdropUrl}
             alt=""
             className="profile-vip-backdrop-img"
           />
-        )}
+        ) : null}
         <div className="profile-vip-backdrop-scrim" />
         <div className="profile-vip-sunbeam" />
         <ProfileLevelEffectsOverlay level={levelInfo.level} alwaysShow />

@@ -978,76 +978,11 @@ body,
   user-select: none;
 }
 
-.vip-badge-crest-svg {
-  position: absolute;
-  inset: -14%;
-  width: 128%;
-  height: 128%;
-  pointer-events: none;
-  overflow: visible;
-}
-
-.vip-crest-aura {
-  animation: vipCrestAuraPulse 2.4s ease-in-out infinite alternate;
-  transform-origin: 60px 60px;
-}
-
-.vip-crest-rays {
-  animation: vipCrestSpin 12s linear infinite;
-  transform-origin: 60px 60px;
-}
-
-.vip-crest-ring-spin {
-  animation: vipCrestCounterSpin 7.5s linear infinite;
-  transform-origin: 60px 60px;
-}
-
-.vip-crest-spark {
-  animation: vipCrestSparkle 1.8s ease-in-out infinite alternate;
-}
-
-.vip-crest-spark.is-s2 { animation-delay: 0.45s; }
-.vip-crest-spark.is-s3 { animation-delay: 0.9s; }
-.vip-crest-spark.is-s4 { animation-delay: 1.35s; }
-
-.vip-badge-crest-img-wrap {
-  position: relative;
-  z-index: 2;
-  width: 82%;
-  height: 82%;
-  border-radius: 50%;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.55));
-}
-
-.vip-badge-crest.is-compact .vip-badge-crest-img-wrap {
-  width: 92%;
-  height: 92%;
-  filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.45));
-}
-
 .vip-badge-crest-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
-}
-
-.vip-badge-crest-sheen {
-  position: absolute;
-  inset: -25%;
-  background: linear-gradient(
-    115deg,
-    transparent 34%,
-    rgba(255, 255, 255, 0.62) 50%,
-    transparent 66%
-  );
-  transform: translateX(-120%) skewX(-18deg);
-  animation: vipBadgeSheenSweep 3.1s ease-in-out infinite;
-  pointer-events: none;
 }
 
 .profile-vip-badge-btn {
