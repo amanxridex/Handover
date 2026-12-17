@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ROOM_STICKERS } from '../data/roomStickers';
+import { formatDiamondCount, ROOM_STICKERS, STICKER_PACKS } from '../data/roomStickers';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 
 const QUICK_REACTIONS = ['👏', '🔥', '❤️', '🙌', '🎉', '😂', '😍', '💯'];
@@ -40,13 +40,27 @@ function saveRecentEmoji(emoji) {
   return next;
 }
 
-export default function RoomEmojiDrawer({ open, onClose, onSelectEmoji, onSelectSticker }) {
+export default function RoomEmojiDrawer({
+  open,
+  myDiamonds = 10000,
+  initialGroup = null,
+  onClose,
+  onSelectEmoji,
+  onSelectSticker,
+}) {
   const [groups, setGroups] = useState(() => cachedEmojiGroups || []);
   const [loading, setLoading] = useState(() => !cachedEmojiGroups);
   const [query, setQuery] = useState('');
-  const [activeGroup, setActiveGroup] = useState('All');
+  const [activeGroup, setActiveGroup] = useState(initialGroup || 'All');
+  const [activeStickerPack, setActiveStickerPack] = useState('vibes');
   const [recentEmojis, setRecentEmojis] = useState(() => readRecentEmojis());
   const dragStartYRef = useRef(null);
+
+  useEffect(() => {
+    if (open && initialGroup) {
+      setActiveGroup(initialGroup);
+    }
+  }, [open, initialGroup]);
 
   useEffect(() => {
     if (!open || cachedEmojiGroups) return;
@@ -136,10 +150,15 @@ export default function RoomEmojiDrawer({ open, onClose, onSelectEmoji, onSelect
       >
         <div className="sheet-handle" />
         <div className="cr-chat-header">
-          <span>All Emojis</span>
-          <button type="button" className="cr-chat-close" onClick={onClose}>
-            Done
-          </button>
+          <span>{activeGroup === 'Stickers' ? 'Room Stickers' : 'All Emojis'}</span>
+          <div className="cr-emoji-head-right">
+            <span className="ppd-diamond-balance-pill" title="Your diamond balance">
+              💎 {formatDiamondCount(myDiamonds)}
+            </span>
+            <button type="button" className="cr-chat-close" onClick={onClose}>
+              Done
+            </button>
+          </div>
         </div>
 
         <input
@@ -196,32 +215,63 @@ export default function RoomEmojiDrawer({ open, onClose, onSelectEmoji, onSelect
         <div className="cr-emoji-scroll">
           {activeGroup === 'Stickers' ? (
             <div className="cr-emoji-section">
-              <div className="cr-emoji-section-title">Animated Stickers</div>
+              <div className="ppd-sticker-packs" role="tablist" aria-label="Sticker packs">
+                {STICKER_PACKS.map((pk) => (
+                  <button
+                    key={pk.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeStickerPack === pk.id}
+                    className={`ppd-pack-pill ${activeStickerPack === pk.id ? 'is-active' : ''}`}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setActiveStickerPack(pk.id);
+                    }}
+                  >
+                    <span>{pk.badge}</span>
+                    <span>{pk.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="cr-emoji-section-title">
+                {STICKER_PACKS.find((p) => p.id === activeStickerPack)?.label || 'Stickers'} · Tap to Send
+              </div>
               <div className="ppd-sticker-grid cr-emoji-sticker-grid">
                 {ROOM_STICKERS.filter((s) => {
                   const q = query.trim().toLowerCase();
-                  return !q || s.label.toLowerCase().includes(q) || s.id.includes(q);
-                }).map((sticker) => (
-                  <button
-                    key={`st-${sticker.id}`}
-                    type="button"
-                    className="ppd-sticker-btn"
-                    onClick={() => {
-                      triggerLightHaptic();
-                      if (onSelectSticker) onSelectSticker(sticker);
-                      else onSelectEmoji?.(sticker.emoji);
-                    }}
-                  >
-                    <img
-                      src={sticker.url}
-                      alt={sticker.label}
-                      className="ppd-sticker-img"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                    <span className="ppd-sticker-label">{sticker.label}</span>
-                  </button>
-                ))}
+                  if (q) {
+                    return (
+                      s.label.toLowerCase().includes(q) ||
+                      s.id.includes(q) ||
+                      s.pack.includes(q)
+                    );
+                  }
+                  return activeStickerPack === 'all' || s.pack === activeStickerPack;
+                }).map((sticker) => {
+                  const canAfford = myDiamonds >= sticker.cost;
+                  return (
+                    <button
+                      key={`st-${sticker.id}`}
+                      type="button"
+                      className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${canAfford ? '' : 'is-unaffordable'}`}
+                      onClick={() => {
+                        triggerLightHaptic();
+                        if (onSelectSticker) onSelectSticker(sticker);
+                        else onSelectEmoji?.(sticker.emoji);
+                      }}
+                    >
+                      <img
+                        src={sticker.url}
+                        alt={sticker.label}
+                        className="ppd-sticker-img"
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <span className="ppd-sticker-label">{sticker.label}</span>
+                      <span className="ppd-sticker-cost">💎 {sticker.cost}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (

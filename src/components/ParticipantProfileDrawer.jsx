@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { ROOM_STICKERS } from '../data/roomStickers';
+import React, { useEffect, useMemo, useState } from 'react';
+import { formatDiamondCount, ROOM_STICKERS, STICKER_PACKS } from '../data/roomStickers';
 import { getRoomParticipantProfile } from '../services/privateCallsService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
@@ -9,6 +9,7 @@ export default function ParticipantProfileDrawer({
   participant,
   myUserId,
   myRole,
+  myDiamonds = 10000,
   isPermanentRoom = false,
   outgoingRequest,
   onRequestCall,
@@ -19,6 +20,12 @@ export default function ParticipantProfileDrawer({
 }) {
   const [profile, setProfile] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [activePack, setActivePack] = useState('vibes');
+
+  const visibleStickers = useMemo(() => {
+    if (activePack === 'all') return ROOM_STICKERS;
+    return ROOM_STICKERS.filter((s) => s.pack === activePack);
+  }, [activePack]);
 
   const isSelf = participant?.user_id === myUserId;
   const isMod = myRole === 'host' || myRole === 'admin';
@@ -100,30 +107,54 @@ export default function ParticipantProfileDrawer({
           <div className="ppd-sticker-section">
             <div className="ppd-sticker-head">
               <span className="ppd-mod-label">Send Sticker to @{username}</span>
-              <span className="ppd-sticker-hint">Flies to them in room</span>
+              <span className="ppd-diamond-balance-pill" title="Your diamond balance">
+                💎 {formatDiamondCount(myDiamonds)}
+              </span>
             </div>
-            <div className="ppd-sticker-grid" role="list" aria-label="Stickers">
-              {ROOM_STICKERS.map((sticker) => (
+            <div className="ppd-sticker-packs" role="tablist" aria-label="Sticker packs">
+              {STICKER_PACKS.map((pk) => (
                 <button
-                  key={sticker.id}
+                  key={pk.id}
                   type="button"
-                  className="ppd-sticker-btn"
-                  title={`Send ${sticker.label} sticker to @${username}`}
+                  role="tab"
+                  aria-selected={activePack === pk.id}
+                  className={`ppd-pack-pill ${activePack === pk.id ? 'is-active' : ''}`}
                   onClick={() => {
                     triggerLightHaptic();
-                    onSendSticker(participant, sticker);
+                    setActivePack(pk.id);
                   }}
                 >
-                  <img
-                    src={sticker.url}
-                    alt={sticker.label}
-                    className="ppd-sticker-img"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                  <span className="ppd-sticker-label">{sticker.label}</span>
+                  <span>{pk.badge}</span>
+                  <span>{pk.label}</span>
                 </button>
               ))}
+            </div>
+            <div className="ppd-sticker-grid" role="list" aria-label="Stickers">
+              {visibleStickers.map((sticker) => {
+                const canAfford = myDiamonds >= sticker.cost;
+                return (
+                  <button
+                    key={sticker.id}
+                    type="button"
+                    className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${canAfford ? '' : 'is-unaffordable'}`}
+                    title={`Send ${sticker.label} (${sticker.cost} diamonds) to @${username}`}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      onSendSticker(participant, sticker);
+                    }}
+                  >
+                    <img
+                      src={sticker.url}
+                      alt={sticker.label}
+                      className="ppd-sticker-img"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    <span className="ppd-sticker-label">{sticker.label}</span>
+                    <span className="ppd-sticker-cost">💎 {sticker.cost}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

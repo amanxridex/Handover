@@ -333,6 +333,21 @@ export async function getMyAudioRoomNotifications() {
   return data;
 }
 
+export async function spendDiamondsForRoomSticker(roomId, stickerId, cost, targetUserId = null) {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('spend_diamonds_for_room_sticker', {
+    p_session_token: token,
+    p_room_id: roomId,
+    p_sticker_id: stickerId,
+    p_cost: Number(cost) || 10,
+    p_target_user_id: targetUserId || null,
+  });
+  if (error) {
+    throw new Error(error.message || 'SPEND_DIAMONDS_FAILED');
+  }
+  return data;
+}
+
 export async function updateAudioRoomAppearance(roomId, { theme = null, background_url = null } = {}) {
   const token = requireSession();
   broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {

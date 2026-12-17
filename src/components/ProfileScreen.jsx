@@ -12,9 +12,12 @@ import {
 } from '../services/feedService';
 import {
   checkIsFollowingProfile,
+  fetchMyDiamondBalance,
   fetchPublicProfileByUsername,
+  getCachedDiamondBalance,
   toggleFollowProfile,
 } from '../services/profileService';
+import { formatDiamondCount } from '../data/roomStickers';
 import {
   triggerLightHaptic,
   triggerSuccessHaptic,
@@ -84,6 +87,11 @@ export default function ProfileScreen({
   );
   const [contentTab, setContentTab] = useState('posts'); // posts | overs
   const [selectedOver, setSelectedOver] = useState(null);
+  const [liveMyDiamonds, setLiveMyDiamonds] = useState(() =>
+    Number.isFinite(Number(currentUser?.diamonds))
+      ? Number(currentUser.diamonds)
+      : getCachedDiamondBalance()
+  );
   const [profileDeals, setProfileDeals] = useState(initialCachedDeals || []);
   const [loadingDeals, setLoadingDeals] = useState(false);
   const [togglingDealId, setTogglingDealId] = useState(null);
@@ -199,10 +207,23 @@ export default function ProfileScreen({
       setOverview(data);
       setLoadingOverview(false);
     });
+    if (!isPublicView) {
+      fetchMyDiamondBalance().then((bal) => {
+        if (active && Number.isFinite(Number(bal))) {
+          setLiveMyDiamonds(Number(bal));
+        }
+      });
+    }
     return () => {
       active = false;
     };
-  }, [activeProfileId, activeUsername]);
+  }, [activeProfileId, activeUsername, isPublicView]);
+
+  useEffect(() => {
+    if (Number.isFinite(Number(currentUser?.diamonds))) {
+      setLiveMyDiamonds(Number(currentUser.diamonds));
+    }
+  }, [currentUser?.diamonds]);
 
   useEffect(() => {
     if (!isViewingOtherUser || !activeProfileId) {
@@ -516,6 +537,17 @@ export default function ProfileScreen({
               <div className="profile-stat">
                 <div className="profile-stat-value">{overview.postsCount}</div>
                 <div className="profile-stat-label">Posts</div>
+              </div>
+              <div className="profile-stat" title="Diamonds balance for sending room stickers">
+                <div className="profile-stat-value profile-stat-diamonds">
+                  💎{' '}
+                  {formatDiamondCount(
+                    isViewingOtherUser
+                      ? resolvedPublicUser?.diamonds ?? overview?.diamonds ?? 10000
+                      : liveMyDiamonds
+                  )}
+                </div>
+                <div className="profile-stat-label">Diamonds</div>
               </div>
             </div>
 

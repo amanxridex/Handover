@@ -698,6 +698,7 @@ export async function fetchUserProfileOverview(
     followingCount: 0,
     postsCount: 0,
     oversCount: 0,
+    diamonds: null,
   };
   const hasId = Boolean(profileId && isUuid(profileId));
   const cleanUsername = (username || '').trim().replace(/^@+/, '');
@@ -725,6 +726,7 @@ export async function fetchUserProfileOverview(
           followingCount: redisData.followingCount || 0,
           postsCount: redisData.postsCount ?? redisData.posts.length,
           oversCount: redisData.oversCount ?? redisData.overs.length,
+          diamonds: Number.isFinite(Number(redisData.diamonds)) ? Number(redisData.diamonds) : null,
         };
       }
 
@@ -772,11 +774,16 @@ export async function fetchUserProfileOverview(
             .eq('follower_id', profileId)
           : Promise.resolve({ count: 0 });
 
-        const [postsRes, oversRes, followersRes, followingRes] = await Promise.all([
+        const profileDiaPromise = hasId
+          ? supabase.from('profiles').select('diamonds').eq('id', profileId).maybeSingle()
+          : supabase.from('profiles').select('diamonds').ilike('username', cleanUsername).limit(1).maybeSingle();
+
+        const [postsRes, oversRes, followersRes, followingRes, profileDiaRes] = await Promise.all([
           postsQuery,
           oversQuery,
           followersPromise,
           followingPromise,
+          profileDiaPromise,
         ]);
 
         const posts = Array.isArray(postsRes.data)
@@ -785,6 +792,7 @@ export async function fetchUserProfileOverview(
         const overs = Array.isArray(oversRes.data)
           ? oversRes.data.map(mapProfileOverRow)
           : [];
+        const rawDia = profileDiaRes?.data?.diamonds;
 
         return {
           posts,
@@ -793,6 +801,7 @@ export async function fetchUserProfileOverview(
           followingCount: followingRes.count || 0,
           postsCount: posts.length,
           oversCount: overs.length,
+          diamonds: Number.isFinite(Number(rawDia)) ? Number(rawDia) : 10000,
         };
       } catch {
         return empty;

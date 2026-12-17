@@ -895,18 +895,23 @@ body,
 
 .profile-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
   margin-top: 22px;
   text-align: center;
 }
 
 .profile-stat-value {
   font-family: var(--font-display);
-  font-size: 21px;
+  font-size: 18px;
   font-weight: 600;
   color: #ffffff;
   letter-spacing: -0.02em;
   line-height: 1.2;
+}
+
+.profile-stat-diamonds {
+  color: #38bdf8;
 }
 
 .profile-stat-label {
@@ -5799,6 +5804,10 @@ body,
 [data-theme='light'] .profile-stat-value,
 [data-theme='light'] .profile-empty-title {
   color: #0f172a;
+}
+
+[data-theme='light'] .profile-stat-value.profile-stat-diamonds {
+  color: #0284c7;
 }
 
 [data-theme='light'] .profile-handle,
@@ -13371,9 +13380,9 @@ button,
 
 .ppd-sticker-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  max-height: 164px;
+  max-height: 196px;
   overflow-y: auto;
   padding: 2px 0;
 }
@@ -13384,11 +13393,87 @@ button,
   gap: 8px;
 }
 
+.ppd-sticker-packs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.ppd-sticker-packs::-webkit-scrollbar {
+  display: none;
+}
+
+.ppd-pack-pill {
+  border: none;
+  background: var(--cr-pill-bg, #1E2432);
+  color: var(--cr-pill-text, #F8FAFC);
+  border-radius: 9999px;
+  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ppd-pack-pill.is-active {
+  background: var(--cr-accent, #16A34A);
+  color: var(--cr-accent-text, #FFFFFF);
+}
+
+.ppd-diamond-balance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: none;
+  background: #0ea5e9;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.cr-emoji-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cr-room-diamonds-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  border-radius: 9999px;
+  padding: 4px 10px;
+  background: #0284c7;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.cr-room-diamonds-pill:active {
+  transform: scale(0.95);
+}
+
 .ppd-sticker-btn {
   border: none;
   background: var(--cr-surface-alt, #1D2230);
   border-radius: 12px;
-  padding: 6px 4px;
+  padding: 7px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -13400,6 +13485,16 @@ button,
   transition: transform 0.14s ease, background-color 0.14s ease;
 }
 
+.ppd-sticker-btn.is-vip,
+.ppd-sticker-btn.is-legend {
+  background: #271b3d;
+  color: #ffffff;
+}
+
+.ppd-sticker-btn.is-unaffordable {
+  opacity: 0.48;
+}
+
 .ppd-sticker-btn:active {
   transform: scale(0.92);
   background: var(--cr-accent, #16A34A);
@@ -13407,8 +13502,8 @@ button,
 }
 
 .ppd-sticker-img {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
   display: block;
 }
@@ -13423,48 +13518,48 @@ button,
   max-width: 100%;
 }
 
+.ppd-sticker-cost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: var(--cr-dock-bg, #101219);
+  color: #38bdf8;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
 .cr-sticker-flight-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 52;
   overflow: hidden;
+  contain: strict;
 }
 
-.cr-flying-sticker {
+.cr-flying-sticker-node {
   position: absolute;
-  width: 66px;
-  height: 66px;
-  margin-left: -33px;
-  margin-top: -33px;
+  top: 0;
+  left: 0;
+  width: 64px;
+  height: 64px;
+  margin-left: -32px;
+  margin-top: -32px;
   pointer-events: none;
-  animation: crStickerFly 0.88s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+  contain: layout style paint;
+  backface-visibility: hidden;
 }
 
 .cr-flying-sticker-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.5));
-}
-
-@keyframes crStickerFly {
-  0% {
-    transform: translate(0, 0) scale(0.45) rotate(-12deg);
-    opacity: 0.95;
-  }
-  45% {
-    transform: translate(calc(var(--fly-dx, 0px) * 0.5), calc(var(--fly-dy, -120px) * 0.5 - 38px)) scale(1.25) rotate(8deg);
-    opacity: 1;
-  }
-  85% {
-    transform: translate(var(--fly-dx, 0px), var(--fly-dy, -120px)) scale(1.12) rotate(-4deg);
-    opacity: 1;
-  }
-  100% {
-    transform: translate(var(--fly-dx, 0px), var(--fly-dy, -120px)) scale(0.85) rotate(0deg);
-    opacity: 0;
-  }
+  display: block;
 }
 
 .cr-avatar-sticker-pop {
@@ -13476,14 +13571,16 @@ button,
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  animation: crStickerPop 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  animation: crStickerPop 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cr-avatar-sticker-img {
-  width: 58px;
-  height: 58px;
+  width: 56px;
+  height: 56px;
   object-fit: contain;
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.6));
+  display: block;
 }
 
 .cr-avatar-sticker-from {

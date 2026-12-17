@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import BottomNav from './BottomNav';
 import RoomEmojiDrawer from './RoomEmojiDrawer';
-import { getRoomStickerById } from '../data/roomStickers';
+import RoomStickerFlightOverlay from './RoomStickerFlightOverlay';
+import { formatDiamondCount, getRoomStickerById } from '../data/roomStickers';
 import {
   buildRoomThemeVars,
   DEFAULT_ROOM_THEME_ID,
@@ -108,6 +109,7 @@ export default function RoomsScreen({
   const [optimisticHandRaised, setOptimisticHandRaised] = useState(false);
   const [roomChatOpen, setRoomChatOpen] = useState(false);
   const [emojiDrawerOpen, setEmojiDrawerOpen] = useState(false);
+  const [emojiDrawerInitialTab, setEmojiDrawerInitialTab] = useState('All');
   const [roomDockDrawerOpen, setRoomDockDrawerOpen] = useState(false);
   const [appearanceTab, setAppearanceTab] = useState('backgrounds');
   const [uploadingRoomBg, setUploadingRoomBg] = useState(false);
@@ -121,8 +123,6 @@ export default function RoomsScreen({
   const dockSheetDragStartYRef = useRef(null);
   const crScreenRef = useRef(null);
   const participantTileRefs = useRef({});
-  const seenStickerIdsRef = useRef(new Set());
-  const [flyingStickers, setFlyingStickers] = useState([]);
 
   const [callState, setCallState] = useState({
     incoming_request: null,
@@ -307,66 +307,7 @@ export default function RoomsScreen({
     setRoomChatOpen(false);
     setEmojiDrawerOpen(false);
     setRoomDockDrawerOpen(false);
-    setFlyingStickers([]);
-    seenStickerIdsRef.current.clear();
   }, [liveRoomId]);
-
-  const liveReactions = persistentSession.reactions;
-  useEffect(() => {
-    if (!Array.isArray(liveReactions) || liveReactions.length === 0) return;
-    const screenEl = crScreenRef.current;
-    const screenRect = screenEl?.getBoundingClientRect?.();
-    if (!screenRect || screenRect.width <= 0 || screenRect.height <= 0) return;
-
-    const launched = [];
-    for (const r of liveReactions) {
-      if (r?.kind !== 'sticker' || !r.id || seenStickerIdsRef.current.has(r.id)) continue;
-      seenStickerIdsRef.current.add(r.id);
-
-      const resolvedUrl = getRoomStickerById(r.stickerId)?.url || r.stickerUrl;
-      if (!resolvedUrl) continue;
-
-      const senderRect = r.userId
-        ? participantTileRefs.current[r.userId]?.getBoundingClientRect?.()
-        : null;
-      const targetRect = r.targetUserId
-        ? participantTileRefs.current[r.targetUserId]?.getBoundingClientRect?.()
-        : null;
-
-      const fromX = senderRect
-        ? senderRect.left - screenRect.left + senderRect.width / 2
-        : screenRect.width * 0.5;
-      const fromY = senderRect
-        ? senderRect.top - screenRect.top + senderRect.height / 2
-        : screenRect.height - 64;
-      const toX = targetRect
-        ? targetRect.left - screenRect.left + targetRect.width / 2
-        : screenRect.width * 0.5;
-      const toY = targetRect
-        ? targetRect.top - screenRect.top + targetRect.height * 0.42
-        : screenRect.height * 0.34;
-
-      launched.push({
-        id: r.id,
-        url: resolvedUrl,
-        label: r.stickerLabel || r.emoji || 'Sticker',
-        sender: r.username,
-        target: r.targetUsername,
-        fromX,
-        fromY,
-        toX,
-        toY,
-      });
-    }
-
-    if (launched.length > 0) {
-      setFlyingStickers((prev) => [...prev.slice(-8), ...launched]);
-      const ids = new Set(launched.map((item) => item.id));
-      setTimeout(() => {
-        setFlyingStickers((prev) => prev.filter((item) => !ids.has(item.id)));
-      }, 950);
-    }
-  }, [liveReactions]);
 
   // Auto-scroll live room chat sheet when opened or message arrives
   const roomChatList = persistentSession.chatMessages || [];
@@ -731,6 +672,28 @@ export default function RoomsScreen({
       }
     }
 
+    const handleSendPaidSticker = async (sticker, targetParticipant = null) => {
+      if (!sticker) return;
+      const res = await persistentAudioSessionManager.sendRoomStickerWithDiamonds({
+        sticker,
+        currentUser,
+        targetParticipant,
+      });
+      if (!res?.ok) {
+        if (res?.error === 'INSUFFICIENT_DIAMONDS') {
+          showToast(`Not enough diamonds! Need 💎 ${res.required || sticker.cost}.`);
+        } else {
+          showToast(res?.error || 'Could not send sticker.');
+        }
+      }
+    };
+
+    const liveMyDiamonds = Number.isFinite(Number(persistentSession.myDiamonds))
+      ? Number(persistentSession.myDiamonds)
+      : Number.isFinite(Number(currentUser?.diamonds))
+        ? Number(currentUser.diamonds)
+        : 10000;
+
     const activeThemeId = room.theme || DEFAULT_ROOM_THEME_ID;
     const activeTheme = getRoomThemeById(activeThemeId);
     const activeBackgroundUrl = String(room.background_url || '').trim();
@@ -816,6 +779,20 @@ export default function RoomsScreen({
                   ? `${participants.length} in room · Official Support · Always Live`
                   : `${participants.length} in room · ${room.visibility === 'private' ? 'Private' : 'Public'}`}
           </span>
+          <button
+            type="button"
+            className="cr-room-diamonds-pill"
+            onClick={() => {
+              triggerLightHaptic();
+              setRoomChatOpen(false);
+              setRoomDockDrawerOpen(false);
+              setEmojiDrawerInitialTab('Stickers');
+              setEmojiDrawerOpen(true);
+            }}
+            title="Your Diamonds balance — tap to send stickers"
+          >
+            💎 {formatDiamondCount(liveMyDiamonds)}
+          </button>
         </div>
 
         {roomToast && (
@@ -1100,25 +1077,13 @@ export default function RoomsScreen({
           )}
         </div>
 
-        {/* Point-to-Point Flying Animated Stickers */}
-        {flyingStickers.length > 0 && (
-          <div className="cr-sticker-flight-layer" aria-hidden="true">
-            {flyingStickers.map((fs) => (
-              <div
-                key={`fly-${fs.id}`}
-                className="cr-flying-sticker"
-                style={{
-                  left: `${fs.fromX}px`,
-                  top: `${fs.fromY}px`,
-                  '--fly-dx': `${Math.round(fs.toX - fs.fromX)}px`,
-                  '--fly-dy': `${Math.round(fs.toY - fs.fromY)}px`,
-                }}
-              >
-                <img src={fs.url} alt="" className="cr-flying-sticker-img" />
-              </div>
-            ))}
-          </div>
-        )}
+        {/* Point-to-Point GPU Flying Animated Stickers */}
+        <RoomStickerFlightOverlay
+          roomId={room.id}
+          reactions={reactions}
+          crScreenRef={crScreenRef}
+          participantTileRefs={participantTileRefs}
+        />
 
         {/* Ephemeral Floating Clubhouse Reactions */}
         {reactions.length > 0 && (
@@ -1295,6 +1260,7 @@ export default function RoomsScreen({
                   triggerLightHaptic();
                   setRoomChatOpen(false);
                   setRoomDockDrawerOpen(false);
+                  setEmojiDrawerInitialTab('All');
                   setEmojiDrawerOpen(true);
                 }}
                 aria-label="Open emoji reactions drawer"
@@ -1427,10 +1393,11 @@ export default function RoomsScreen({
                   onClick={() => {
                     triggerLightHaptic();
                     setRoomDockDrawerOpen(false);
+                    setEmojiDrawerInitialTab('All');
                     setEmojiDrawerOpen(true);
                   }}
                 >
-                  All Emojis
+                  All Emojis &amp; Stickers
                 </button>
               </div>
 
@@ -1633,24 +1600,17 @@ export default function RoomsScreen({
           </div>
         )}
 
-        {/* All Emojis Bottom Drawer (unicode-emoji-json pack) */}
+        {/* All Emojis & Paid Stickers Bottom Drawer */}
         <RoomEmojiDrawer
           open={emojiDrawerOpen}
+          myDiamonds={liveMyDiamonds}
+          initialGroup={emojiDrawerInitialTab}
           onClose={() => setEmojiDrawerOpen(false)}
           onSelectEmoji={(emoji) => {
             persistentAudioSessionManager.sendRoomReaction(emoji, currentUser);
           }}
           onSelectSticker={(sticker) => {
-            persistentAudioSessionManager.sendRoomReaction(
-              {
-                kind: 'sticker',
-                stickerId: sticker.id,
-                stickerUrl: sticker.url,
-                stickerLabel: sticker.label,
-                emoji: sticker.emoji,
-              },
-              currentUser
-            );
+            handleSendPaidSticker(sticker, null);
           }}
         />
 
@@ -1736,22 +1696,12 @@ export default function RoomsScreen({
             participant={activeDrawerParticipant}
             myUserId={currentUser?.id}
             myRole={myRole}
+            myDiamonds={liveMyDiamonds}
             isPermanentRoom={Boolean(room.is_permanent)}
             outgoingRequest={callState.outgoing_request}
             onSendSticker={(target, sticker) => {
               setProfileDrawerUserId(null);
-              persistentAudioSessionManager.sendRoomReaction(
-                {
-                  kind: 'sticker',
-                  stickerId: sticker.id,
-                  stickerUrl: sticker.url,
-                  stickerLabel: sticker.label,
-                  emoji: sticker.emoji,
-                  targetUserId: target.user_id,
-                  targetUsername: target.username,
-                },
-                currentUser
-              );
+              handleSendPaidSticker(sticker, target);
             }}
             onRequestCall={async (target) => {
               try {

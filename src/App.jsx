@@ -49,12 +49,15 @@ import { callNativeBridge } from './utils/callNativeBridge';
 import { persistentAudioSessionManager } from './services/persistentAudioSessionManager';
 import {
   clearStoredOnboardingState,
+  fetchMyDiamondBalance,
+  getCachedDiamondBalance,
   getStoredOnboardingState,
   persistLocalProfile,
   saveOnboardedProfile,
   searchProfilesByName,
   syncProfileFromSupabase,
   toggleFollowProfile,
+  updateCachedDiamondBalance,
 } from './services/profileService';
 import {
   fetchMyNotifications,
@@ -290,6 +293,7 @@ export default function App() {
     Boolean(initialRouteSnap.settingsOpen)
   );
   const [profileId, setProfileId] = useState(initialStored?.id || null);
+  const [myDiamonds, setMyDiamonds] = useState(() => getCachedDiamondBalance());
   const [flowStep, setFlowStep] = useState(initialRouteSnap.flowStep); // onboarding | setup | role | main
   const [roleSubStep, setRoleSubStep] = useState(initialRouteSnap.roleSubStep); // role | founder-1 | founder-2 | creator-1
   const [setupData, setSetupData] = useState(
@@ -1101,6 +1105,12 @@ export default function App() {
         if (!synced) return;
         if (synced.id) {
           setProfileId(synced.id);
+          if (Number.isFinite(Number(synced.diamonds))) {
+            setMyDiamonds(Number(synced.diamonds));
+            updateCachedDiamondBalance(Number(synced.diamonds));
+          } else {
+            fetchMyDiamondBalance().then((bal) => setMyDiamonds(bal));
+          }
           fetchUserSettings(synced.id).then((remoteSettings) => {
             setSettings(remoteSettings);
             if (
@@ -1129,6 +1139,17 @@ export default function App() {
       if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
     };
   }, [initialRouteSnap, initialStored]);
+
+  useEffect(() => {
+    const onDiaUpdated = (e) => {
+      const next = Number(e?.detail?.diamonds);
+      if (Number.isFinite(next)) {
+        setMyDiamonds(Math.max(0, Math.floor(next)));
+      }
+    };
+    window.addEventListener('handover-diamonds-updated', onDiaUpdated);
+    return () => window.removeEventListener('handover-diamonds-updated', onDiaUpdated);
+  }, []);
 
   // Push history entry whenever user navigates forward in-app
   useEffect(() => {
@@ -1598,6 +1619,10 @@ export default function App() {
 
   const handleSignInSuccess = async (profile) => {
     setProfileId(profile.id || null);
+    if (Number.isFinite(Number(profile.diamonds))) {
+      setMyDiamonds(Number(profile.diamonds));
+      updateCachedDiamondBalance(Number(profile.diamonds));
+    }
     setSetupData(profile.setupData);
     setRoleDetails(profile.roleDetails);
     if (profile.setupData?.name) {
@@ -1630,6 +1655,11 @@ export default function App() {
 
     if (result?.profile?.id) {
       setProfileId(result.profile.id);
+      const nextDia = Number.isFinite(Number(result.profile.diamonds))
+        ? Number(result.profile.diamonds)
+        : 10000;
+      setMyDiamonds(nextDia);
+      updateCachedDiamondBalance(nextDia);
       saveUserSettings(result.profile.id, settings);
     }
     setSetupData((prev) => ({ ...prev, password: '' }));
@@ -1779,6 +1809,7 @@ export default function App() {
               username: setupData.username,
               bio: setupData.bio || '',
               avatar: setupData.avatar,
+              diamonds: myDiamonds,
             }}
             roleDetails={roleDetails}
             showBadges={settings.showBadges}
@@ -2207,6 +2238,7 @@ export default function App() {
               username: setupData.username,
               avatar: setupData.avatar,
               bio: setupData.bio,
+              diamonds: myDiamonds,
             }}
             roleDetails={roleDetails}
             viewedUsername={viewedUsername}
@@ -2291,6 +2323,7 @@ export default function App() {
               fullName: setupData.name || setupData.fullName,
               username: setupData.username,
               avatar: setupData.avatar,
+              diamonds: myDiamonds,
             }}
             onOpenNotifications={() => {
               setTransitionMode('push');

@@ -55,14 +55,19 @@ function mapDbRowToRecord(data, fallbackAvatar = '', fallbackLogo = '') {
     data.id,
     'logo'
   );
+  const parsedDiamonds = Number.isFinite(Number(data.diamonds))
+    ? Number(data.diamonds)
+    : 10000;
   return {
     id: data.id,
     onboardingCompleted: Boolean(data.onboarding_completed),
+    diamonds: parsedDiamonds,
     setupData: {
       name: data.full_name,
       username: data.username,
       avatar,
       bio: data.bio || '',
+      diamonds: parsedDiamonds,
     },
     roleDetails:
       data.role === 'founder'
@@ -102,6 +107,60 @@ export function setStoredSessionToken(token) {
   } catch {
     // Ignore storage errors
   }
+}
+
+export function getCachedDiamondBalance() {
+  try {
+    const stored = getStoredOnboardingState();
+    const raw = stored?.diamonds ?? stored?.setupData?.diamonds;
+    if (Number.isFinite(Number(raw))) {
+      return Math.max(0, Math.floor(Number(raw)));
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return 10000;
+}
+
+export function updateCachedDiamondBalance(nextDiamonds) {
+  const clean = Math.max(0, Math.floor(Number(nextDiamonds) || 0));
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        parsed.diamonds = clean;
+        if (parsed.setupData) {
+          parsed.setupData.diamonds = clean;
+        }
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed));
+      }
+    }
+    window.dispatchEvent(
+      new CustomEvent('handover-diamonds-updated', { detail: { diamonds: clean } })
+    );
+  } catch {
+    // Ignore storage error
+  }
+  return clean;
+}
+
+export async function fetchMyDiamondBalance() {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    return getCachedDiamondBalance();
+  }
+  try {
+    const { data, error } = await supabase.rpc('get_my_diamond_balance', {
+      p_session_token: token,
+    });
+    if (!error && data && Number.isFinite(Number(data.diamonds))) {
+      return updateCachedDiamondBalance(Number(data.diamonds));
+    }
+  } catch {
+    // Fall back to cached balance
+  }
+  return getCachedDiamondBalance();
 }
 
 export function persistLocalProfile(profileRecord) {

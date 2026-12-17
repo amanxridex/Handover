@@ -13,7 +13,7 @@ function buildProfileCacheKey(profileId, username, mode = 'overview') {
     .trim()
     .replace(/^@+/, '')
     .toLowerCase();
-  const prefix = mode === 'public' ? 'handover:profile:public:v1' : 'handover:profile:overview:v2';
+  const prefix = mode === 'public' ? 'handover:profile:public:v2' : 'handover:profile:overview:v3';
   return `${prefix}:${cleanId || cleanUser || 'unknown'}`;
 }
 
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
           const { data, error } = await supabase
             .from('profiles')
             .select(
-              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types'
+              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds'
             )
             .ilike('username', cleanUsername)
             .limit(1)
@@ -79,6 +79,7 @@ export default async function handler(req, res) {
             companyPitch: data.company_pitch || '',
             bio: data.bio || data.company_pitch || '',
             contentTypes: Array.isArray(data.content_types) ? data.content_types : [],
+            diamonds: Number.isFinite(Number(data.diamonds)) ? Number(data.diamonds) : 10000,
           };
         },
       });
@@ -137,11 +138,16 @@ export default async function handler(req, res) {
               .eq('follower_id', profileId)
           : Promise.resolve({ count: 0 });
 
-        const [postsRes, oversRes, followersRes, followingRes] = await Promise.all([
+        const profileDiamondsPromise = hasId
+          ? supabase.from('profiles').select('diamonds').eq('id', profileId).maybeSingle()
+          : supabase.from('profiles').select('diamonds').ilike('username', cleanUsername).limit(1).maybeSingle();
+
+        const [postsRes, oversRes, followersRes, followingRes, profileDiaRes] = await Promise.all([
           postsQuery,
           oversQuery,
           followersPromise,
           followingPromise,
+          profileDiamondsPromise,
         ]);
 
         const rawPosts = Array.isArray(postsRes.data) ? postsRes.data : [];
@@ -153,6 +159,7 @@ export default async function handler(req, res) {
               : row.image_url || '',
         }));
         const overs = Array.isArray(oversRes.data) ? oversRes.data : [];
+        const rawDia = profileDiaRes?.data?.diamonds;
         return {
           posts,
           overs,
@@ -160,6 +167,7 @@ export default async function handler(req, res) {
           followingCount: followingRes.count || 0,
           postsCount: posts.length,
           oversCount: overs.length,
+          diamonds: Number.isFinite(Number(rawDia)) ? Number(rawDia) : 10000,
         };
       },
     });

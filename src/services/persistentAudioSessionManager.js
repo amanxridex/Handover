@@ -9,6 +9,7 @@ import {
   joinAudioRoom,
   leaveAudioRoom,
   moderateRoomParticipant,
+  spendDiamondsForRoomSticker,
   subscribeAudioRoomEvents,
   subscribeUserRoomNotifications,
   updateAudioRoomMicState,
@@ -19,7 +20,11 @@ import {
   transitionVoiceCall,
   updateVoiceCallMediaState,
 } from './callEngine';
-import { getStoredSessionToken } from './profileService';
+import {
+  getCachedDiamondBalance,
+  getStoredSessionToken,
+  updateCachedDiamondBalance,
+} from './profileService';
 import { AudioRoomWebRtcClient } from '../utils/roomWebRtc';
 import { PrivateCallWebRtcClient } from '../utils/privateCallWebRtc';
 import { audioSessionNativeBridge } from '../utils/audioSessionNativeBridge';
@@ -63,6 +68,7 @@ const INITIAL_STATE = {
   peerAvatar: '',
   myUserId: '',
   myRole: 'listener',
+  myDiamonds: null,
   micMuted: true,
   playbackMuted: false,
   speakerState: 'earpiece', // earpiece | speaker | bluetooth
@@ -859,6 +865,87 @@ class PersistentAudioSessionManagerImpl {
     broadcastRoomReaction(roomId, reaction);
   }
 
+  async sendRoomStickerWithDiamonds({
+    sticker,
+    currentUser = null,
+    targetParticipant = null,
+  }) {
+    const roomId = this.state.roomId;
+    if (!sticker || !roomId || String(roomId).startsWith('creating-')) {
+      return { ok: false, error: 'ROOM_NOT_READY' };
+    }
+    const cost = Math.max(0, Math.floor(Number(sticker.cost) || 0));
+    const currentBalance = Number.isFinite(Number(this.state.myDiamonds))
+      ? Number(this.state.myDiamonds)
+      : getCachedDiamondBalance();
+
+    if (cost > 0 && currentBalance < cost) {
+      return {
+        ok: false,
+        error: 'INSUFFICIENT_DIAMONDS',
+        required: cost,
+        diamonds: currentBalance,
+      };
+    }
+
+    const optimisticBalance = Math.max(0, currentBalance - cost);
+    if (cost > 0) {
+      this._setState({ myDiamonds: optimisticBalance });
+      updateCachedDiamondBalance(optimisticBalance);
+    }
+
+    this.sendRoomReaction(
+      {
+        kind: 'sticker',
+        stickerId: sticker.id,
+        stickerUrl: sticker.url,
+        stickerLabel: sticker.label,
+        emoji: sticker.emoji,
+        cost,
+        ...(targetParticipant?.user_id
+          ? {
+              targetUserId: targetParticipant.user_id,
+              targetUsername: targetParticipant.username,
+            }
+          : {}),
+      },
+      currentUser
+    );
+
+    if (cost > 0) {
+      try {
+        const res = await spendDiamondsForRoomSticker(
+          roomId,
+          sticker.id,
+          cost,
+          targetParticipant?.user_id || null
+        );
+        if (res?.ok && Number.isFinite(Number(res.diamonds))) {
+          this._setState({ myDiamonds: Number(res.diamonds) });
+          updateCachedDiamondBalance(Number(res.diamonds));
+          return { ok: true, diamonds: Number(res.diamonds), spent: res.spent ?? cost };
+        }
+        const restored = Number.isFinite(Number(res?.diamonds))
+          ? Number(res.diamonds)
+          : currentBalance;
+        this._setState({ myDiamonds: restored });
+        updateCachedDiamondBalance(restored);
+        return {
+          ok: false,
+          error: res?.error || 'INSUFFICIENT_DIAMONDS',
+          diamonds: restored,
+          required: cost,
+        };
+      } catch (err) {
+        this._setState({ myDiamonds: currentBalance });
+        updateCachedDiamondBalance(currentBalance);
+        return { ok: false, error: err?.message || 'SPEND_FAILED', diamonds: currentBalance };
+      }
+    }
+
+    return { ok: true, diamonds: optimisticBalance, spent: 0 };
+  }
+
   applyOptimisticRoomAppearance(patch = {}) {
     if (!this.state.roomData?.room) return;
     const prevRoom = this.state.roomData.room;
@@ -980,6 +1067,9 @@ class PersistentAudioSessionManagerImpl {
 
     const room = initialData?.room || {};
     const myRole = initialData?.my_role || 'listener';
+    const myDiamonds = Number.isFinite(Number(initialData?.my_diamonds))
+      ? Number(initialData.my_diamonds)
+      : getCachedDiamondBalance();
     const participants = initialData?.participants || [];
     const sessionType =
       room.visibility === 'private' ? SESSION_TYPES.PRIVATE_ROOM : SESSION_TYPES.PUBLIC_ROOM;
@@ -1020,6 +1110,7 @@ class PersistentAudioSessionManagerImpl {
       callData: null,
       myUserId: userId,
       myRole,
+      myDiamonds,
       micMuted: true,
       playbackMuted: false,
       speakerState,
@@ -1105,12 +1196,19 @@ class PersistentAudioSessionManagerImpl {
       }));
 
       const prevCount = this.state.participantCount;
+      const syncedDiamonds = Number.isFinite(Number(data?.my_diamonds))
+        ? Number(data.my_diamonds)
+        : this.state.myDiamonds;
+      if (Number.isFinite(Number(data?.my_diamonds))) {
+        updateCachedDiamondBalance(Number(data.my_diamonds));
+      }
       this._setState({
         roomData: { ...data, participants: mergedParticipants },
         roomName: data.room.name || this.state.roomName,
         participants: mergedParticipants,
         participantCount: mergedParticipants.length,
         myRole: nextRole,
+        myDiamonds: syncedDiamonds,
         micMuted: nextMicMuted,
       });
 
