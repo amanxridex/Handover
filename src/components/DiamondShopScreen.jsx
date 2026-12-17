@@ -94,6 +94,7 @@ export default function DiamondShopScreen({
   const [shopSection, setShopSection] = useState('frames');
   const [frameState, setFrameState] = useState(() => getCachedAvatarFrames());
   const [busyFrameId, setBusyFrameId] = useState('');
+  const [largePreviewFrame, setLargePreviewFrame] = useState(null);
   const [myVipLevel, setMyVipLevel] = useState(1);
   const [, setCatalogVersion] = useState(0);
   const [previewFrameId, setPreviewFrameId] = useState(
@@ -464,7 +465,16 @@ export default function DiamondShopScreen({
 
         {shopSection === 'frames' ? (
           <>
-            <div className="dia-frame-preview-card">
+            <div
+              className="dia-frame-preview-card"
+              onClick={() => {
+                if (activePreviewMeta) {
+                  triggerLightHaptic();
+                  setLargePreviewFrame(activePreviewMeta);
+                }
+              }}
+              style={{ cursor: activePreviewMeta ? 'pointer' : 'default' }}
+            >
               <FramedCircleAvatar
                 src={myAvatarSrc}
                 alt={currentUser?.name || 'Your Avatar'}
@@ -515,7 +525,11 @@ export default function DiamondShopScreen({
                     className={`dia-shop-pack-card dia-frame-card${
                       isEquipped ? ' is-equipped' : isOwned ? ' is-owned' : ''
                     }`}
-                    onClick={() => setPreviewFrameId(frame.id)}
+                    onClick={() => {
+                      triggerLightHaptic();
+                      setPreviewFrameId(frame.id);
+                      setLargePreviewFrame(frame);
+                    }}
                   >
                     <div className="dia-shop-card-top">
                       <span
@@ -753,6 +767,84 @@ export default function DiamondShopScreen({
           </>
         )}
       </div>
+
+      {largePreviewFrame && (() => {
+        const lpOwned = ownedFrameSet.has(largePreviewFrame.id);
+        const lpEquipped = equippedFrameId === largePreviewFrame.id;
+        const lpBusy = busyFrameId === largePreviewFrame.id;
+        return (
+          <div
+            className="dia-frame-lightbox-backdrop"
+            onClick={() => setLargePreviewFrame(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${largePreviewFrame.name} preview`}
+          >
+            <div
+              className="dia-frame-lightbox-card"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="dia-frame-lightbox-close"
+                onClick={() => setLargePreviewFrame(null)}
+                aria-label="Close preview"
+              >
+                ✕
+              </button>
+
+              <div className="dia-frame-lightbox-stage">
+                <FramedCircleAvatar
+                  src={myAvatarSrc}
+                  alt={largePreviewFrame.name}
+                  frameId={largePreviewFrame.id}
+                  size={168}
+                />
+              </div>
+
+              <span
+                className="dia-shop-pack-badge"
+                style={{
+                  background: lpEquipped
+                    ? '#16a34a'
+                    : largePreviewFrame.colors?.[0] || '#38bdf8',
+                }}
+              >
+                {lpEquipped ? 'EQUIPPED' : lpOwned ? 'OWNED' : largePreviewFrame.tier}
+              </span>
+
+              <h3 className="dia-frame-lightbox-title">{largePreviewFrame.name}</h3>
+              <p className="dia-frame-lightbox-sub">{largePreviewFrame.tagline}</p>
+
+              <div className="dia-frame-lightbox-actions">
+                <button
+                  type="button"
+                  className="dia-shop-buy-btn"
+                  style={{
+                    background: lpEquipped
+                      ? '#14532d'
+                      : lpOwned
+                        ? '#1d4ed8'
+                        : largePreviewFrame.colors?.[0] || '#2563eb',
+                    padding: '11px 16px',
+                    fontSize: '13px',
+                  }}
+                  disabled={Boolean(busyFrameId)}
+                  onClick={() => handleFrameAction(largePreviewFrame)}
+                >
+                  {lpBusy
+                    ? 'Updating...'
+                    : lpEquipped
+                      ? '✓ Equipped (Tap to Remove)'
+                      : lpOwned
+                        ? 'Equip Frame'
+                        : `Unlock for 💎 ${formatDiamondCount(largePreviewFrame.priceDiamonds)}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

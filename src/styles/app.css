@@ -17143,6 +17143,76 @@ button,
   padding: 4px 0 2px;
 }
 
+.dia-frame-lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(3, 7, 18, 0.84);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.dia-frame-lightbox-card {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #111827 0%, #090e1a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+  padding: 26px 20px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.dia-frame-lightbox-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dia-frame-lightbox-stage {
+  padding: 24px 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dia-frame-lightbox-title {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.dia-frame-lightbox-sub {
+  margin: 0;
+  font-size: 12.5px;
+  color: #94a3b8;
+}
+
+.dia-frame-lightbox-actions {
+  width: 100%;
+  margin-top: 10px;
+}
+
 .dia-shop-stripe-footer {
   background: #111827;
   border-radius: 18px;
