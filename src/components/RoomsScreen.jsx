@@ -38,6 +38,7 @@ import {
   subscribeRoomsLobbyEvents,
   subscribeUserRoomNotifications,
   takeAudioRoomSeat,
+  toggleAudioRoomFollow,
   toggleAudioRoomSeatLock,
   updateAudioRoomAppearance,
   updateAudioRoomSettings,
@@ -142,6 +143,8 @@ export default function RoomsScreen({
   const [roomSettingsBusy, setRoomSettingsBusy] = useState(false);
   const [uploadingRoomAvatar, setUploadingRoomAvatar] = useState(false);
   const roomAvatarInputRef = useRef(null);
+  const [roomFollowBusy, setRoomFollowBusy] = useState(false);
+  const [optimisticFollowByRoom, setOptimisticFollowByRoom] = useState({});
   const dockPullStartYRef = useRef(null);
   const dockDraggedOpenRef = useRef(false);
   const chatSheetDragStartYRef = useRef(null);
@@ -244,9 +247,38 @@ export default function RoomsScreen({
       if (res?.publicUrl) {
         setRoomSettingsForm((prev) => ({ ...prev, avatar_url: res.publicUrl }));
         showToast('Room picture uploaded! Tap Save.');
+        return;
       }
-    } catch (err) {
-      showToast(err?.message || 'Could not upload room picture');
+    } catch {
+      // Fallback to compact client-side JPEG data URL
+    }
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const size = 256;
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const minSide = Math.min(img.width, img.height);
+            const sx = (img.width - minSide) / 2;
+            const sy = (img.height - minSide) / 2;
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+          };
+          img.onerror = reject;
+          img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      setRoomSettingsForm((prev) => ({ ...prev, avatar_url: dataUrl }));
+      showToast('Room picture ready! Tap Save.');
+    } catch {
+      showToast('Could not process room picture');
     } finally {
       setUploadingRoomAvatar(false);
     }
@@ -301,6 +333,104 @@ export default function RoomsScreen({
       setRoomSettingsBusy(false);
     }
   };
+
+  const renderRoomSettingsModal = () =>
+    roomSettingsTarget ? (
+      <div
+        className="rooms-create-backdrop cr-settings-backdrop"
+        onClick={() => !roomSettingsBusy && setRoomSettingsTarget(null)}
+        role="presentation"
+      >
+        <form
+          className="rooms-create-sheet"
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={handleSaveRoomSettings}
+        >
+          <div className="sheet-handle" />
+          <div className="rooms-create-header">
+            <h2>Room Settings</h2>
+            <button
+              type="button"
+              className="rooms-create-cancel"
+              disabled={roomSettingsBusy}
+              onClick={() => setRoomSettingsTarget(null)}
+            >
+              Cancel
+            </button>
+          </div>
+
+          <div className="rooms-settings-avatar-row">
+            <img
+              src={roomSettingsForm.avatar_url || currentUser?.avatar || avatarDefault}
+              alt="Room profile"
+              className="rooms-settings-avatar-preview"
+            />
+            <input
+              ref={roomAvatarInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={handleRoomAvatarUpload}
+            />
+            <button
+              type="button"
+              className="rooms-settings-avatar-btn"
+              disabled={uploadingRoomAvatar || roomSettingsBusy}
+              onClick={() => roomAvatarInputRef.current?.click()}
+            >
+              {uploadingRoomAvatar ? 'Uploading...' : 'Change Room Picture'}
+            </button>
+          </div>
+
+          <label className="rooms-create-label">
+            <span>Room Name</span>
+            <input
+              type="text"
+              maxLength={60}
+              value={roomSettingsForm.name}
+              onChange={(e) =>
+                setRoomSettingsForm((prev) => ({ ...prev, name: e.target.value }))
+              }
+              placeholder="Room name"
+              className="rooms-create-input"
+            />
+          </label>
+
+          <label className="rooms-create-label">
+            <span>Room Bio</span>
+            <input
+              type="text"
+              maxLength={140}
+              value={roomSettingsForm.bio}
+              onChange={(e) =>
+                setRoomSettingsForm((prev) => ({ ...prev, bio: e.target.value }))
+              }
+              placeholder="What is this room about?"
+              className="rooms-create-input"
+            />
+          </label>
+
+          <button
+            type="submit"
+            className="rooms-create-submit"
+            disabled={roomSettingsBusy || !roomSettingsForm.name.trim()}
+          >
+            {roomSettingsBusy ? 'Saving...' : 'Save Settings'}
+          </button>
+
+          {!roomSettingsTarget.is_permanent && (
+            <button
+              type="button"
+              className="rooms-settings-delete-btn"
+              disabled={roomSettingsBusy}
+              onClick={handleDeleteSavedRoom}
+            >
+              Delete Room
+            </button>
+          )}
+        </form>
+      </div>
+    ) : null;
 
   const refreshPublicRooms = useCallback(async ({ force = false } = {}) => {
     const list = await listPublicAudioRooms({ force });
@@ -964,20 +1094,73 @@ export default function RoomsScreen({
                   ? `${participants.length} in room · Official Support · Always Live`
                   : `${participants.length} in room · ${room.visibility === 'private' ? 'Private' : 'Public'}`}
           </span>
-          <button
-            type="button"
-            className="cr-room-diamonds-pill"
-            onClick={() => {
-              triggerLightHaptic();
-              setRoomChatOpen(false);
-              setRoomDockDrawerOpen(false);
-              setEmojiDrawerInitialTab('Stickers');
-              setEmojiDrawerOpen(true);
-            }}
-            title="Your Diamonds balance — tap to send stickers"
-          >
-            💎 {formatDiamondCount(liveMyDiamonds)}
-          </button>
+          <div className="cr-status-right-pills">
+            {(() => {
+              const opt = optimisticFollowByRoom[room.id];
+              const isFollowingRoom =
+                opt !== undefined ? opt.following : Boolean(room.is_following);
+              const followersCount =
+                opt !== undefined
+                  ? opt.count
+                  : Number(room.followers_count || 0);
+              return (
+                <button
+                  type="button"
+                  className={`cr-room-follow-pill ${isFollowingRoom ? 'is-following' : ''}`}
+                  disabled={roomFollowBusy}
+                  onClick={async () => {
+                    triggerLightHaptic();
+                    setRoomFollowBusy(true);
+                    const nextFollow = !isFollowingRoom;
+                    const nextCount = Math.max(0, followersCount + (nextFollow ? 1 : -1));
+                    setOptimisticFollowByRoom((prev) => ({
+                      ...prev,
+                      [room.id]: { following: nextFollow, count: nextCount },
+                    }));
+                    try {
+                      const res = await toggleAudioRoomFollow(room.id);
+                      if (res && typeof res.following === 'boolean') {
+                        setOptimisticFollowByRoom((prev) => ({
+                          ...prev,
+                          [room.id]: {
+                            following: res.following,
+                            count: Number(res.followers_count ?? nextCount),
+                          },
+                        }));
+                      }
+                      persistentAudioSessionManager.syncRoomState();
+                    } catch (err) {
+                      setOptimisticFollowByRoom((prev) => {
+                        const copy = { ...prev };
+                        delete copy[room.id];
+                        return copy;
+                      });
+                      showToast(err?.message || 'Could not update room follow');
+                    } finally {
+                      setRoomFollowBusy(false);
+                    }
+                  }}
+                >
+                  {isFollowingRoom ? 'Following' : '+ Follow'}
+                  {followersCount > 0 ? ` · ${followersCount}` : ''}
+                </button>
+              );
+            })()}
+            <button
+              type="button"
+              className="cr-room-diamonds-pill"
+              onClick={() => {
+                triggerLightHaptic();
+                setRoomChatOpen(false);
+                setRoomDockDrawerOpen(false);
+                setEmojiDrawerInitialTab('Stickers');
+                setEmojiDrawerOpen(true);
+              }}
+              title="Your Diamonds balance — tap to send stickers"
+            >
+              💎 {formatDiamondCount(liveMyDiamonds)}
+            </button>
+          </div>
         </div>
 
         {roomToast && (
@@ -2178,6 +2361,7 @@ export default function RoomsScreen({
             </div>
           </div>
         )}
+        {renderRoomSettingsModal()}
       </div>
     );
   }
@@ -2723,102 +2907,7 @@ export default function RoomsScreen({
       )}
 
       {/* Room Settings Modal (Edit Name, Bio, Room Profile Picture, Delete) */}
-      {roomSettingsTarget && (
-        <div
-          className="rooms-create-backdrop"
-          onClick={() => !roomSettingsBusy && setRoomSettingsTarget(null)}
-          role="presentation"
-        >
-          <form
-            className="rooms-create-sheet"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveRoomSettings}
-          >
-            <div className="sheet-handle" />
-            <div className="rooms-create-header">
-              <h2>Room Settings</h2>
-              <button
-                type="button"
-                className="rooms-create-cancel"
-                disabled={roomSettingsBusy}
-                onClick={() => setRoomSettingsTarget(null)}
-              >
-                Cancel
-              </button>
-            </div>
-
-            <div className="rooms-settings-avatar-row">
-              <img
-                src={roomSettingsForm.avatar_url || currentUser?.avatar || avatarDefault}
-                alt="Room profile"
-                className="rooms-settings-avatar-preview"
-              />
-              <input
-                ref={roomAvatarInputRef}
-                type="file"
-                accept="image/*"
-                style={{ display: 'none' }}
-                onChange={handleRoomAvatarUpload}
-              />
-              <button
-                type="button"
-                className="rooms-settings-avatar-btn"
-                disabled={uploadingRoomAvatar || roomSettingsBusy}
-                onClick={() => roomAvatarInputRef.current?.click()}
-              >
-                {uploadingRoomAvatar ? 'Uploading...' : 'Change Room Picture'}
-              </button>
-            </div>
-
-            <label className="rooms-create-label">
-              <span>Room Name</span>
-              <input
-                type="text"
-                maxLength={60}
-                value={roomSettingsForm.name}
-                onChange={(e) =>
-                  setRoomSettingsForm((prev) => ({ ...prev, name: e.target.value }))
-                }
-                placeholder="Room name"
-                className="rooms-create-input"
-              />
-            </label>
-
-            <label className="rooms-create-label">
-              <span>Room Bio</span>
-              <input
-                type="text"
-                maxLength={140}
-                value={roomSettingsForm.bio}
-                onChange={(e) =>
-                  setRoomSettingsForm((prev) => ({ ...prev, bio: e.target.value }))
-                }
-                placeholder="What is this room about?"
-                className="rooms-create-input"
-              />
-            </label>
-
-            <button
-              type="submit"
-              className="rooms-create-submit"
-              disabled={roomSettingsBusy || !roomSettingsForm.name.trim()}
-            >
-              {roomSettingsBusy ? 'Saving...' : 'Save Settings'}
-            </button>
-
-            {!roomSettingsTarget.is_permanent && (
-              <button
-                type="button"
-                className="rooms-settings-delete-btn"
-                disabled={roomSettingsBusy}
-                onClick={handleDeleteSavedRoom}
-              >
-                Delete Room
-              </button>
-            )}
-          </form>
-        </div>
-      )}
+      {renderRoomSettingsModal()}
 
       {createOpen && (
         <div className="rooms-create-backdrop" onClick={() => setCreateOpen(false)} role="presentation">

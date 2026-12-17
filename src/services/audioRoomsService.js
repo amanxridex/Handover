@@ -506,6 +506,16 @@ export async function deleteAudioRoom(roomId) {
   return data;
 }
 
+export async function toggleAudioRoomFollow(roomId) {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('toggle_audio_room_follow', {
+    p_session_token: token,
+    p_room_id: roomId,
+  });
+  if (error) throw new Error(error.message || 'TOGGLE_ROOM_FOLLOW_FAILED');
+  return data;
+}
+
 export async function uploadRoomBackgroundImage(file, actorId = 'roomhost') {
   if (!file || !String(file.type || '').startsWith('image/')) {
     throw new Error('Please choose a valid image file.');

@@ -436,6 +436,21 @@ class PersistentAudioSessionManagerImpl {
     this._lastRoomSig = '';
     const startedAtMs = Date.now();
     const reopened = await reopenAudioRoom(room.id);
+    const resolvedRoom = reopened?.room_state?.room || { ...room, status: 'live' };
+    this.setState({
+      ...this.state,
+      sessionType:
+        resolvedRoom.visibility === 'private'
+          ? SESSION_TYPES.PRIVATE_ROOM
+          : SESSION_TYPES.PUBLIC_ROOM,
+      roomId: room.id,
+      roomState: reopened.room_state,
+      myUserId: userId,
+      myRole: 'host',
+      minimized: false,
+      startedAtMs,
+      errorMsg: '',
+    });
     this._setupRoomRealtimeAndRtc(room.id, userId);
     this.roomRtc?.unlockPlayback?.();
     await this._activateRoomSession({
