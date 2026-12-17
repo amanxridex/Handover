@@ -519,6 +519,13 @@ export default function AdminDashboard() {
             >
               Refresh Now
             </button>
+            <a
+              href="/rajpanel"
+              className="adminy-btn"
+              style={{ textDecoration: 'none' }}
+            >
+              🏷️ 180 Tags (/rajpanel)
+            </a>
             <button
               type="button"
               className="adminy-btn is-danger"

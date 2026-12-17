@@ -18224,8 +18224,10 @@ button,
 }
 
 .profile-ref-tag-svg {
+  width: 106px;
   height: 26px;
-  width: auto;
+  object-fit: contain;
+  flex-shrink: 0;
   display: block;
 }
 
@@ -18453,8 +18455,11 @@ button,
 }
 
 .rajpanel-tag-svg {
+  width: 90px;
   height: 22px;
-  width: auto;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
 }
 
 .rajpanel-tag-exp {
@@ -18536,9 +18541,11 @@ button,
 }
 
 .rajpanel-tag-svg-lg {
-  height: 26px;
-  width: auto;
+  width: 112px;
+  height: 28px;
+  object-fit: contain;
   flex-shrink: 0;
+  display: block;
 }
 
 .rajpanel-tag-info {
