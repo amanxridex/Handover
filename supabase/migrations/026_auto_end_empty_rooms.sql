@@ -797,7 +797,7 @@ begin
     set empty_since = null
     where r.status = 'live'
       and r.empty_since is not null
-      and r.id in (select room_id from active_ws);
+      and r.id in (select room_id from touched_parts);
   end if;
 
   -- Mark disconnected zombie participants who have neither active WS nor recent HTTP heartbeat
@@ -826,7 +826,7 @@ begin
           select 1 from active_ws aw
           where aw.room_id = arp.room_id and aw.user_id = arp.user_id
         )
-      returning arp.room_id, arp.user_id, arp.last_seen_at
+      returning arp.id as part_id, arp.room_id, arp.user_id, arp.last_seen_at
     ),
     cancelled_reqs as (
       update public.audio_room_speaker_requests sr
@@ -850,7 +850,11 @@ begin
         and coalesce(r.is_permanent, false) = false
         and not exists (
           select 1 from public.audio_room_participants arp2
-          where arp2.room_id = r.id and arp2.is_connected = true
+          where arp2.room_id = r.id
+            and arp2.is_connected = true
+            and not exists (
+              select 1 from stale_parts sp2 where sp2.part_id = arp2.id
+            )
         )
       returning r.id
     )
