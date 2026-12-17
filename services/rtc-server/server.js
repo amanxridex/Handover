@@ -13,6 +13,7 @@ import foundersHandler from '../../api/founders.js';
 import profileHandler from '../../api/profile.js';
 import commentsHandler from '../../api/comments.js';
 import avatarHandler from '../../api/avatar.js';
+import catalogHandler from '../../api/catalog.js';
 import invalidateHandler from '../../api/invalidate.js';
 import oversUploadHandler, { uploadBufferToR2IfConfigured } from '../../api/overs-upload.js';
 import { createPgSupabaseCompat } from '../aws/pgSupabaseCompat.js';
@@ -62,6 +63,7 @@ const MIME_MAP = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.gif': 'image/gif',
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
@@ -78,6 +80,7 @@ const API_ROUTE_MAP = {
   '/api/profile': profileHandler,
   '/api/comments': commentsHandler,
   '/api/avatar': avatarHandler,
+  '/api/catalog': catalogHandler,
   '/api/invalidate': invalidateHandler,
   '/api/overs-upload': oversUploadHandler,
 };
@@ -113,6 +116,7 @@ setLocalInfra({ pgPool, redis: redisPub });
 
 try {
   fs.mkdirSync(path.join(UPLOADS_DIR, 'overs'), { recursive: true });
+  fs.mkdirSync(path.join(UPLOADS_DIR, 'catalog'), { recursive: true });
 } catch {
   // Ignore if read-only in unit checks
 }
@@ -569,6 +573,90 @@ const server = http.createServer(async (req, res) => {
       });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err?.message || 'UPLOAD_FAILED' });
+    }
+    return;
+  }
+
+  // Serve self-hosted uploaded catalog gift/frame images
+  if (url.pathname.startsWith('/media/catalog/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const fileName = path.basename(url.pathname.slice('/media/catalog/'.length));
+    const absPath = path.join(UPLOADS_DIR, 'catalog', fileName);
+    if (!fileName || !fs.existsSync(absPath)) {
+      sendJson(res, 404, { ok: false, error: 'MEDIA_NOT_FOUND' });
+      return;
+    }
+    const stat = fs.statSync(absPath);
+    const ext = path.extname(fileName).toLowerCase();
+    const ct = MIME_MAP[ext] || 'application/octet-stream';
+    res.writeHead(200, {
+      'Content-Length': stat.size,
+      'Content-Type': ct,
+      'Cache-Control': 'public, max-age=604800',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    fs.createReadStream(absPath).pipe(res);
+    return;
+  }
+
+  // Admin catalog image upload (for Gifts, Stickers & Frames)
+  if (url.pathname === '/api/adminyash/upload' && req.method === 'POST') {
+    const adminSession = adminAuth.authenticateRequest(req);
+    if (!adminSession) {
+      sendJson(res, 401, { ok: false, error: 'ADMIN_AUTH_REQUIRED' });
+      return;
+    }
+    try {
+      const ext = String(req.headers['x-file-ext'] || 'webp')
+        .replace(/[^a-z0-9]/gi, '')
+        .toLowerCase() || 'webp';
+      if (!['png', 'webp', 'jpg', 'jpeg', 'gif'].includes(ext)) {
+        sendJson(res, 400, { ok: false, error: 'UNSUPPORTED_IMAGE_FORMAT' });
+        return;
+      }
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of req) {
+        total += chunk.length;
+        if (total > 8 * 1024 * 1024) {
+          sendJson(res, 413, { ok: false, error: 'IMAGE_TOO_LARGE_MAX_8MB' });
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const fileBuf = Buffer.concat(chunks);
+      if (fileBuf.length === 0) {
+        sendJson(res, 400, { ok: false, error: 'EMPTY_IMAGE' });
+        return;
+      }
+      if (process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY) {
+        try {
+          const r2Res = await uploadBufferToR2IfConfigured({
+            buffer: fileBuf,
+            contentType: req.headers['content-type'] || `image/${ext === 'jpg' ? 'jpeg' : ext}`,
+            actorId: 'admin-catalog',
+            ext,
+          });
+          if (r2Res?.ok && r2Res.publicUrl) {
+            sendJson(res, 200, { ok: true, publicUrl: r2Res.publicUrl, storage: 'r2' });
+            return;
+          }
+        } catch (r2Err) {
+          console.warn('Admin catalog R2 upload failed, using local disk:', r2Err?.message);
+        }
+      }
+      const relKey = `gift-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+      const absPath = path.join(UPLOADS_DIR, 'catalog', relKey);
+      fs.writeFileSync(absPath, fileBuf);
+      sendJson(res, 200, {
+        ok: true,
+        publicUrl: `/media/catalog/${relKey}`,
+        storage: 'local',
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'ADMIN_UPLOAD_FAILED' });
     }
     return;
   }

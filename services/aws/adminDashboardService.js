@@ -38,6 +38,13 @@ export async function fetchAdminDashboardData({
     appsRes,
     feedbackRes,
     dbMetaRes,
+    ecoSummaryRes,
+    giftEventsRes,
+    topGiftersRes,
+    topReceiversRes,
+    giftCatalogRes,
+    frameCatalogRes,
+    packCatalogRes,
   ] = await Promise.all([
     pgPool.query(`
       SELECT
@@ -370,7 +377,92 @@ export async function fetchAdminDashboardData({
         pg_size_pretty(pg_database_size(current_database())) AS db_size_pretty,
         (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database())::int AS active_connections
     `),
+
+    pgPool.query(`
+      SELECT
+        coalesce((SELECT sum(diamonds_spent) FROM public.diamond_gift_events), 0)::bigint AS gifts_burned_diamonds,
+        coalesce((SELECT sum(diamonds_spent) FROM public.diamond_gift_events WHERE created_at >= now() - interval '24 hours'), 0)::bigint AS gifts_burned_24h,
+        coalesce((SELECT count(*) FROM public.diamond_gift_events), 0)::int AS total_gift_events,
+        coalesce((SELECT sum(price_diamonds) FROM public.user_avatar_frames), 0)::bigint AS frames_burned_diamonds,
+        coalesce((SELECT sum(price_diamonds) FROM public.user_avatar_frames WHERE purchased_at >= now() - interval '24 hours'), 0)::bigint AS frames_burned_24h,
+        coalesce((SELECT count(*) FROM public.user_avatar_frames), 0)::int AS total_frames_sold,
+        coalesce((SELECT sum(diamonds) FROM public.profiles), 0)::bigint AS circulating_diamonds,
+        coalesce((SELECT sum(gifting_xp) FROM public.profiles), 0)::bigint AS total_gifting_xp,
+        coalesce((SELECT sum(diamonds_amount) FROM public.diamond_topup_orders WHERE status = 'paid'), 0)::bigint AS purchased_diamonds,
+        coalesce((SELECT sum(amount_paise) FROM public.diamond_topup_orders WHERE status = 'paid'), 0)::bigint AS topup_revenue_paise,
+        coalesce((SELECT sum(reward_diamonds) FROM public.daily_diamond_claims), 0)::bigint AS daily_claimed_diamonds
+    `).catch(() => ({ rows: [{}] })),
+
+    pgPool.query(`
+      SELECT
+        e.id,
+        e.room_id,
+        r.name AS room_name,
+        e.sender_id,
+        s.username AS sender_username,
+        s.full_name AS sender_name,
+        (s.avatar_url IS NOT NULL AND length(s.avatar_url) > 0) AS sender_has_avatar,
+        e.recipient_id,
+        rc.username AS recipient_username,
+        rc.full_name AS recipient_name,
+        e.sticker_id,
+        coalesce(gc.label, e.sticker_id) AS gift_label,
+        gc.image_url AS gift_image_url,
+        coalesce(gc.is_big_gift, false) AS is_big_gift,
+        coalesce(gc.pack, '') AS gift_pack,
+        e.diamonds_spent,
+        e.created_at
+      FROM public.diamond_gift_events e
+      LEFT JOIN public.profiles s ON s.id = e.sender_id
+      LEFT JOIN public.profiles rc ON rc.id = e.recipient_id
+      LEFT JOIN public.audio_rooms r ON r.id = e.room_id
+      LEFT JOIN public.room_gift_catalog gc ON gc.id = e.sticker_id
+      ORDER BY e.created_at DESC
+      LIMIT 80
+    `).catch(() => ({ rows: [] })),
+
+    pgPool.query(`
+      SELECT
+        id,
+        username,
+        full_name,
+        coalesce(gift_diamonds_sent, 0)::bigint AS gift_diamonds_sent,
+        coalesce(gift_diamonds_received, 0)::bigint AS gift_diamonds_received,
+        coalesce(gifting_xp, 0)::bigint AS gifting_xp,
+        coalesce(profile_level, 1)::int AS profile_level,
+        coalesce(diamonds, 0)::bigint AS diamonds
+      FROM public.profiles
+      WHERE coalesce(gift_diamonds_sent, 0) > 0
+      ORDER BY gift_diamonds_sent DESC
+      LIMIT 10
+    `).catch(() => ({ rows: [] })),
+
+    pgPool.query(`
+      SELECT
+        id,
+        username,
+        full_name,
+        coalesce(gift_diamonds_sent, 0)::bigint AS gift_diamonds_sent,
+        coalesce(gift_diamonds_received, 0)::bigint AS gift_diamonds_received,
+        coalesce(gifting_xp, 0)::bigint AS gifting_xp,
+        coalesce(profile_level, 1)::int AS profile_level,
+        coalesce(diamonds, 0)::bigint AS diamonds
+      FROM public.profiles
+      WHERE coalesce(gift_diamonds_received, 0) > 0
+      ORDER BY gift_diamonds_received DESC
+      LIMIT 10
+    `).catch(() => ({ rows: [] })),
+
+    pgPool.query(`SELECT * FROM public.room_gift_catalog ORDER BY sort_order ASC, id ASC`).catch(() => ({ rows: [] })),
+    pgPool.query(`SELECT * FROM public.avatar_frame_catalog ORDER BY sort_order ASC, id ASC`).catch(() => ({ rows: [] })),
+    pgPool.query(`SELECT * FROM public.diamond_topup_pack_catalog ORDER BY sort_order ASC, id ASC`).catch(() => ({ rows: [] })),
   ]);
+
+  const eco = ecoSummaryRes.rows[0] || {};
+  const giftsBurnedDiamonds = num(eco.gifts_burned_diamonds);
+  const framesBurnedDiamonds = num(eco.frames_burned_diamonds);
+  const totalBurnedDiamonds = giftsBurnedDiamonds + framesBurnedDiamonds;
+  const burned24hDiamonds = num(eco.gifts_burned_24h) + num(eco.frames_burned_24h);
 
   const s = summaryRes.rows[0] || {};
   const db = dbMetaRes.rows[0] || {};
@@ -469,6 +561,30 @@ export async function fetchAdminDashboardData({
     deals: dealsRes.rows,
     dealApplications: appsRes.rows,
     feedback: feedbackRes.rows,
+    economySummary: {
+      totalBurnedDiamonds,
+      giftsBurnedDiamonds,
+      framesBurnedDiamonds,
+      burned24hDiamonds,
+      totalGiftEvents: num(eco.total_gift_events),
+      totalFramesSold: num(eco.total_frames_sold),
+      circulatingDiamonds: num(eco.circulating_diamonds),
+      totalGiftingXp: num(eco.total_gifting_xp),
+      purchasedDiamonds: num(eco.purchased_diamonds),
+      topupRevenuePaise: num(eco.topup_revenue_paise),
+      dailyClaimedDiamonds: num(eco.daily_claimed_diamonds),
+    },
+    giftEvents: giftEventsRes.rows.map((ev) => ({
+      ...ev,
+      sender_avatar_url: ev.sender_has_avatar ? `/api/avatar?id=${ev.sender_id}&kind=avatar` : '',
+    })),
+    topGifters: topGiftersRes.rows,
+    topReceivers: topReceiversRes.rows,
+    catalog: {
+      gifts: giftCatalogRes.rows,
+      frames: frameCatalogRes.rows,
+      topupPacks: packCatalogRes.rows,
+    },
     infra: {
       postgresVersion: db.pg_version || '',
       dbSizeBytes: num(db.db_size_bytes),
@@ -661,6 +777,149 @@ export async function executeAdminAction({
       diamonds: nextDiamonds,
       added: amount,
     };
+  }
+
+  if (action === 'upsert_gift') {
+    const rawId = String(body?.id || body?.label || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    if (!rawId) {
+      throw new Error('INVALID_GIFT_ID');
+    }
+    const label = String(body?.label || rawId).trim().slice(0, 48);
+    const emoji = String(body?.emoji || '🎁').trim().slice(0, 8) || '🎁';
+    const pack = String(body?.pack || 'romance').trim().toLowerCase() || 'romance';
+    const cost = Math.max(1, Math.min(1000000, Math.floor(Number(body?.cost) || 100)));
+    const isBigGift = body?.isBigGift !== undefined ? Boolean(body.isBigGift) : true;
+    const tier = String(body?.tier || (isBigGift ? 'big-love' : 'standard')).trim();
+    const glowColor = String(body?.glowColor || '#ff4d8d').trim();
+    const glowSecondary = String(body?.glowSecondary || '#fde047').trim();
+    const headline = String(body?.headline || `Sent ${label}!`).trim().slice(0, 96);
+    const particleGlyphs = Array.isArray(body?.particleGlyphs)
+      ? body.particleGlyphs.slice(0, 6)
+      : [emoji, '✨', '💎'];
+    const imageUrl = String(body?.imageUrl || '').trim();
+    if (!imageUrl) {
+      throw new Error('MISSING_GIFT_IMAGE_URL');
+    }
+    const isActive = body?.isActive !== undefined ? Boolean(body.isActive) : true;
+    const sortOrder = Math.floor(Number(body?.sortOrder ?? 25));
+
+    const { rows } = await pgPool.query(
+      `INSERT INTO public.room_gift_catalog (
+         id, label, emoji, pack, cost, tier, is_big_gift, glow_color, glow_secondary, headline, particle_glyphs, image_url, is_active, sort_order, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, now())
+       ON CONFLICT (id) DO UPDATE SET
+         label = EXCLUDED.label,
+         emoji = EXCLUDED.emoji,
+         pack = EXCLUDED.pack,
+         cost = EXCLUDED.cost,
+         tier = EXCLUDED.tier,
+         is_big_gift = EXCLUDED.is_big_gift,
+         glow_color = EXCLUDED.glow_color,
+         glow_secondary = EXCLUDED.glow_secondary,
+         headline = EXCLUDED.headline,
+         particle_glyphs = EXCLUDED.particle_glyphs,
+         image_url = EXCLUDED.image_url,
+         is_active = EXCLUDED.is_active,
+         sort_order = EXCLUDED.sort_order,
+         updated_at = now()
+       RETURNING *`,
+      [
+        rawId,
+        label,
+        emoji,
+        pack,
+        cost,
+        tier,
+        isBigGift,
+        glowColor,
+        glowSecondary,
+        headline,
+        JSON.stringify(particleGlyphs),
+        imageUrl,
+        isActive,
+        sortOrder,
+      ]
+    );
+    await redisDeleteKeys('handover:economy:catalog:v1');
+    signaling?.publishEvent?.('rooms_lobby', 'lobby_sync', {
+      type: 'economy_catalog_updated',
+      kind: 'gift',
+      id: rawId,
+      ts: Date.now(),
+    });
+    return { ok: true, action, gift: rows[0] };
+  }
+
+  if (action === 'update_frame') {
+    const id = String(body?.id || '').trim().toLowerCase();
+    if (!id) throw new Error('INVALID_FRAME_ID');
+    const name = String(body?.name || '').trim().slice(0, 64);
+    const tier = String(body?.tier || 'EPIC').trim().toUpperCase().slice(0, 24);
+    const priceDiamonds = Math.max(1, Math.min(5000000, Math.floor(Number(body?.priceDiamonds) || 6000)));
+    const tagline = String(body?.tagline || '').trim().slice(0, 140);
+    const isActive = body?.isActive !== undefined ? Boolean(body.isActive) : true;
+
+    const { rows } = await pgPool.query(
+      `UPDATE public.avatar_frame_catalog
+       SET name = coalesce(nullif($2, ''), name),
+           tier = coalesce(nullif($3, ''), tier),
+           price_diamonds = $4,
+           tagline = coalesce(nullif($5, ''), tagline),
+           is_active = $6,
+           updated_at = now()
+       WHERE id = $1
+       RETURNING *`,
+      [id, name, tier, priceDiamonds, tagline, isActive]
+    );
+    if (!rows[0]) throw new Error('FRAME_NOT_FOUND');
+    await redisDeleteKeys('handover:economy:catalog:v1');
+    signaling?.publishEvent?.('rooms_lobby', 'lobby_sync', {
+      type: 'economy_catalog_updated',
+      kind: 'frame',
+      id,
+      ts: Date.now(),
+    });
+    return { ok: true, action, frame: rows[0] };
+  }
+
+  if (action === 'update_topup_pack') {
+    const id = String(body?.id || '').trim().toLowerCase();
+    if (!id) throw new Error('INVALID_PACK_ID');
+    const title = String(body?.title || '').trim().slice(0, 64);
+    const badge = String(body?.badge ?? '').trim().slice(0, 24);
+    const diamonds = Math.max(1, Math.min(10000000, Math.floor(Number(body?.diamonds) || 500)));
+    const amountPaise = Math.max(100, Math.min(100000000, Math.floor(Number(body?.amountPaise) || 4900)));
+    const subtitle = String(body?.subtitle ?? '').trim().slice(0, 80);
+    const isActive = body?.isActive !== undefined ? Boolean(body.isActive) : true;
+
+    const { rows } = await pgPool.query(
+      `UPDATE public.diamond_topup_pack_catalog
+       SET title = coalesce(nullif($2, ''), title),
+           badge = $3,
+           diamonds = $4,
+           base_diamonds = $4,
+           bonus_diamonds = 0,
+           amount_paise = $5,
+           subtitle = $6,
+           is_active = $7,
+           updated_at = now()
+       WHERE id = $1
+       RETURNING *`,
+      [id, title, badge, diamonds, amountPaise, subtitle, isActive]
+    );
+    if (!rows[0]) throw new Error('PACK_NOT_FOUND');
+    await redisDeleteKeys('handover:economy:catalog:v1');
+    signaling?.publishEvent?.('rooms_lobby', 'lobby_sync', {
+      type: 'economy_catalog_updated',
+      kind: 'topup_pack',
+      id,
+      ts: Date.now(),
+    });
+    return { ok: true, action, pack: rows[0] };
   }
 
   throw new Error('UNSUPPORTED_ADMIN_ACTION');

@@ -228,7 +228,34 @@ export async function createStripeCheckoutOrder({ pgPool, profileId, packId, ret
     return { status: 401, body: { ok: false, error: 'UNAUTHORIZED' } };
   }
 
-  const pack = getStripePackById(packId);
+  let pack = null;
+  try {
+    const cleanPackId = String(packId || '').trim().toLowerCase();
+    const { rows: dbPackRows } = await pgPool.query(
+      `SELECT id, title, diamonds, base_diamonds, bonus_diamonds, amount_paise, currency
+       FROM public.diamond_topup_pack_catalog
+       WHERE id = $1 AND is_active = true
+       LIMIT 1`,
+      [cleanPackId]
+    );
+    if (dbPackRows[0]) {
+      const row = dbPackRows[0];
+      pack = {
+        id: row.id,
+        title: row.title,
+        diamonds: Number(row.diamonds) || 500,
+        baseDiamonds: Number(row.base_diamonds) || Number(row.diamonds) || 500,
+        bonusDiamonds: Number(row.bonus_diamonds) || 0,
+        amountPaise: Number(row.amount_paise) || 4900,
+        currency: row.currency || 'inr',
+      };
+    }
+  } catch {
+    // Fallback to static pack catalog if migration 035 is not yet applied
+  }
+  if (!pack) {
+    pack = getStripePackById(packId);
+  }
   if (!pack) {
     return { status: 400, body: { ok: false, error: 'INVALID_TOPUP_PACK' } };
   }

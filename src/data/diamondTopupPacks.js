@@ -79,6 +79,11 @@ export const DIAMOND_TOPUP_PACKS_INR = [
   },
 ];
 
+export function applyLiveTopupPacksCatalog(livePacks = []) {
+  if (!Array.isArray(livePacks) || livePacks.length === 0) return;
+  DIAMOND_TOPUP_PACKS_INR.splice(0, DIAMOND_TOPUP_PACKS_INR.length, ...livePacks);
+}
+
 export function getTopupPackById(packId) {
   const clean = String(packId || '').trim().toLowerCase();
   return DIAMOND_TOPUP_PACKS_INR.find((p) => p.id === clean) || null;

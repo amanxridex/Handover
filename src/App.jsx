@@ -69,6 +69,7 @@ import {
   subscribeRealtimeChannel,
 } from './services/notificationsService';
 import { fetchFeedPosts } from './services/feedService';
+import { fetchLiveEconomyCatalog } from './services/economyCatalogService';
 import {
   fetchMyDirectThreads,
   preloadDirectThreadsMessages,
@@ -718,6 +719,16 @@ export default function App() {
       }
     );
 
+    const unsubLobbyCatalog = subscribeRealtimeChannel(
+      'rooms_lobby',
+      'lobby_sync',
+      (payload) => {
+        if (payload?.type === 'economy_catalog_updated') {
+          fetchLiveEconomyCatalog({ force: true });
+        }
+      }
+    );
+
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
@@ -729,6 +740,7 @@ export default function App() {
     return () => {
       unsubNotif();
       unsubDm();
+      unsubLobbyCatalog();
       clearInterval(timer);
     };
   }, [
@@ -738,8 +750,9 @@ export default function App() {
     refreshGlobalIncomingDms,
   ]);
 
-  // Warm home feed immediately during splash for returning signed-in users
+  // Warm home feed & live economy catalog immediately during splash
   useEffect(() => {
+    fetchLiveEconomyCatalog().catch(() => {});
     if (!alreadyOnboarded) return;
     fetchFeedPosts().catch(() => {});
   }, [alreadyOnboarded]);

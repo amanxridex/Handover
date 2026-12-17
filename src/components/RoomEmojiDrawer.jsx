@@ -54,7 +54,14 @@ export default function RoomEmojiDrawer({
   const [activeGroup, setActiveGroup] = useState(initialGroup || 'All');
   const [activeStickerPack, setActiveStickerPack] = useState('romance');
   const [recentEmojis, setRecentEmojis] = useState(() => readRecentEmojis());
+  const [, setCatalogVersion] = useState(0);
   const dragStartYRef = useRef(null);
+
+  useEffect(() => {
+    const onCat = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener('handover-economy-catalog-updated', onCat);
+    return () => window.removeEventListener('handover-economy-catalog-updated', onCat);
+  }, []);
 
   useEffect(() => {
     if (open && initialGroup) {

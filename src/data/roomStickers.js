@@ -312,6 +312,15 @@ export const ROOM_STICKERS = [
 
 const STICKER_MAP = new Map(ROOM_STICKERS.map((s) => [s.id, s]));
 
+export function applyLiveGiftsCatalog(liveGifts = []) {
+  if (!Array.isArray(liveGifts) || liveGifts.length === 0) return;
+  ROOM_STICKERS.splice(0, ROOM_STICKERS.length, ...liveGifts);
+  STICKER_MAP.clear();
+  for (const s of ROOM_STICKERS) {
+    STICKER_MAP.set(s.id, s);
+  }
+}
+
 export function getRoomStickerById(id) {
   return STICKER_MAP.get(id) || null;
 }

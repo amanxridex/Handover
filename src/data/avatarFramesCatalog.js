@@ -91,6 +91,11 @@ export const AVATAR_FRAMES_CATALOG = [
   },
 ];
 
+export function applyLiveFramesCatalog(liveFrames = []) {
+  if (!Array.isArray(liveFrames) || liveFrames.length === 0) return;
+  AVATAR_FRAMES_CATALOG.splice(0, AVATAR_FRAMES_CATALOG.length, ...liveFrames);
+}
+
 export function getAvatarFrameById(frameId) {
   const clean = String(frameId || '').trim().toLowerCase();
   if (!clean) return null;

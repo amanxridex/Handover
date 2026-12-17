@@ -88,6 +88,7 @@ export default function DiamondShopScreen({
   const [shopSection, setShopSection] = useState('frames');
   const [frameState, setFrameState] = useState(() => getCachedAvatarFrames());
   const [busyFrameId, setBusyFrameId] = useState('');
+  const [, setCatalogVersion] = useState(0);
   const [previewFrameId, setPreviewFrameId] = useState(
     () => getCachedAvatarFrames()?.equipped_frame_id || AVATAR_FRAMES_CATALOG[0].id
   );
@@ -112,9 +113,12 @@ export default function DiamondShopScreen({
       }
     };
     window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    const onCat = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener('handover-economy-catalog-updated', onCat);
     return () => {
       window.removeEventListener('handover-diamonds-updated', onDiaUpdate);
       window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+      window.removeEventListener('handover-economy-catalog-updated', onCat);
     };
   }, []);
 

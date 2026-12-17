@@ -22,6 +22,13 @@ export default function ParticipantProfileDrawer({
   const [profile, setProfile] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
   const [activePack, setActivePack] = useState('romance');
+  const [, setCatalogVersion] = useState(0);
+
+  useEffect(() => {
+    const onCat = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener('handover-economy-catalog-updated', onCat);
+    return () => window.removeEventListener('handover-economy-catalog-updated', onCat);
+  }, []);
 
   const visibleStickers = useMemo(() => {
     if (activePack === 'all') return ROOM_STICKERS;

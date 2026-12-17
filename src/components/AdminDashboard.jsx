@@ -131,6 +131,7 @@ function writeStoredAdminToken(token) {
 const ADMIN_TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'users', label: 'Users' },
+  { id: 'economy', label: 'Economy & Store' },
   { id: 'rooms', label: 'Audio Rooms' },
   { id: 'calls', label: 'Voice Calls' },
   { id: 'content', label: 'Posts & Overs' },
@@ -160,6 +161,23 @@ export default function AdminDashboard() {
   const [contentView, setContentView] = useState('posts');
   const [topupUser, setTopupUser] = useState(null);
   const [topupAmount, setTopupAmount] = useState('50000');
+  const [ecoSubTab, setEcoSubTab] = useState('ledger'); // ledger | gifts | frames | packs
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [newGift, setNewGift] = useState({
+    id: '',
+    label: '',
+    emoji: '🎁',
+    pack: 'romance',
+    cost: 500,
+    isBigGift: true,
+    glowColor: '#ff4d8d',
+    glowSecondary: '#fde047',
+    headline: '',
+    imageUrl: '',
+  });
+  const [giftEdits, setGiftEdits] = useState({});
+  const [frameEdits, setFrameEdits] = useState({});
+  const [packEdits, setPackEdits] = useState({});
   const [data, setData] = useState(null);
 
   const showToast = useCallback((msg) => {
@@ -326,6 +344,35 @@ export default function AdminDashboard() {
     } finally {
       setBusyAction('');
       setConfirmEndAll(false);
+    }
+  };
+
+  const handleUploadGiftImage = async (file) => {
+    if (!file) return;
+    const ext = (file.name?.split('.').pop() || 'webp').toLowerCase().replace(/[^a-z0-9]/g, '') || 'webp';
+    setUploadingImg(true);
+    try {
+      const origin = getAwsApiOrigin();
+      const buf = await file.arrayBuffer();
+      const res = await fetch(`${origin}/api/adminyash/upload`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: buildAuthHeaders(null, {
+          'Content-Type': file.type || 'application/octet-stream',
+          'x-file-ext': ext,
+        }),
+        body: buf,
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.ok || !json.publicUrl) {
+        throw new Error(json?.error || 'Image upload failed');
+      }
+      setNewGift((prev) => ({ ...prev, imageUrl: json.publicUrl }));
+      showToast(`Uploaded image (${json.storage || 'saved'})`);
+    } catch (err) {
+      showToast(err?.message || 'Image upload failed');
+    } finally {
+      setUploadingImg(false);
     }
   };
 
@@ -854,6 +901,600 @@ export default function AdminDashboard() {
             </div>
           </section>
         )}
+
+        {data && activeTab === 'economy' && (() => {
+          const eco = data.economySummary || {};
+          const giftEvents = data.giftEvents || [];
+          const topGifters = data.topGifters || [];
+          const topReceivers = data.topReceivers || [];
+          const catalogGifts = data.catalog?.gifts || [];
+          const catalogFrames = data.catalog?.frames || [];
+          const catalogPacks = data.catalog?.topupPacks || [];
+
+          return (
+            <section>
+              {/* Diamond Burn & Economy Hero KPIs */}
+              <div className="adminy-hero-grid" style={{ marginBottom: 14 }}>
+                <div className="adminy-card">
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Total Diamonds Burned</span>
+                    <span className="adminy-pill is-live">+{fmtInt(eco.burned24hDiamonds)} / 24h</span>
+                  </div>
+                  <div className="adminy-big-val" style={{ color: '#fb7185' }}>
+                    🔥 {fmtInt(eco.totalBurnedDiamonds)}
+                  </div>
+                  <div className="adminy-meta-row">
+                    <span>Gifts: <strong>{fmtInt(eco.giftsBurnedDiamonds)}</strong></span>
+                    <span>Frames: <strong>{fmtInt(eco.framesBurnedDiamonds)}</strong></span>
+                  </div>
+                </div>
+
+                <div className="adminy-card">
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Room Gifts Burned</span>
+                    <span className="adminy-pill is-info">{fmtInt(eco.totalGiftEvents)} sends</span>
+                  </div>
+                  <div className="adminy-big-val" style={{ color: '#fde047' }}>
+                    🎁 {fmtInt(eco.giftsBurnedDiamonds)}
+                  </div>
+                  <div className="adminy-meta-row">
+                    <span>Total Gifting XP: <strong>{fmtInt(eco.totalGiftingXp)}</strong></span>
+                  </div>
+                </div>
+
+                <div className="adminy-card">
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Frames Burned</span>
+                    <span className="adminy-pill">{fmtInt(eco.totalFramesSold)} sold</span>
+                  </div>
+                  <div className="adminy-big-val" style={{ color: '#c084fc' }}>
+                    🖼️ {fmtInt(eco.framesBurnedDiamonds)}
+                  </div>
+                  <div className="adminy-meta-row">
+                    <span>Active Frames: <strong>{catalogFrames.filter((f) => f.is_active).length}</strong></span>
+                  </div>
+                </div>
+
+                <div className="adminy-card">
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Wallet Supply &amp; Inflow</span>
+                    <span className="adminy-pill is-live">₹{fmtInt(Math.round((eco.topupRevenuePaise || 0) / 100))}</span>
+                  </div>
+                  <div className="adminy-big-val" style={{ color: '#38bdf8' }}>
+                    💎 {fmtInt(eco.circulatingDiamonds)}
+                  </div>
+                  <div className="adminy-meta-row">
+                    <span>Paid: <strong>{fmtInt(eco.purchasedDiamonds)}</strong></span>
+                    <span>Daily: <strong>{fmtInt(eco.dailyClaimedDiamonds)}</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Sub-navigation */}
+              <div className="adminy-filter-row">
+                <div className="adminy-chip-row">
+                  {[
+                    { id: 'ledger', label: `🔥 Burn & Gift Ledger (${giftEvents.length})` },
+                    { id: 'gifts', label: `🎁 Gifts & Stickers (${catalogGifts.length})` },
+                    { id: 'frames', label: `🖼️ Avatar Frames (${catalogFrames.length})` },
+                    { id: 'packs', label: `💳 INR Top-Up Packs (${catalogPacks.length})` },
+                  ].map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      className={`adminy-chip ${ecoSubTab === st.id ? 'active' : ''}`}
+                      onClick={() => setEcoSubTab(st.id)}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {ecoSubTab === 'ledger' && (
+                <>
+                  <div className="adminy-two-col" style={{ marginBottom: 14 }}>
+                    <div className="adminy-card">
+                      <div className="adminy-card-head">
+                        <span className="adminy-label">Top Diamond Burners (Gifters)</span>
+                      </div>
+                      <div className="adminy-table-wrap">
+                        <table className="adminy-table">
+                          <thead>
+                            <tr>
+                              <th>User</th>
+                              <th>Burned (Sent)</th>
+                              <th>VIP</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {topGifters.length === 0 ? (
+                              <tr><td colSpan={3} style={{ color: '#94a3b8' }}>No gifts sent yet</td></tr>
+                            ) : topGifters.map((g) => (
+                              <tr key={`tg-${g.id}`}>
+                                <td><strong>@{g.username || g.full_name}</strong></td>
+                                <td style={{ color: '#fb7185', fontWeight: 700 }}>🔥 {fmtInt(g.gift_diamonds_sent)} 💎</td>
+                                <td><span className="adminy-pill is-info">VIP {g.profile_level || 1}</span></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                    <div className="adminy-card">
+                      <div className="adminy-card-head">
+                        <span className="adminy-label">Top Gift Receivers</span>
+                      </div>
+                      <div className="adminy-table-wrap">
+                        <table className="adminy-table">
+                          <thead>
+                            <tr>
+                              <th>User</th>
+                              <th>Gifts Received</th>
+                              <th>VIP</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {topReceivers.length === 0 ? (
+                              <tr><td colSpan={3} style={{ color: '#94a3b8' }}>No gifts received yet</td></tr>
+                            ) : topReceivers.map((r) => (
+                              <tr key={`tr-${r.id}`}>
+                                <td><strong>@{r.username || r.full_name}</strong></td>
+                                <td style={{ color: '#fde047', fontWeight: 700 }}>🎁 {fmtInt(r.gift_diamonds_received)} 💎</td>
+                                <td><span className="adminy-pill is-live">VIP {r.profile_level || 1}</span></td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="adminy-table-wrap">
+                    <table className="adminy-table">
+                      <thead>
+                        <tr>
+                          <th>Sender</th>
+                          <th>Gift</th>
+                          <th>Recipient</th>
+                          <th>Where (Room)</th>
+                          <th>Burned</th>
+                          <th>When</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {giftEvents.length === 0 ? (
+                          <tr><td colSpan={6} style={{ color: '#94a3b8' }}>No gift burn events recorded yet.</td></tr>
+                        ) : giftEvents.map((ev) => (
+                          <tr key={ev.id}>
+                            <td><strong>@{ev.sender_username || ev.sender_name || 'member'}</strong></td>
+                            <td>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                {ev.gift_image_url && (
+                                  <img
+                                    src={ev.gift_image_url}
+                                    alt={ev.gift_label}
+                                    style={{ width: 28, height: 28, objectFit: 'contain' }}
+                                  />
+                                )}
+                                <span>{ev.gift_label}</span>
+                                {ev.is_big_gift && <span className="adminy-pill is-warn">BIG</span>}
+                              </div>
+                            </td>
+                            <td>
+                              {ev.recipient_username ? (
+                                <strong>@{ev.recipient_username}</strong>
+                              ) : (
+                                <span style={{ color: '#94a3b8' }}>Full Room</span>
+                              )}
+                            </td>
+                            <td>{ev.room_name || (ev.room_id ? String(ev.room_id).slice(0, 8) : '—')}</td>
+                            <td style={{ color: '#fb7185', fontWeight: 800 }}>🔥 {fmtInt(ev.diamonds_spent)} 💎</td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(ev.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {ecoSubTab === 'gifts' && (
+                <>
+                  <div className="adminy-card" style={{ marginBottom: 14 }}>
+                    <div className="adminy-card-head">
+                      <span className="adminy-label">Add / Upload New Gift or Sticker (Live Without App Rebuild)</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="adminy-label">Gift Name</span>
+                        <input
+                          type="text"
+                          className="adminy-lock-input"
+                          placeholder="e.g. Golden Crown"
+                          value={newGift.label}
+                          onChange={(e) => setNewGift((p) => ({ ...p, label: e.target.value }))}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="adminy-label">Pack</span>
+                        <select
+                          className="adminy-lock-input"
+                          value={newGift.pack}
+                          onChange={(e) => setNewGift((p) => ({ ...p, pack: e.target.value }))}
+                        >
+                          <option value="romance">Romance</option>
+                          <option value="grand">Grand Gifts</option>
+                          <option value="vibes">Core Vibes</option>
+                          <option value="meme">Meme &amp; Roast</option>
+                          <option value="love">Love &amp; Glow</option>
+                          <option value="vip">VIP Luxury</option>
+                        </select>
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="adminy-label">Diamond Price (💎)</span>
+                        <input
+                          type="number"
+                          min="1"
+                          className="adminy-lock-input"
+                          value={newGift.cost}
+                          onChange={(e) => setNewGift((p) => ({ ...p, cost: Number(e.target.value) }))}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="adminy-label">Room Headline</span>
+                        <input
+                          type="text"
+                          className="adminy-lock-input"
+                          placeholder="Sent a Golden Crown!"
+                          value={newGift.headline}
+                          onChange={(e) => setNewGift((p) => ({ ...p, headline: e.target.value }))}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="adminy-label">Upload PNG/WebP Image</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/webp,image/jpeg,image/gif"
+                          className="adminy-lock-input"
+                          disabled={uploadingImg}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleUploadGiftImage(f);
+                          }}
+                        />
+                      </label>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="adminy-label">Or Image URL</span>
+                        <input
+                          type="text"
+                          className="adminy-lock-input"
+                          placeholder="/media/catalog/..."
+                          value={newGift.imageUrl}
+                          onChange={(e) => setNewGift((p) => ({ ...p, imageUrl: e.target.value }))}
+                        />
+                      </label>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12, gap: 10, flexWrap: 'wrap' }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: '#e2e8f0', fontSize: 13 }}>
+                        <input
+                          type="checkbox"
+                          checked={newGift.isBigGift}
+                          onChange={(e) => setNewGift((p) => ({ ...p, isBigGift: e.target.checked }))}
+                        />
+                        <span>Full-Room Glowing Big Gift Showcase</span>
+                      </label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        {newGift.imageUrl && (
+                          <img src={newGift.imageUrl} alt="Preview" style={{ width: 40, height: 40, objectFit: 'contain' }} />
+                        )}
+                        <button
+                          type="button"
+                          className="adminy-btn is-primary"
+                          disabled={uploadingImg || busyAction === 'upsert_gift' || !newGift.label.trim() || !newGift.imageUrl.trim()}
+                          onClick={async () => {
+                            await runAction(
+                              { action: 'upsert_gift', ...newGift },
+                              `Saved gift "${newGift.label}" (${fmtInt(newGift.cost)} 💎) — live in rooms!`
+                            );
+                            setNewGift((p) => ({ ...p, id: '', label: '', headline: '', imageUrl: '' }));
+                          }}
+                        >
+                          {uploadingImg ? 'Uploading...' : 'Publish Gift Live'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="adminy-table-wrap">
+                    <table className="adminy-table">
+                      <thead>
+                        <tr>
+                          <th>Gift</th>
+                          <th>Pack</th>
+                          <th>Label</th>
+                          <th>Price (💎)</th>
+                          <th>Big Gift</th>
+                          <th>Active</th>
+                          <th>Save</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {catalogGifts.map((g) => {
+                          const ed = giftEdits[g.id] || {};
+                          const curLabel = ed.label ?? g.label;
+                          const curCost = ed.cost ?? g.cost;
+                          const curActive = ed.is_active ?? g.is_active;
+                          return (
+                            <tr key={g.id}>
+                              <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                  <img src={g.image_url} alt={g.label} style={{ width: 32, height: 32, objectFit: 'contain' }} />
+                                  <span style={{ fontSize: 11, color: '#94a3b8' }}>{g.id}</span>
+                                </div>
+                              </td>
+                              <td><span className="adminy-pill">{g.pack}</span></td>
+                              <td>
+                                <input
+                                  type="text"
+                                  className="adminy-lock-input"
+                                  style={{ padding: '6px 8px', minWidth: 120 }}
+                                  value={curLabel}
+                                  onChange={(e) => setGiftEdits((prev) => ({ ...prev, [g.id]: { ...ed, label: e.target.value } }))}
+                                />
+                              </td>
+                              <td>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  className="adminy-lock-input"
+                                  style={{ padding: '6px 8px', width: 96 }}
+                                  value={curCost}
+                                  onChange={(e) => setGiftEdits((prev) => ({ ...prev, [g.id]: { ...ed, cost: Number(e.target.value) } }))}
+                                />
+                              </td>
+                              <td>{g.is_big_gift ? '🌟 Yes' : 'Mini'}</td>
+                              <td>
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(curActive)}
+                                  onChange={(e) => setGiftEdits((prev) => ({ ...prev, [g.id]: { ...ed, is_active: e.target.checked } }))}
+                                />
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="adminy-btn is-primary"
+                                  disabled={busyAction === 'upsert_gift'}
+                                  onClick={() =>
+                                    runAction(
+                                      {
+                                        action: 'upsert_gift',
+                                        id: g.id,
+                                        label: curLabel,
+                                        emoji: g.emoji,
+                                        pack: g.pack,
+                                        cost: Number(curCost) || g.cost,
+                                        tier: g.tier,
+                                        isBigGift: g.is_big_gift,
+                                        glowColor: g.glow_color,
+                                        glowSecondary: g.glow_secondary,
+                                        headline: g.headline,
+                                        particleGlyphs: g.particle_glyphs,
+                                        imageUrl: g.image_url,
+                                        isActive: Boolean(curActive),
+                                        sortOrder: g.sort_order,
+                                      },
+                                      `Updated ${curLabel} → ${fmtInt(curCost)} 💎`
+                                    )
+                                  }
+                                >
+                                  Save
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+
+              {ecoSubTab === 'frames' && (
+                <div className="adminy-table-wrap">
+                  <table className="adminy-table">
+                    <thead>
+                      <tr>
+                        <th>Frame ID</th>
+                        <th>Name</th>
+                        <th>Tier</th>
+                        <th>Price (💎)</th>
+                        <th>Active</th>
+                        <th>Save</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {catalogFrames.map((f) => {
+                        const ed = frameEdits[f.id] || {};
+                        const curName = ed.name ?? f.name;
+                        const curTier = ed.tier ?? f.tier;
+                        const curPrice = ed.price_diamonds ?? f.price_diamonds;
+                        const curActive = ed.is_active ?? f.is_active;
+                        return (
+                          <tr key={f.id}>
+                            <td style={{ fontSize: 12, color: '#94a3b8' }}>{f.id}</td>
+                            <td>
+                              <input
+                                type="text"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', minWidth: 150 }}
+                                value={curName}
+                                onChange={(e) => setFrameEdits((prev) => ({ ...prev, [f.id]: { ...ed, name: e.target.value } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="text"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', width: 110 }}
+                                value={curTier}
+                                onChange={(e) => setFrameEdits((prev) => ({ ...prev, [f.id]: { ...ed, tier: e.target.value } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="1"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', width: 110 }}
+                                value={curPrice}
+                                onChange={(e) => setFrameEdits((prev) => ({ ...prev, [f.id]: { ...ed, price_diamonds: Number(e.target.value) } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(curActive)}
+                                onChange={(e) => setFrameEdits((prev) => ({ ...prev, [f.id]: { ...ed, is_active: e.target.checked } }))}
+                              />
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="adminy-btn is-primary"
+                                disabled={busyAction === 'update_frame'}
+                                onClick={() =>
+                                  runAction(
+                                    {
+                                      action: 'update_frame',
+                                      id: f.id,
+                                      name: curName,
+                                      tier: curTier,
+                                      priceDiamonds: Number(curPrice) || f.price_diamonds,
+                                      tagline: f.tagline,
+                                      isActive: Boolean(curActive),
+                                    },
+                                    `Updated frame ${curName} → ${fmtInt(curPrice)} 💎`
+                                  )
+                                }
+                              >
+                                Save
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {ecoSubTab === 'packs' && (
+                <div className="adminy-table-wrap">
+                  <table className="adminy-table">
+                    <thead>
+                      <tr>
+                        <th>Pack</th>
+                        <th>Title</th>
+                        <th>Badge</th>
+                        <th>Diamonds (💎)</th>
+                        <th>Price (₹ INR)</th>
+                        <th>Active</th>
+                        <th>Save</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {catalogPacks.map((pk) => {
+                        const ed = packEdits[pk.id] || {};
+                        const curTitle = ed.title ?? pk.title;
+                        const curBadge = ed.badge ?? pk.badge;
+                        const curDiamonds = ed.diamonds ?? pk.diamonds;
+                        const curRupees = ed.rupees ?? Math.round((pk.amount_paise || 4900) / 100);
+                        const curActive = ed.is_active ?? pk.is_active;
+                        return (
+                          <tr key={pk.id}>
+                            <td style={{ fontSize: 12, color: '#94a3b8' }}>{pk.id}</td>
+                            <td>
+                              <input
+                                type="text"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', minWidth: 150 }}
+                                value={curTitle}
+                                onChange={(e) => setPackEdits((prev) => ({ ...prev, [pk.id]: { ...ed, title: e.target.value } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="text"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', width: 100 }}
+                                value={curBadge}
+                                onChange={(e) => setPackEdits((prev) => ({ ...prev, [pk.id]: { ...ed, badge: e.target.value } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="1"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', width: 100 }}
+                                value={curDiamonds}
+                                onChange={(e) => setPackEdits((prev) => ({ ...prev, [pk.id]: { ...ed, diamonds: Number(e.target.value) } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="number"
+                                min="1"
+                                className="adminy-lock-input"
+                                style={{ padding: '6px 8px', width: 90 }}
+                                value={curRupees}
+                                onChange={(e) => setPackEdits((prev) => ({ ...prev, [pk.id]: { ...ed, rupees: Number(e.target.value) } }))}
+                              />
+                            </td>
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(curActive)}
+                                onChange={(e) => setPackEdits((prev) => ({ ...prev, [pk.id]: { ...ed, is_active: e.target.checked } }))}
+                              />
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="adminy-btn is-primary"
+                                disabled={busyAction === 'update_topup_pack'}
+                                onClick={() =>
+                                  runAction(
+                                    {
+                                      action: 'update_topup_pack',
+                                      id: pk.id,
+                                      title: curTitle,
+                                      badge: curBadge,
+                                      diamonds: Number(curDiamonds) || pk.diamonds,
+                                      amountPaise: Math.max(100, Math.round((Number(curRupees) || 49) * 100)),
+                                      subtitle: pk.subtitle,
+                                      isActive: Boolean(curActive),
+                                    },
+                                    `Updated ${curTitle} → ${fmtInt(curDiamonds)} 💎 for ₹${fmtInt(curRupees)}`
+                                  )
+                                }
+                              >
+                                Save
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {data && activeTab === 'rooms' && (
           <section>
