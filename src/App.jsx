@@ -195,7 +195,14 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     settingsOpen: false,
     dailyDiamondsOpen: false,
     diamondShopOpen: false,
+    focusedOverId: '',
   };
+  const urlParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const queryOverId = String(urlParams?.get('over') || '').trim();
+  if (alreadyOnboarded && queryOverId) {
+    return { ...base, flowStep: 'main', activeTab: 'overs', focusedOverId: queryOverId };
+  }
   if (!alreadyOnboarded) {
     if (path === '/signin') return { ...base, flowStep: 'signin' };
     if (path === '/signup' || path === '/onboarding/profile') {
@@ -241,6 +248,10 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
   if (path === '/chat') return { ...base, flowStep: 'main', activeTab: 'chat' };
   if (path === '/calls') return { ...base, flowStep: 'main', activeTab: 'chat', callsHistoryOpen: true };
   if (path === '/overs') return { ...base, flowStep: 'main', activeTab: 'overs' };
+  if (path.startsWith('/overs/')) {
+    const overId = path.slice('/overs/'.length).trim();
+    return { ...base, flowStep: 'main', activeTab: 'overs', focusedOverId: overId };
+  }
   if (path.startsWith('/chat/')) {
     return {
       ...base,
@@ -371,6 +382,9 @@ export default function App() {
   const [editingDealObj, setEditingDealObj] = useState(null);
   const [selectedPost, setSelectedPost] = useState(null);
   const [customOvers, setCustomOvers] = useState([]);
+  const [focusedOverId, setFocusedOverId] = useState(
+    initialRouteSnap.focusedOverId || ''
+  );
   const [activeChatId, setActiveChatId] = useState(initialRouteSnap.activeChatId);
   const [callsHistoryOpen, setCallsHistoryOpen] = useState(
     Boolean(initialRouteSnap.callsHistoryOpen)
@@ -2483,6 +2497,11 @@ export default function App() {
             onOpenProfile={(target) => {
               openTargetProfile(target, { closeChat: true });
             }}
+            onOpenSharedOver={(overId) => {
+              if (!overId) return;
+              setFocusedOverId(String(overId));
+              setActiveTab('overs');
+            }}
           />
         ) : activeTab === 'overs' ? (
           <OversScreen
@@ -2491,6 +2510,8 @@ export default function App() {
               username: setupData.username,
             }}
             extraOvers={customOvers}
+            focusedOverId={focusedOverId}
+            onClearFocusedOver={() => setFocusedOverId('')}
             tabs={TABS}
             activeTab={activeTab}
             onSelectTab={handleTabSelect}

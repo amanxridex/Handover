@@ -42,6 +42,11 @@ function resolveOverAvatar(row) {
 
 function mapOverRow(row) {
   const isVideo = row.media_type !== 'image';
+  const rawThumb = String(row.thumbnail_url || '');
+  const compactThumb =
+    import.meta.env.PROD && rawThumb.startsWith('data:') && isUuid(row.id)
+      ? `/api/avatar?id=${row.id}&kind=over_thumb`
+      : rawThumb;
   return {
     id: row.id,
     authorId: row.author_id || '',
@@ -52,7 +57,7 @@ function mapOverRow(row) {
     avatar: resolveOverAvatar(row),
     videoUrl: isVideo ? row.media_url : undefined,
     media: isVideo ? undefined : row.media_url,
-    thumbnailUrl: row.thumbnail_url || (!isVideo ? row.media_url : '') || '',
+    thumbnailUrl: compactThumb || (!isVideo ? row.media_url : '') || '',
     caption: row.caption || '',
     tag: row.tag || row.audio_label || 'Handover · Over',
     audioLabel: row.audio_label || 'Original audio',
@@ -88,6 +93,44 @@ export async function fetchMyFollowingIds(profileId) {
 export function getCachedOversFeed() {
   const cached = getCachedValue('overs:feed:v1');
   return Array.isArray(cached) ? cached : null;
+}
+
+export async function fetchOverById(overId) {
+  const cleanId = String(overId || '').trim();
+  if (!cleanId) return null;
+
+  const cachedList = getCachedOversFeed();
+  const cachedMatch = Array.isArray(cachedList)
+    ? cachedList.find((o) => String(o.id) === cleanId)
+    : null;
+  if (cachedMatch) return cachedMatch;
+
+  try {
+    const res = await fetch(
+      resolveAwsEndpointUrl(`/api/overs?id=${encodeURIComponent(cleanId)}`)
+    );
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.data && json.data.id) {
+        return mapOverRow(json.data);
+      }
+    }
+  } catch {
+    // Fallback to direct Supabase query
+  }
+
+  if (!isSupabaseConfigured || !supabase || !isUuid(cleanId)) return null;
+  try {
+    const { data, error } = await supabase
+      .from('overs')
+      .select(OVERS_SLIM_COLUMNS)
+      .eq('id', cleanId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return mapOverRow(data);
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchOversFeed({

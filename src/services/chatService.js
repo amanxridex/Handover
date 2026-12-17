@@ -16,6 +16,7 @@ import {
   broadcastRealtimeEvent,
   sanitizeRealtimeAvatar,
 } from './realtimeService';
+import { formatDmPreviewText } from '../utils/overShare';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,7 +67,7 @@ function mapThreadRow(row) {
     name: row.name || 'Handover Member',
     username: row.username || '',
     avatar: compactChatAvatar(row.avatar, row.id),
-    preview: row.preview || '',
+    preview: formatDmPreviewText(row.preview || ''),
     lastAt: row.lastAt || null,
     lastMessageId: row.lastMessageId || '',
     lastSenderId: row.lastSenderId || '',
@@ -179,7 +180,7 @@ export function upsertDmThreadInCache({
       name: prev?.name || peerName || 'Handover Member',
       shortName: prev?.shortName || (peerName || 'Member').split(' ')[0],
       avatar: prev?.avatar || compactChatAvatar(peerAvatar, peerId),
-      preview: text || prev?.preview || '',
+      preview: formatDmPreviewText(text) || prev?.preview || '',
       lastAt: nowIso,
       lastMessageId: lastMessageId || prev?.lastMessageId || '',
       lastSenderId: senderId || prev?.lastSenderId || '',

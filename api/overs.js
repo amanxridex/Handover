@@ -4,7 +4,7 @@ import {
   respondWithRedisCache,
 } from './_lib/redisCache.js';
 
-const OVERS_CACHE_KEY = 'handover:overs:feed:v1';
+const OVERS_CACHE_KEY = 'handover:overs:feed:v2';
 
 const OVERS_SLIM_COLUMNS =
   'id, author_id, author_name, author_username, author_role, media_url, thumbnail_url, media_type, caption, tag, audio_label, duration_seconds, likes_count, comments_count, created_at';
@@ -15,15 +15,27 @@ function mapCompactOverRow(row) {
     : row.author_avatar_url && row.author_avatar_url.length <= 2048
       ? row.author_avatar_url
       : '';
+  const rawThumb = String(row.thumbnail_url || '');
+  const thumbnailUrl =
+    rawThumb && (rawThumb.startsWith('data:') || rawThumb.length > 4096) && row.id
+      ? `/api/avatar?id=${row.id}&kind=over_thumb`
+      : rawThumb;
   return {
     ...row,
+    thumbnail_url: thumbnailUrl,
     author_avatar_url: avatarUrl,
   };
 }
 
 export default async function handler(req, res) {
   if (req.method === 'POST' || req.method === 'DELETE') {
-    await redisDeleteKeys(OVERS_CACHE_KEY);
+    await redisDeleteKeys(
+      OVERS_CACHE_KEY,
+      'handover:overs:feed:v1',
+      'handover:overs:feed:v2:12',
+      'handover:overs:feed:v2:15',
+      'handover:overs:feed:v2:20'
+    );
     return res.status(200).json({ ok: true, invalidated: OVERS_CACHE_KEY });
   }
 
@@ -34,6 +46,28 @@ export default async function handler(req, res) {
   const supabase = getServerSupabase();
   if (!supabase) {
     return res.status(503).json({ ok: false, error: 'DB_UNAVAILABLE' });
+  }
+
+  const singleId = String(req.query?.id || '').trim();
+  if (singleId) {
+    try {
+      return await respondWithRedisCache(req, res, {
+        key: `handover:overs:item:v1:${singleId}`,
+        ttlSeconds: 300,
+        staleSeconds: 300,
+        loader: async () => {
+          const { data, error } = await supabase
+            .from('overs')
+            .select(OVERS_SLIM_COLUMNS)
+            .eq('id', singleId)
+            .maybeSingle();
+          if (error || !data) return null;
+          return mapCompactOverRow(data);
+        },
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || 'ERROR' });
+    }
   }
 
   const rawLimit = Number(req.query?.limit || 15);
@@ -75,7 +109,8 @@ export default async function handler(req, res) {
   try {
     return await respondWithRedisCache(req, res, {
       key: cacheKey,
-      ttlSeconds: 45,
+      ttlSeconds: 120,
+      staleSeconds: 120,
       loader: async () => {
         const { data, error } = await supabase
           .from('overs')

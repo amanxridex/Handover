@@ -27,6 +27,7 @@ import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge'
 import BottomNav from './BottomNav';
 import { FramedCircleAvatar } from './AvatarFrameRing';
 import CommentsDrawer from './CommentsDrawer';
+import SnowfallOverlay from './SnowfallOverlay';
 import {
   BellIcon,
   ChevronDownIcon,
@@ -544,6 +545,9 @@ export default function HomeFeedScreen({
         </div>
       )}
 
+      {/* Minimal Christmas Snowfall */}
+      <SnowfallOverlay />
+
       {/* Scrollable Feed Content */}
       <div
         ref={feedScrollRef}
@@ -593,7 +597,7 @@ export default function HomeFeedScreen({
               }}
               aria-expanded={feedMenuOpen}
             >
-              <span>{feedMode}</span>
+              <span>{feedMode} <span className="xmas-feed-badge" aria-hidden="true">🎄</span></span>
               <ChevronDownIcon />
             </button>
 

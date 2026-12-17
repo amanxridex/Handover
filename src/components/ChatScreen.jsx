@@ -20,6 +20,7 @@ import {
 } from '../services/realtimeService';
 import { playNotificationSound } from '../services/soundService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
+import { parseOverShareMessage } from '../utils/overShare';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import BottomNav from './BottomNav';
 import {
@@ -72,6 +73,7 @@ export default function ChatScreen({
   onOpenProfile,
   onStartVoiceCall,
   onOpenCallsHistory,
+  onOpenSharedOver,
 }) {
   const messagesContainerRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -1027,7 +1029,8 @@ export default function ChatScreen({
                   </div>
                 );
               }
-              const isShort = msg.text.length <= 36 && !msg.text.includes('\n');
+              const sharedOver = parseOverShareMessage(msg.text);
+              const isShort = !sharedOver && msg.text.length <= 36 && !msg.text.includes('\n');
               const isFlying =
                 flyingIds.has(msg.id) ||
                 Boolean(msg.clientKey && flyingIds.has(msg.clientKey));
@@ -1037,12 +1040,42 @@ export default function ChatScreen({
                   key={msg.clientKey || msg.id}
                   className={`chat-bubble ${msg.from === 'me' ? 'me' : 'them'} ${
                     isShort && !msg.failed ? 'inline' : 'stacked'
-                  } ${msg.failed ? 'is-failed' : ''} ${
+                  } ${sharedOver ? 'has-over-share' : ''} ${msg.failed ? 'is-failed' : ''} ${
                     isFlying ? 'is-flying' : ''
                   } ${isIncomingAnim ? 'is-incoming' : ''}`}
                   onClick={msg.failed ? () => handleRetryMessage(msg) : undefined}
                 >
-                  <span className="chat-bubble-text">{msg.text}</span>
+                  {sharedOver ? (
+                    <button
+                      type="button"
+                      className="dm-over-share-card"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerLightHaptic();
+                        onOpenSharedOver?.(sharedOver.id);
+                      }}
+                    >
+                      <div className="dm-over-share-thumb-wrap">
+                        {sharedOver.thumbnailUrl ? (
+                          <img
+                            src={sharedOver.thumbnailUrl}
+                            alt={sharedOver.caption || 'Shared Over'}
+                            className="dm-over-share-thumb"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="dm-over-share-fallback" />
+                        )}
+                        <span className="dm-over-share-play">▶ Over</span>
+                      </div>
+                      <div className="dm-over-share-meta">
+                        <strong>@{sharedOver.username}</strong>
+                        <span>{sharedOver.caption || 'Tap to watch Over'}</span>
+                      </div>
+                    </button>
+                  ) : (
+                    <span className="chat-bubble-text">{msg.text}</span>
+                  )}
                   <span className="chat-bubble-time">
                     {msg.failed ? 'Not sent · Tap to retry' : msg.time}
                     {msg.from === 'me' && !msg.failed && (

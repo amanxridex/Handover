@@ -4,11 +4,18 @@ import {
   addOverCommentInDb,
   fetchMyFollowingIds,
   fetchMyLikedOvers,
+  fetchOverById,
   fetchOverCommentsFromDb,
   fetchOversFeed,
   getCachedOversFeed,
   toggleOverLikeInDb,
 } from '../services/oversService';
+import {
+  fetchMyDirectThreads,
+  getCachedDirectThreads,
+  sendDirectMessage,
+} from '../services/chatService';
+import { encodeOverShareMessage } from '../utils/overShare';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import avatarJacob from '../assets/avatar-jacob.jpg';
@@ -34,6 +41,8 @@ function withFirstFrameHint(url) {
 export default function OversScreen({
   currentUser,
   extraOvers = [],
+  focusedOverId = '',
+  onClearFocusedOver,
   tabs,
   activeTab,
   onSelectTab,
@@ -68,6 +77,11 @@ export default function OversScreen({
   const [loadingComments, setLoadingComments] = useState(false);
   const [activeCommentOverId, setActiveCommentOverId] = useState(null);
   const [commentDraft, setCommentDraft] = useState('');
+  const [shareOverItem, setShareOverItem] = useState(null);
+  const [sharePeers, setSharePeers] = useState(() => getCachedDirectThreads() || []);
+  const [shareQuery, setShareQuery] = useState('');
+  const [shareSentIds, setShareSentIds] = useState({});
+  const [shareBusyId, setShareBusyId] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const feedRef = useRef(null);
   const videoRefs = useRef({});
@@ -208,6 +222,66 @@ export default function OversScreen({
         fetch(url, { headers: { Range: 'bytes=0-262143' } }).catch(() => {});
       });
   }, [activeIndex, visibleOvers, hasMore, loadingMore, loadMoreOvers]);
+
+  // Focus & jump directly to a shared/deep-linked Over
+  useEffect(() => {
+    const targetId = String(focusedOverId || '').trim();
+    if (!targetId) return undefined;
+    let active = true;
+
+    const jumpToSlide = (id) => {
+      setFilter('for-you');
+      setActiveSlideId(id);
+      requestAnimationFrame(() => {
+        const el = feedRef.current?.querySelector(`[data-over-id="${id}"]`);
+        if (el) el.scrollIntoView({ behavior: 'auto' });
+      });
+    };
+
+    const existing = allOvers.find((o) => String(o.id) === targetId);
+    if (existing) {
+      jumpToSlide(existing.id);
+      onClearFocusedOver?.();
+      return undefined;
+    }
+
+    fetchOverById(targetId).then((fetched) => {
+      if (!active || !fetched) return;
+      setDbOvers((prev) =>
+        prev.some((p) => String(p.id) === String(fetched.id))
+          ? prev
+          : [fetched, ...prev]
+      );
+      setTimeout(() => {
+        if (!active) return;
+        jumpToSlide(fetched.id);
+        onClearFocusedOver?.();
+      }, 40);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [focusedOverId, allOvers, onClearFocusedOver]);
+
+  // Warm next 2 Over videos (first 256 KB range) so vertical swipes start playing faster
+  useEffect(() => {
+    const nextSlides = [
+      visibleOvers[activeIndex + 1],
+      visibleOvers[activeIndex + 2],
+    ].filter((s) => s?.videoUrl && !String(s.videoUrl).startsWith('data:'));
+
+    for (const slide of nextSlides) {
+      const url = String(slide.videoUrl);
+      if (prefetchedUrlsRef.current.has(url)) continue;
+      prefetchedUrlsRef.current.add(url);
+      fetch(url, {
+        method: 'GET',
+        mode: 'cors',
+        headers: { Range: 'bytes=0-262143' },
+      }).catch(() => {});
+    }
+  }, [activeIndex, visibleOvers]);
 
   // Dual tracking (IntersectionObserver + snap scroll settle) so fast flicks always lock activeSlideId
   useEffect(() => {
@@ -388,10 +462,65 @@ export default function OversScreen({
 
   const handleShare = (item) => {
     triggerLightHaptic();
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(`https://handover.playstax.xyz/overs/${item.id}`).catch(() => {});
+    setShareOverItem(item);
+    setShareQuery('');
+    setShareSentIds({});
+    if (sharePeers.length === 0) {
+      fetchMyDirectThreads()
+        .then((threads) => {
+          if (Array.isArray(threads)) setSharePeers(threads);
+        })
+        .catch(() => {});
     }
-    showToast(`Link copied for @${item.username}`);
+  };
+
+  const handleSendOverToDm = async (peer) => {
+    if (!shareOverItem || !peer?.id || shareBusyId) return;
+    triggerLightHaptic();
+    setShareBusyId(peer.id);
+    try {
+      const encoded = encodeOverShareMessage(shareOverItem);
+      const res = await sendDirectMessage(peer.id, encoded);
+      if (res?.ok !== false) {
+        triggerSuccessHaptic();
+        setShareSentIds((prev) => ({ ...prev, [peer.id]: true }));
+        showToast(`Sent to ${peer.name || `@${peer.username}`}`);
+      } else {
+        showToast(res?.error || 'Could not send');
+      }
+    } catch {
+      showToast('Could not send Over');
+    } finally {
+      setShareBusyId('');
+    }
+  };
+
+  const handleCopyShareLink = () => {
+    if (!shareOverItem) return;
+    triggerLightHaptic();
+    const url = `https://handover.playstax.xyz/?over=${encodeURIComponent(shareOverItem.id)}`;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url).catch(() => {});
+    }
+    showToast(`Link copied for @${shareOverItem.username}`);
+  };
+
+  const handleNativeShare = async () => {
+    if (!shareOverItem) return;
+    const url = `https://handover.playstax.xyz/?over=${encodeURIComponent(shareOverItem.id)}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Over by @${shareOverItem.username}`,
+          text: shareOverItem.caption || 'Watch this Over on Handover',
+          url,
+        });
+        return;
+      } catch {
+        // Fallback to copy
+      }
+    }
+    handleCopyShareLink();
   };
 
   const handleAddComment = async (e) => {
@@ -985,6 +1114,102 @@ export default function OversScreen({
       {toastMsg && (
         <div className="overs-toast" role="status" aria-live="polite">
           {toastMsg}
+        </div>
+      )}
+
+      {/* Share Over to DM Sheet */}
+      {shareOverItem && (
+        <div
+          className="overs-comments-backdrop"
+          onClick={() => setShareOverItem(null)}
+          role="presentation"
+        >
+          <div
+            className="overs-comments-sheet overs-share-sheet"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="Share Over"
+          >
+            <div className="sheet-handle" />
+            <div className="overs-comments-header">
+              <span>Share Over</span>
+              <button
+                type="button"
+                className="overs-comments-close"
+                onClick={() => setShareOverItem(null)}
+              >
+                Done
+              </button>
+            </div>
+
+            <div className="overs-share-actions-bar">
+              <button
+                type="button"
+                className="overs-share-action-pill"
+                onClick={handleCopyShareLink}
+              >
+                🔗 Copy Link
+              </button>
+              <button
+                type="button"
+                className="overs-share-action-pill"
+                onClick={handleNativeShare}
+              >
+                📤 Share Externally
+              </button>
+            </div>
+
+            <input
+              type="search"
+              className="overs-share-search"
+              placeholder="Search people in DM..."
+              value={shareQuery}
+              onChange={(e) => setShareQuery(e.target.value)}
+            />
+
+            <div className="overs-share-peers-list">
+              {sharePeers
+                .filter((p) => {
+                  const q = shareQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    String(p.name || '').toLowerCase().includes(q) ||
+                    String(p.username || '').toLowerCase().includes(q)
+                  );
+                })
+                .slice(0, 20)
+                .map((peer) => {
+                  const sent = Boolean(shareSentIds[peer.id]);
+                  const busy = shareBusyId === peer.id;
+                  return (
+                    <div key={peer.id} className="overs-share-peer-row">
+                      <img
+                        src={peer.avatar || avatarJacob}
+                        alt={peer.name || 'User'}
+                        className="overs-share-peer-avatar"
+                      />
+                      <div className="overs-share-peer-meta">
+                        <strong>{peer.name || 'Handover Member'}</strong>
+                        <span>{peer.username ? `@${peer.username}` : 'Direct Message'}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`overs-share-send-btn ${sent ? 'is-sent' : ''}`}
+                        disabled={sent || Boolean(shareBusyId)}
+                        onClick={() => handleSendOverToDm(peer)}
+                      >
+                        {sent ? 'Sent ✓' : busy ? '...' : 'Send'}
+                      </button>
+                    </div>
+                  );
+                })}
+              {sharePeers.length === 0 && (
+                <p className="overs-comments-empty">
+                  Start a DM chat first to send Overs directly to friends!
+                </p>
+              )}
+            </div>
+          </div>
         </div>
       )}
 

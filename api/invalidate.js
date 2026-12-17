@@ -2,7 +2,16 @@ import { redisDeleteKeys } from './_lib/redisCache.js';
 
 const TAG_MAP = {
   feed: ['handover:feed:posts:v3', 'handover:feed:posts:v2', 'handover:feed:posts:v1'],
-  overs: ['handover:overs:feed:v1', 'handover:overs:feed:v1:12', 'handover:overs:feed:v1:15', 'handover:overs:feed:v1:20'],
+  overs: [
+    'handover:overs:feed:v2',
+    'handover:overs:feed:v2:12',
+    'handover:overs:feed:v2:15',
+    'handover:overs:feed:v2:20',
+    'handover:overs:feed:v1',
+    'handover:overs:feed:v1:12',
+    'handover:overs:feed:v1:15',
+    'handover:overs:feed:v1:20',
+  ],
   deals: ['handover:deals:active:v1'],
   founders: ['handover:founders:directory:v2', 'handover:founders:directory:v1'],
   creators: ['handover:creators:directory:v1'],
