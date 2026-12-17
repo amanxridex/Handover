@@ -312,7 +312,7 @@ export default function RajTagPanel() {
       <header className="rajpanel-header">
         <div>
           <span className="rajpanel-badge">RAJPANEL · CHROME MOBILE</span>
-          <h1>Official &amp; Profile Tags</h1>
+          <h1>Official Tags &amp; Frames</h1>
         </div>
         <button
           type="button"
@@ -363,7 +363,55 @@ export default function RajTagPanel() {
         </div>
       </section>
 
-      {/* 2. Selected User Active Tags */}
+      {/* Official Admin-Only Frames (Always Visible) */}
+      {ADMIN_ONLY_FRAMES.length > 0 && (
+        <section className="rajpanel-card">
+          <label className="rajpanel-label">
+            2. Official Frame (Admin Grant Only)
+            {selectedUser ? ` · @${selectedUser.username}` : ' · Select a user above'}
+          </label>
+          <div className="rajpanel-tags-grid" style={{ maxHeight: 'none', marginTop: 8 }}>
+            {ADMIN_ONLY_FRAMES.map((frame) => {
+              const owned = Array.isArray(selectedUser?.owned_frame_ids)
+                ? selectedUser.owned_frame_ids.includes(frame.id)
+                : false;
+              const equipped = selectedUser?.equipped_frame_id === frame.id;
+              const busy = busyTagId === `frame:${frame.id}`;
+              return (
+                <div key={frame.id} className="rajpanel-tag-row">
+                  <img
+                    src={frame.svgUrl}
+                    alt={frame.name}
+                    style={{ width: 46, height: 46, objectFit: 'contain', flexShrink: 0 }}
+                  />
+                  <div className="rajpanel-tag-info">
+                    <strong>
+                      {frame.name} <span className="rajpanel-official-chip">ADMIN ONLY</span>
+                    </strong>
+                    <span>
+                      {equipped
+                        ? 'Owned & Equipped'
+                        : owned
+                          ? 'Owned (Not Equipped)'
+                          : frame.tagline}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`rajpanel-grant-btn ${owned ? 'is-owned' : ''}`}
+                    disabled={!selectedUser || busy}
+                    onClick={() => handleFrameAction(frame.id, owned ? 'revoke' : 'grant')}
+                  >
+                    {busy ? '...' : owned ? 'Revoke' : 'Grant & Equip'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Selected User Active Tags */}
       {selectedUser && (
         <section className="rajpanel-card">
           <div className="rajpanel-sel-head">
@@ -406,50 +454,7 @@ export default function RajTagPanel() {
         </section>
       )}
 
-      {/* Official Admin-Only Frames */}
-      {selectedUser && ADMIN_ONLY_FRAMES.length > 0 && (
-        <section className="rajpanel-card">
-          <label className="rajpanel-label">Official Frame (Admin Grant Only)</label>
-          <div className="rajpanel-tags-grid" style={{ maxHeight: 'none', marginTop: 8 }}>
-            {ADMIN_ONLY_FRAMES.map((frame) => {
-              const owned = Array.isArray(selectedUser.owned_frame_ids)
-                ? selectedUser.owned_frame_ids.includes(frame.id)
-                : false;
-              const equipped = selectedUser.equipped_frame_id === frame.id;
-              const busy = busyTagId === `frame:${frame.id}`;
-              return (
-                <div key={frame.id} className="rajpanel-tag-row">
-                  <img
-                    src={frame.svgUrl}
-                    alt={frame.name}
-                    style={{ width: 44, height: 44, objectFit: 'contain', flexShrink: 0 }}
-                  />
-                  <div className="rajpanel-tag-info">
-                    <strong>
-                      {frame.name} <span className="rajpanel-official-chip">ADMIN ONLY</span>
-                    </strong>
-                    <span>
-                      {equipped
-                        ? 'Owned & Equipped'
-                        : owned
-                          ? 'Owned (Not Equipped)'
-                          : frame.tagline}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className={`rajpanel-grant-btn ${owned ? 'is-owned' : ''}`}
-                    disabled={busy}
-                    onClick={() => handleFrameAction(frame.id, owned ? 'revoke' : 'grant')}
-                  >
-                    {busy ? '...' : owned ? 'Revoke' : 'Grant & Equip'}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      {/* Selected User Active Tags End */}
 
       {/* 3. Browse & Grant Any of the 180 Tags */}
       <section className="rajpanel-card">
