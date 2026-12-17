@@ -305,6 +305,9 @@ export default function ProfileScreen({
       setOverview(data);
       setLoadingOverview(false);
       if (data) {
+        if (Array.isArray(data.tags)) {
+          setUserTags((prev) => (prev.length > 0 ? prev : data.tags));
+        }
         setGiftingStats((prev) => ({
           giftDiamondsSent: Math.max(prev.giftDiamondsSent, Number(data.giftDiamondsSent) || 0),
           giftDiamondsReceived: Math.max(prev.giftDiamondsReceived, Number(data.giftDiamondsReceived) || 0),
@@ -807,11 +810,13 @@ export default function ProfileScreen({
                 const visibleTags =
                   userTags.length > 0
                     ? userTags
-                    : Array.isArray(resolvedPublicUser?.tags)
-                      ? resolvedPublicUser.tags
-                      : Array.isArray(profileUser?.tags)
-                        ? profileUser.tags
-                        : [];
+                    : Array.isArray(overview?.tags) && overview.tags.length > 0
+                      ? overview.tags
+                      : Array.isArray(resolvedPublicUser?.tags)
+                        ? resolvedPublicUser.tags
+                        : Array.isArray(profileUser?.tags)
+                          ? profileUser.tags
+                          : [];
                 if (visibleTags.length === 0) return null;
                 return (
                   <div className="profile-ref-tags-wrap" aria-label="Profile Tags">

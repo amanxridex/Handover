@@ -13,7 +13,7 @@ function buildProfileCacheKey(profileId, username, mode = 'overview') {
     .trim()
     .replace(/^@+/, '')
     .toLowerCase();
-  const prefix = mode === 'public' ? 'handover:profile:public:v3' : 'handover:profile:overview:v3';
+  const prefix = mode === 'public' ? 'handover:profile:public:v3' : 'handover:profile:overview:v4';
   return `${prefix}:${cleanId || cleanUser || 'unknown'}`;
 }
 
@@ -156,12 +156,12 @@ export default async function handler(req, res) {
         const profileDiamondsPromise = hasId
           ? supabase
               .from('profiles')
-              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .select('id, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
               .eq('id', profileId)
               .maybeSingle()
           : supabase
               .from('profiles')
-              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .select('id, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
               .ilike('username', cleanUsername)
               .limit(1)
               .maybeSingle();
@@ -185,6 +185,18 @@ export default async function handler(req, res) {
         const overs = Array.isArray(oversRes.data) ? oversRes.data : [];
         const pRow = profileDiaRes?.data || {};
         const rawDia = pRow.diamonds;
+        const resolvedId = hasId ? profileId : pRow.id || '';
+        let tags = [];
+        if (UUID_RE.test(String(resolvedId || ''))) {
+          try {
+            const { data: tagRows } = await supabase.rpc('sync_and_get_user_tags', {
+              p_user_id: resolvedId,
+            });
+            if (Array.isArray(tagRows)) tags = tagRows;
+          } catch {
+            tags = [];
+          }
+        }
         return {
           posts,
           overs,
@@ -198,6 +210,7 @@ export default async function handler(req, res) {
           giftingXp: Number(pRow.gifting_xp) || 0,
           profileLevel: Number(pRow.profile_level) || 1,
           equippedFrameId: pRow.equipped_frame_id || '',
+          tags,
         };
       },
     });
