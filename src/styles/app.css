@@ -16325,7 +16325,43 @@ button,
 }
 
 .avframe-overlay.is-compact {
-  inset: -14%;
+  inset: -16%;
+}
+
+.avframe-aura-glow {
+  position: absolute;
+  inset: 1%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    transparent 54%,
+    var(--avf-c1, #38bdf8) 70%,
+    var(--avf-c2, #c084fc) 84%,
+    transparent 96%
+  );
+  opacity: 0.72;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: avframeAuraPulse 1.8s ease-in-out infinite;
+}
+
+.avframe-dragon_inferno .avframe-aura-glow,
+.avframe-audio_equalizer .avframe-aura-glow,
+.avframe-void_eclipse .avframe-aura-glow,
+.avframe-galaxy_vortex .avframe-aura-glow {
+  opacity: 0.9;
+  animation-duration: 1.25s;
+}
+
+@keyframes avframeAuraPulse {
+  0%, 100% {
+    transform: scale(0.97);
+    opacity: 0.56;
+  }
+  50% {
+    transform: scale(1.09);
+    opacity: 0.96;
+  }
 }
 
 .avframe-svg {
