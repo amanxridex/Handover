@@ -867,11 +867,11 @@ body,
   align-items: flex-end;
   justify-content: space-between;
   gap: 10px;
-  padding: 0 18px 8px;
+  padding: 0 18px 36px 34px;
 }
 
 .profile-ref-avatar-overlap {
-  margin-top: -42px;
+  margin-top: -36px;
   position: relative;
   z-index: 4;
   overflow: visible;
@@ -18211,8 +18211,8 @@ button,
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 186%;
-  height: 186%;
+  width: 170%;
+  height: 170%;
   max-width: none;
   transform: translate(-50%, -50%);
   pointer-events: none;
