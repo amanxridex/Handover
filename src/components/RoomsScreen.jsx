@@ -231,6 +231,12 @@ export default function RoomsScreen({
       setMyRoomsOpen(false);
       refreshPublicRooms({ force: true });
     } catch (err) {
+      if (String(err?.message || '').includes('ROOM_NOT_FOUND')) {
+        setMyRooms((prev) => prev.filter((r) => r.id !== savedRoom.id));
+        setLivePublicRooms((prev) => prev.filter((r) => r.id !== savedRoom.id));
+        refreshMyRooms();
+        refreshPublicRooms({ force: true });
+      }
       showToast(err?.message || 'Unable to open room');
     } finally {
       setReopeningRoomId('');
@@ -332,6 +338,16 @@ export default function RoomsScreen({
         setRoomSettingsTarget(null);
       }
     } catch (err) {
+      if (String(err?.message || '').includes('ROOM_NOT_FOUND')) {
+        setMyRooms((prev) => prev.filter((r) => r.id !== targetRoom.id));
+        setLivePublicRooms((prev) => prev.filter((r) => r.id !== targetRoom.id));
+        await Promise.all([refreshMyRooms(), refreshPublicRooms({ force: true })]);
+        if (roomSettingsTarget?.id === targetRoom.id) {
+          setRoomSettingsTarget(null);
+        }
+        showToast('Room deleted');
+        return;
+      }
       showToast(err?.message || 'Failed to delete room');
     } finally {
       setRoomSettingsBusy(false);

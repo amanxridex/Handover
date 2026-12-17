@@ -465,7 +465,7 @@ export async function reopenAudioRoom(roomId) {
   if (error) throw new Error(error.message || 'REOPEN_ROOM_FAILED');
   invalidateCachePrefix('rooms:');
   invalidateServerRedisTags(['rooms']);
-  broadcastLobbyEvent('room_created', { roomId });
+  notifyRoomsLobby({ type: 'room_created', roomId });
   return data;
 }
 
@@ -502,7 +502,7 @@ export async function deleteAudioRoom(roomId) {
   if (error) throw new Error(error.message || 'DELETE_ROOM_FAILED');
   invalidateCachePrefix('rooms:');
   invalidateServerRedisTags(['rooms']);
-  broadcastLobbyEvent('room_ended', { roomId });
+  notifyRoomsLobby({ type: 'room_ended', roomId });
   return data;
 }
 
