@@ -12132,11 +12132,36 @@ button,
   animation: crSkelPulse 1.1s ease-in-out infinite;
 }
 
+.cr-lobby-card.is-permanent {
+  background: #f0fdf4;
+  border: none;
+}
+
 .cr-lobby-card-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.cr-lobby-tags-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cr-lobby-official-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  border: none;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .cr-lobby-live-tag {

@@ -549,10 +549,11 @@ class PersistentAudioSessionManagerImpl {
       this.state.roomId !== roomId
     ) {
       const prevRoomId = this.state.roomId;
+      const isPrevPermanent = Boolean(this.state.roomData?.room?.is_permanent);
       const others = (this.state.participants || []).filter(
         (p) => p.user_id !== this.state.myUserId
       );
-      if (this.state.myRole === 'host' && others.length > 0 && !String(prevRoomId || '').startsWith('creating-')) {
+      if (this.state.myRole === 'host' && others.length > 0 && !isPrevPermanent && !String(prevRoomId || '').startsWith('creating-')) {
         throw new Error(
           'Transfer host or end your current room before joining another room.'
         );
@@ -887,6 +888,9 @@ class PersistentAudioSessionManagerImpl {
 
   applyOptimisticModeration(targetUserId, action) {
     if (!targetUserId || !action || !this.state.roomData) return;
+    if (action === 'transfer_host' && this.state.roomData?.room?.is_permanent) {
+      return;
+    }
     const participants = (this.state.participants || []).slice();
     const idx = participants.findIndex((p) => p.user_id === targetUserId);
     if (idx === -1) return;
@@ -1125,6 +1129,12 @@ class PersistentAudioSessionManagerImpl {
     const roomId = this.state.roomId;
     if (!roomId) return { ok: true };
 
+    const isPermanentRoom = Boolean(this.state.roomData?.room?.is_permanent);
+    if (isPermanentRoom) {
+      await this.leaveRoomConfirmed();
+      return { ok: true };
+    }
+
     const others = (this.state.participants || []).filter(
       (p) => p.user_id !== this.state.myUserId
     );
@@ -1150,7 +1160,7 @@ class PersistentAudioSessionManagerImpl {
 
   async transferHostAndLeave(newHostUserId) {
     const roomId = this.state.roomId;
-    if (!roomId || !newHostUserId) return;
+    if (!roomId || !newHostUserId || this.state.roomData?.room?.is_permanent) return;
     await moderateRoomParticipant(roomId, newHostUserId, 'transfer_host');
     await this.leaveRoomConfirmed();
   }
@@ -1171,7 +1181,7 @@ class PersistentAudioSessionManagerImpl {
 
   async endRoomForEveryone() {
     const roomId = this.state.roomId;
-    if (!roomId) return;
+    if (!roomId || this.state.roomData?.room?.is_permanent) return;
     const isTemp = String(roomId).startsWith('creating-');
     if (this._creatingRoomToken === roomId) {
       this._creatingRoomToken = null;

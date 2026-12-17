@@ -9,6 +9,7 @@ export default function ParticipantProfileDrawer({
   participant,
   myUserId,
   myRole,
+  isPermanentRoom = false,
   outgoingRequest,
   onRequestCall,
   onCancelCall,
@@ -226,13 +227,15 @@ export default function ParticipantProfileDrawer({
                   >
                     {participant.role === 'admin' ? 'Revoke Admin' : 'Make Admin'}
                   </button>
-                  <button
-                    type="button"
-                    className="ppd-mod-btn"
-                    onClick={() => onModerate?.(participant, 'transfer_host')}
-                  >
-                    Transfer Host
-                  </button>
+                  {!isPermanentRoom && (
+                    <button
+                      type="button"
+                      className="ppd-mod-btn"
+                      onClick={() => onModerate?.(participant, 'transfer_host')}
+                    >
+                      Transfer Host
+                    </button>
+                  )}
                 </>
               )}
               <button

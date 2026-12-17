@@ -497,8 +497,15 @@ export async function executeAdminAction({
     if (!UUID_RE.test(roomId)) {
       throw new Error('INVALID_ROOM_ID');
     }
+    const permCheck = await pgPool.query(
+      `SELECT coalesce(is_permanent, false) AS is_permanent FROM public.audio_rooms WHERE id = $1 LIMIT 1`,
+      [roomId]
+    );
+    if (permCheck.rows[0]?.is_permanent) {
+      throw new Error('PERMANENT_ROOM_CANNOT_END');
+    }
     await pgPool.query(
-      `UPDATE public.audio_rooms SET status = 'ended', ended_at = coalesce(ended_at, now()) WHERE id = $1`,
+      `UPDATE public.audio_rooms SET status = 'ended', ended_at = coalesce(ended_at, now()) WHERE id = $1 AND coalesce(is_permanent, false) = false`,
       [roomId]
     );
     await pgPool.query(

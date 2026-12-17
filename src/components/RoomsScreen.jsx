@@ -461,10 +461,12 @@ export default function RoomsScreen({
     return () => clearInterval(t);
   }, [needsCountdownTick]);
 
-  // 0ms client-side instant filter + merge remote results (catches private 8-digit code rooms)
+  // 0ms client-side instant filter + merge remote results, always pinning permanent Official Support Room #1
   const displayedPublicRooms = useMemo(() => {
+    const pinPermanentFirst = (list) =>
+      [...list].sort((a, b) => (b?.is_permanent ? 1 : 0) - (a?.is_permanent ? 1 : 0));
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return livePublicRooms;
+    if (!q) return pinPermanentFirst(livePublicRooms);
     const localFiltered = livePublicRooms.filter(
       (r) =>
         (r.name || '').toLowerCase().includes(q) ||
@@ -473,14 +475,14 @@ export default function RoomsScreen({
         (r.host_name || '').toLowerCase().includes(q)
     );
     if (!Array.isArray(searchResults) || searchResults.length === 0) {
-      return localFiltered;
+      return pinPermanentFirst(localFiltered);
     }
     const merged = [...searchResults];
     const seen = new Set(merged.map((r) => r.id));
     for (const r of localFiltered) {
       if (!seen.has(r.id)) merged.push(r);
     }
-    return merged;
+    return pinPermanentFirst(merged);
   }, [searchQuery, searchResults, livePublicRooms]);
 
   const activeDrawerParticipant = useMemo(() => {
@@ -780,7 +782,7 @@ export default function RoomsScreen({
             </button>
           </div>
 
-          {myRole === 'host' ? (
+          {myRole === 'host' && !room.is_permanent ? (
             <button
               type="button"
               className="cr-end-top-btn"
@@ -810,7 +812,9 @@ export default function RoomsScreen({
               ? 'Reconnecting audio...'
               : isConnecting
                 ? 'Joining audio stage...'
-                : `${participants.length} in room · ${room.visibility === 'private' ? 'Private' : 'Public'}`}
+                : room.is_permanent
+                  ? `${participants.length} in room · Official Support · Always Live`
+                  : `${participants.length} in room · ${room.visibility === 'private' ? 'Private' : 'Public'}`}
           </span>
         </div>
 
@@ -1732,6 +1736,7 @@ export default function RoomsScreen({
             participant={activeDrawerParticipant}
             myUserId={currentUser?.id}
             myRole={myRole}
+            isPermanentRoom={Boolean(room.is_permanent)}
             outgoingRequest={callState.outgoing_request}
             onSendSticker={(target, sticker) => {
               setProfileDrawerUserId(null);
@@ -1782,8 +1787,8 @@ export default function RoomsScreen({
           />
         )}
 
-        {/* Host Leave Ownership Confirmation Sheet */}
-        {persistentSession.hostLeavePromptOpen && (
+        {/* Host Leave Ownership Confirmation Sheet (never shown on permanent room) */}
+        {persistentSession.hostLeavePromptOpen && !room.is_permanent && (
           <div
             className="cr-chat-backdrop"
             onClick={() => persistentAudioSessionManager.dismissHostLeavePrompt()}
@@ -2095,21 +2100,33 @@ export default function RoomsScreen({
                         avatar_url: room.host_avatar || avatarDefault,
                       },
                     ];
-              const totalCount = room.participant_count || speakers.length || 1;
-              const stageCount = room.speakers_count || speakers.length || 1;
+              const totalCount =
+                typeof room.participant_count === 'number'
+                  ? room.participant_count
+                  : speakers.length || 0;
+              const stageCount =
+                typeof room.speakers_count === 'number'
+                  ? room.speakers_count
+                  : speakers.length || 0;
+              const isPermanent = Boolean(room.is_permanent);
               const isJoining = joiningRoomId === room.id;
 
               return (
                 <button
                   key={room.id}
                   type="button"
-                  className="cr-lobby-card"
+                  className={`cr-lobby-card ${isPermanent ? 'is-permanent' : ''}`}
                   onClick={() => handleOpenLiveRoom(room)}
                 >
                   <div className="cr-lobby-card-top">
-                    <span className={`cr-lobby-live-tag ${room.visibility === 'private' ? 'is-private' : ''}`}>
-                      <i /> {room.visibility === 'private' ? 'PRIVATE' : 'LIVE'}
-                    </span>
+                    <div className="cr-lobby-tags-row">
+                      <span className={`cr-lobby-live-tag ${room.visibility === 'private' ? 'is-private' : ''}`}>
+                        <i /> {room.visibility === 'private' ? 'PRIVATE' : 'LIVE'}
+                      </span>
+                      {isPermanent && (
+                        <span className="cr-lobby-official-tag">OFFICIAL 24/7</span>
+                      )}
+                    </div>
                     <span className="cr-lobby-code">ID {room.room_code}</span>
                   </div>
 
@@ -2140,7 +2157,9 @@ export default function RoomsScreen({
 
                   <div className="cr-lobby-card-foot">
                     <span className="cr-lobby-counts">
-                      {totalCount} listening · {stageCount} on stage
+                      {isPermanent && totalCount === 0
+                        ? `Host @${room.host_username || 'rajp'} · Permanent Support Room`
+                        : `${totalCount} listening · ${stageCount} on stage`}
                     </span>
                     <span className="cr-lobby-join-pill">
                       {isJoining ? 'Joining...' : 'Join Room'}
