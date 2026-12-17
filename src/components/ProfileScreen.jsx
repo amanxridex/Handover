@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
   fetchBrandDealApplicants,
@@ -23,11 +23,7 @@ import {
   getCachedDiamondBalance,
   toggleFollowProfile,
 } from '../services/profileService';
-import {
-  getProfileLevelProgress,
-  getVipBackdropForLevel,
-  PROFILE_LEVELS,
-} from '../data/profileLevels';
+import { getProfileLevelProgress, PROFILE_LEVELS } from '../data/profileLevels';
 import { formatDiamondCount } from '../data/roomStickers';
 import { getRewardForDay } from '../data/dailyDiamondsSchedule';
 import {
@@ -177,59 +173,6 @@ export default function ProfileScreen({
   const activeProfileId = isPublicView
     ? resolvedPublicUser?.id || profileUser?.id || null
     : currentUser?.id;
-
-  // VIP Stage + Pull-up Drawer state
-  const [drawerPhase, setDrawerPhase] = useState('reveal');
-  const [drawerDragOffset, setDrawerDragOffset] = useState(0);
-  const drawerTouchStartYRef = useRef(null);
-  const drawerStartPhaseRef = useRef('open');
-
-  useEffect(() => {
-    setDrawerPhase('reveal');
-    setDrawerDragOffset(0);
-    const timer = setTimeout(() => {
-      setDrawerPhase((prev) => (prev === 'reveal' ? 'open' : prev));
-    }, 900);
-    return () => clearTimeout(timer);
-  }, [activeProfileId, viewedUsername]);
-
-  const handleDrawerTouchStart = useCallback(
-    (e) => {
-      const touchY = e.touches?.[0]?.clientY;
-      if (typeof touchY !== 'number') return;
-      drawerTouchStartYRef.current = touchY;
-      drawerStartPhaseRef.current = drawerPhase === 'peek' ? 'peek' : 'open';
-    },
-    [drawerPhase]
-  );
-
-  const handleDrawerTouchMove = useCallback((e) => {
-    if (drawerTouchStartYRef.current == null) return;
-    const touchY = e.touches?.[0]?.clientY;
-    if (typeof touchY !== 'number') return;
-    const deltaY = touchY - drawerTouchStartYRef.current;
-    if (drawerStartPhaseRef.current === 'open') {
-      if (deltaY > 0) {
-        setDrawerDragOffset(Math.min(360, deltaY));
-      }
-    } else if (deltaY < 0) {
-      setDrawerDragOffset(Math.max(-320, deltaY));
-    }
-  }, []);
-
-  const handleDrawerTouchEnd = useCallback(() => {
-    if (drawerTouchStartYRef.current == null) return;
-    const offset = drawerDragOffset;
-    drawerTouchStartYRef.current = null;
-    setDrawerDragOffset(0);
-    if (drawerStartPhaseRef.current === 'open' && offset > 70) {
-      triggerLightHaptic();
-      setDrawerPhase('peek');
-    } else if (drawerStartPhaseRef.current === 'peek' && offset < -55) {
-      triggerLightHaptic();
-      setDrawerPhase('open');
-    }
-  }, [drawerDragOffset]);
   const activeUsername = isPublicView
     ? resolvedPublicUser?.username || profileUser?.username || viewedUsername || 'member'
     : currentUser?.username?.trim() || 'member';
@@ -600,30 +543,12 @@ export default function ProfileScreen({
     ) || 0
   );
   const levelInfo = getProfileLevelProgress(giftingXp);
-  const vipBackdropUrl = getVipBackdropForLevel(levelInfo.level);
 
   return (
     <section
-      className={`profile-screen is-lvl-${levelInfo.level} is-drawer-${drawerPhase}`}
+      className={`profile-screen is-lvl-${levelInfo.level}`}
       aria-label={`${displayName} profile`}
     >
-      {/* Full-Stage VIP Level Backdrop (Reveals first, stays behind pulled-up profile drawer) */}
-      <div className={`profile-vip-stage is-lvl-${levelInfo.level} is-${drawerPhase}`} aria-hidden="true">
-        <img
-          src={vipBackdropUrl}
-          alt=""
-          className="profile-vip-backdrop-img"
-        />
-        <div className="profile-vip-backdrop-scrim" />
-        <div className="profile-vip-sunbeam" />
-        <ProfileLevelEffectsOverlay level={levelInfo.level} alwaysShow />
-        <div className={`profile-vip-reveal-crest ${drawerPhase === 'reveal' ? 'is-flashing' : ''}`}>
-          <span className="profile-vip-reveal-pill">
-            {levelInfo.icon} {levelInfo.name}
-          </span>
-        </div>
-      </div>
-
       {/* Pinned Top Controls */}
       <header className="profile-top-bar">
         <div className="profile-top-left-group">
@@ -719,47 +644,13 @@ export default function ProfileScreen({
       </header>
 
       {/* Scrollable Real User Profile */}
-      <div className={`profile-scroll is-drawer-${drawerPhase}`}>
-        {/* Transparent VIP Stage Window (tap to peek full VIP artwork) */}
-        <div
-          className="profile-vip-spacer"
-          onClick={() => {
-            triggerLightHaptic();
-            setDrawerPhase((prev) => (prev === 'peek' ? 'open' : 'peek'));
-          }}
-          title={drawerPhase === 'peek' ? 'Pull up profile' : 'View full VIP backdrop'}
-        />
+      <div className="profile-scroll">
+        {/* Clean Dark Atmospheric Cover Banner */}
+        <div className={`profile-cover-banner is-lvl-${levelInfo.level}`} aria-hidden="true">
+          <ProfileLevelEffectsOverlay level={levelInfo.level} />
+        </div>
 
-        <div
-          className={`profile-ref-sheet is-drawer-${drawerPhase}`}
-          style={
-            drawerDragOffset
-              ? { transform: `translateY(${drawerDragOffset}px)`, transition: 'none' }
-              : undefined
-          }
-        >
-          <div
-            className="profile-drawer-handle-bar"
-            onTouchStart={handleDrawerTouchStart}
-            onTouchMove={handleDrawerTouchMove}
-            onTouchEnd={handleDrawerTouchEnd}
-            onClick={() => {
-              triggerLightHaptic();
-              setDrawerPhase((prev) => (prev === 'peek' ? 'open' : 'peek'));
-            }}
-            role="button"
-            tabIndex={0}
-            aria-label="Toggle profile drawer"
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                setDrawerPhase((prev) => (prev === 'peek' ? 'open' : 'peek'));
-              }
-            }}
-          >
-            <span className="profile-drawer-handle-pill" />
-          </div>
-
+        <div className="profile-ref-sheet">
           {/* Overlapping Left Avatar + Top-Right Action Chips */}
           <div className="profile-ref-top-row">
             <div className="profile-ref-avatar-overlap">

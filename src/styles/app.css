@@ -692,7 +692,6 @@ body,
 
 .profile-scroll {
   position: relative;
-  z-index: 2;
   width: 100%;
   height: 100%;
   overflow-y: auto;
@@ -895,114 +894,6 @@ body,
   margin-left: 2px;
 }
 
-/* VIP Level Full-Stage Backdrop + Pull-Up Profile Drawer */
-.profile-vip-stage {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  overflow: hidden;
-  pointer-events: none;
-  background: #07090f;
-}
-
-.profile-vip-backdrop-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 14%;
-  transform: scale(1.03);
-  transition: transform 0.9s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease;
-  animation: vipBackdropBreathe 9s ease-in-out infinite;
-}
-
-.profile-vip-stage.is-reveal .profile-vip-backdrop-img {
-  animation: vipRevealFlashZoom 0.95s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.profile-vip-backdrop-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(6, 9, 18, 0.32) 0%,
-    rgba(6, 9, 18, 0.12) 28%,
-    rgba(7, 11, 20, 0.45) 68%,
-    rgba(7, 11, 20, 0.94) 100%
-  );
-  pointer-events: none;
-}
-
-.profile-vip-sunbeam {
-  position: absolute;
-  inset: -20%;
-  background: linear-gradient(
-    115deg,
-    transparent 35%,
-    rgba(250, 204, 21, 0.22) 50%,
-    transparent 65%
-  );
-  pointer-events: none;
-  animation: vipSunbeamSweep 4.2s ease-in-out infinite;
-}
-
-.profile-vip-reveal-crest {
-  position: absolute;
-  top: calc(max(env(safe-area-inset-top, 0px), 18px) + 46px);
-  left: 50%;
-  transform: translateX(-50%) scale(0.92);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 3;
-  transition: opacity 0.38s ease, transform 0.38s ease;
-}
-
-.profile-vip-reveal-crest.is-flashing {
-  opacity: 1;
-  transform: translateX(-50%) scale(1);
-  animation: vipCrestPulse 0.85s ease-in-out infinite alternate;
-}
-
-.profile-vip-reveal-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 18px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, rgba(17, 24, 39, 0.88), rgba(45, 31, 10, 0.92));
-  border: 1.5px solid rgba(250, 204, 21, 0.65);
-  color: #fde68a;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  box-shadow: 0 0 28px rgba(245, 158, 11, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-}
-
-.profile-vip-spacer {
-  position: relative;
-  width: 100%;
-  height: calc(188px + env(safe-area-inset-top, 0px));
-  flex-shrink: 0;
-  cursor: pointer;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 36px;
-}
-
-.profile-vip-peek-hint {
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(7, 11, 20, 0.72);
-  border: 1px solid rgba(250, 204, 21, 0.35);
-  color: #fde68a;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.03em;
-}
-
 .profile-cover-banner {
   position: relative;
   width: 100%;
@@ -1019,77 +910,8 @@ body,
   border-top-left-radius: 26px;
   border-top-right-radius: 26px;
   background: #070b14;
-  border-top: 1px solid rgba(250, 204, 21, 0.22);
-  box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.62);
-  min-height: calc(100% - 140px);
+  min-height: calc(100% - 110px);
   padding-bottom: 24px;
-  transition: transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
-}
-
-.profile-ref-sheet.is-drawer-reveal {
-  transform: translateY(72vh);
-}
-
-.profile-ref-sheet.is-drawer-open {
-  transform: translateY(0);
-}
-
-.profile-ref-sheet.is-drawer-peek {
-  transform: translateY(50vh);
-}
-
-.profile-drawer-handle-bar {
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 10px 0 4px;
-  cursor: grab;
-  touch-action: none;
-}
-
-.profile-drawer-handle-pill {
-  width: 44px;
-  height: 4.5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.26);
-  transition: background 0.2s ease, width 0.2s ease;
-}
-
-.profile-drawer-handle-bar:active .profile-drawer-handle-pill {
-  width: 56px;
-  background: rgba(250, 204, 21, 0.72);
-}
-
-@keyframes vipRevealFlashZoom {
-  0% {
-    transform: scale(1.14);
-    filter: brightness(1.45) saturate(1.25);
-  }
-  55% {
-    transform: scale(1.03);
-    filter: brightness(1.15) saturate(1.12);
-  }
-  100% {
-    transform: scale(1.01);
-    filter: brightness(1) saturate(1);
-  }
-}
-
-@keyframes vipBackdropBreathe {
-  0%, 100% { transform: scale(1.01); }
-  50% { transform: scale(1.045); }
-}
-
-@keyframes vipSunbeamSweep {
-  0%, 100% { transform: translateX(-28%) rotate(0deg); opacity: 0.35; }
-  50% { transform: translateX(28%) rotate(0deg); opacity: 0.85; }
-}
-
-@keyframes vipCrestPulse {
-  0% { filter: drop-shadow(0 0 8px rgba(250, 204, 21, 0.45)); }
-  100% { filter: drop-shadow(0 0 22px rgba(250, 204, 21, 0.9)); }
 }
 
 .profile-ref-top-row {

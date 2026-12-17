@@ -1,12 +1,6 @@
 import React from 'react';
 
 const PARTICLE_SLOTS_BY_TIER = {
-  1: [
-    { left: '16%', delay: '0.2s', dur: '4.6s', size: 5 },
-    { left: '36%', delay: '1.3s', dur: '4.1s', size: 4 },
-    { left: '64%', delay: '0.7s', dur: '4.8s', size: 5 },
-    { left: '84%', delay: '1.8s', dur: '4.3s', size: 4 },
-  ],
   2: [
     { left: '14%', delay: '0s', dur: '4.2s', size: 6 },
     { left: '42%', delay: '1.1s', dur: '3.8s', size: 5 },
@@ -23,7 +17,7 @@ const PARTICLE_SLOTS_BY_TIER = {
 };
 
 function getParticleList(level) {
-  if (level <= 1) return PARTICLE_SLOTS_BY_TIER[1];
+  if (level <= 1) return [];
   if (level === 2) return PARTICLE_SLOTS_BY_TIER[2];
   if (level === 3) return PARTICLE_SLOTS_BY_TIER[3];
   const count = Math.min(14, 4 + level);
@@ -35,9 +29,9 @@ function getParticleList(level) {
   }));
 }
 
-export default function ProfileLevelEffectsOverlay({ level = 1, alwaysShow = false }) {
+export default function ProfileLevelEffectsOverlay({ level = 1 }) {
   const lvl = Math.max(1, Math.min(10, Number(level) || 1));
-  if (lvl < 2 && !alwaysShow) return null;
+  if (lvl < 2) return null;
 
   const particles = getParticleList(lvl);
 

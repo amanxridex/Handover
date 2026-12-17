@@ -137,23 +137,3 @@ export function getProfileLevelProgress(giftingXp) {
     isMaxLevel: false,
   };
 }
-
-export const VIP_BACKDROP_IMAGES = {
-  1: '/vip-banners/VIP1.png',
-  2: '/vip-banners/VIP2.png',
-  3: '/vip-banners/VIP3.png',
-  4: '/vip-banners/VIP4.png',
-  5: '/vip-banners/VIP5.png',
-  6: '/vip-banners/VIP6.png',
-  7: '/vip-banners/VIP7.png',
-  8: '/vip-banners/VIP8.png',
-  9: '/vip-banners/VIP9.png',
-  10: '/vip-banners/VIP10.png',
-  11: '/vip-banners/VIP11.png',
-  12: '/vip-banners/VIP12.png',
-};
-
-export function getVipBackdropForLevel(level) {
-  const lvl = Math.max(1, Math.min(12, Math.floor(Number(level) || 1)));
-  return VIP_BACKDROP_IMAGES[lvl] || VIP_BACKDROP_IMAGES[1];
-}
