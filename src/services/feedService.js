@@ -52,7 +52,7 @@ export function formatRelativeTime(iso) {
 function compactMediaField(raw, fallbackUrl, { allowEmptyFallback = true } = {}) {
   const val = String(raw || '');
   if (!val) return allowEmptyFallback ? fallbackUrl || '' : '';
-  if (import.meta.env.PROD && val.startsWith('data:') && val.length > 16000 && fallbackUrl) {
+  if (import.meta.env.PROD && (val.startsWith('data:') || val.length > 16000) && fallbackUrl) {
     return fallbackUrl;
   }
   return val;
@@ -95,7 +95,8 @@ function mapFeedPostRow(row) {
       allowEmptyFallback: false,
     }),
     likesCount: row.likes_count || 0,
-    commentsCount: 0,
+    commentsCount: Number(row.comments_count ?? row.commentsCount ?? 0),
+    authorFrameId: row.author_frame_id || prof?.equipped_frame_id || '',
     liked: false,
   };
 }
@@ -536,7 +537,7 @@ export async function createPostComment({
     if (error || !data) return null;
 
     invalidateCachePrefix(`comments:${postKey}`);
-    invalidateServerRedisTags([`comments:${postKey}`]);
+    invalidateServerRedisTags(['feed', `comments:${postKey}`]);
 
     if (isUuid(postKey)) {
       createActivityNotification({

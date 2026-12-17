@@ -100,7 +100,7 @@ export default function HomeFeedScreen({
   const swipeStartTimeRef = useRef(0);
   const swipeIgnoreRef = useRef(false);
 
-  const [activeCapsule, setActiveCapsule] = useState('squad-1');
+  const [feedFilter, setFeedFilter] = useState('all');
   const [feedMode, setFeedMode] = useState('Feed');
   const [feedMenuOpen, setFeedMenuOpen] = useState(false);
   const [posts, setPosts] = useState(() => getInitialDbPosts());
@@ -170,32 +170,57 @@ export default function HomeFeedScreen({
       return;
     }
 
-    const engagement = await fetchFeedEngagement({
+    fetchFeedEngagement({
       postKeys: allKeys,
       actorKey,
-    });
-
-    setPosts((prev) => {
-      const prevById = new Map(prev.map((p) => [p.id, p]));
-      return remoteList.map((rawPost) => {
-        const old = prevById.get(rawPost.id);
-        const post = old ? { ...rawPost, liked: old.liked } : rawPost;
-        const key = String(post.id);
-        const counterOverride = engagement.countersByPost?.[key];
-        const dbCommentCount = engagement.commentCountsByPost?.[key];
-        return {
-          ...post,
-          likesCount:
-            counterOverride !== undefined ? counterOverride : post.likesCount,
-          commentsCount:
-            dbCommentCount !== undefined
-              ? dbCommentCount
-              : post.commentsCount || 0,
-          liked: engagement.likedPostKeys?.has(key) || post.liked,
-        };
+    }).then((engagement) => {
+      setPosts((prev) => {
+        const prevById = new Map(prev.map((p) => [p.id, p]));
+        return remoteList.map((rawPost) => {
+          const old = prevById.get(rawPost.id);
+          const post = old ? { ...rawPost, liked: old.liked } : rawPost;
+          const key = String(post.id);
+          const counterOverride = engagement.countersByPost?.[key];
+          const dbCommentCount = engagement.commentCountsByPost?.[key];
+          return {
+            ...post,
+            likesCount:
+              counterOverride !== undefined ? counterOverride : post.likesCount,
+            commentsCount:
+              dbCommentCount !== undefined
+                ? dbCommentCount
+                : post.commentsCount || 0,
+            liked: engagement.likedPostKeys?.has(key) || post.liked,
+          };
+        });
       });
-    });
+    }).catch(() => {});
   }, [actorKey]);
+
+  const feedCounts = useMemo(() => {
+    let founders = 0;
+    let creators = 0;
+    let media = 0;
+    for (const p of posts) {
+      if (p.authorRole === 'founder') founders += 1;
+      else creators += 1;
+      if (p.image) media += 1;
+    }
+    return { all: posts.length, founders, creators, media };
+  }, [posts]);
+
+  const visiblePosts = useMemo(() => {
+    if (feedFilter === 'founders') {
+      return posts.filter((p) => p.authorRole === 'founder');
+    }
+    if (feedFilter === 'creators') {
+      return posts.filter((p) => p.authorRole !== 'founder');
+    }
+    if (feedFilter === 'media') {
+      return posts.filter((p) => Boolean(p.image));
+    }
+    return posts;
+  }, [posts, feedFilter]);
 
   // Keep SWR cache updated outside state updaters (avoids main-thread stringify during clicks)
   useEffect(() => {
@@ -624,52 +649,79 @@ export default function HomeFeedScreen({
           </div>
         </header>
 
-        {/* Double-Avatar Story Capsules */}
-        <div className="feed-stories-row" aria-label="Active groups">
-          {STORY_CAPSULES.map((capsule) => {
-            const isSelected = activeCapsule === capsule.id;
-            return (
-              <button
-                key={capsule.id}
-                type="button"
-                className={`feed-story-capsule ${isSelected ? 'active' : ''
-                  }`}
-                onClick={() => {
-                  triggerLightHaptic();
-                  setActiveCapsule(capsule.id);
-                }}
-                aria-pressed={isSelected}
-              >
-                <img
-                  src={capsule.avatars[0]}
-                  alt=""
-                  className="feed-story-avatar"
-                />
-                <img
-                  src={capsule.avatars[1]}
-                  alt=""
-                  className="feed-story-avatar"
-                />
-                <span className="feed-story-badge">{capsule.badge}</span>
-              </button>
-            );
-          })}
+        {/* Quick Share Composer + Live Feed Filter Pills */}
+        <div className="feed-toolbar-stack">
+          <button
+            type="button"
+            className="feed-quick-composer"
+            onClick={() => {
+              triggerLightHaptic();
+              setCreateChooserOpen(true);
+            }}
+          >
+            <img
+              src={currentUser?.avatar || avatarDefault}
+              alt=""
+              className="feed-quick-composer-avatar"
+            />
+            <span className="feed-quick-composer-placeholder">
+              Share a founder update or Over...
+            </span>
+            <span className="feed-quick-composer-cta">Post</span>
+          </button>
+
+          <div className="feed-filter-row" role="tablist" aria-label="Filter feed">
+            {[
+              { id: 'all', label: 'All', count: feedCounts.all },
+              { id: 'founders', label: 'Founders', count: feedCounts.founders },
+              { id: 'creators', label: 'Creators', count: feedCounts.creators },
+              { id: 'media', label: 'With Media', count: feedCounts.media },
+            ].map((tab) => {
+              const active = feedFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`feed-filter-pill ${active ? 'active' : ''}`}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setFeedFilter(tab.id);
+                  }}
+                >
+                  <span>{tab.label}</span>
+                  {tab.count > 0 ? (
+                    <span className="feed-filter-count">{tab.count}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Editorial Feed Cards */}
         <div className="feed-cards-list">
-          {posts.length === 0 ? (
+          {visiblePosts.length === 0 ? (
             <div className="overs-loading-state">
-              {loadingFeed ? 'Loading posts...' : 'No posts yet.'}
+              {loadingFeed
+                ? 'Loading posts...'
+                : feedFilter === 'all'
+                  ? 'No posts yet.'
+                  : 'No posts match this filter yet.'}
             </div>
           ) : null}
-          {posts.map((post) => (
-            <article key={post.id} className="feed-card">
+          {visiblePosts.map((post, idx) => (
+            <article
+              key={post.id}
+              className={`feed-card ${post.image ? 'feed-card--media' : 'feed-card--text'}`}
+            >
               {post.image ? (
                 <img
                   src={post.image}
                   alt={post.headline}
-                  loading="lazy"
+                  loading={idx < 2 ? 'eager' : 'lazy'}
+                  fetchPriority={idx < 2 ? 'high' : 'auto'}
                   decoding="async"
                   className="feed-card-img"
                 />
@@ -699,20 +751,24 @@ export default function HomeFeedScreen({
                     });
                   }}
                 >
-                  <img
+                  <FramedCircleAvatar
                     src={post.avatar || avatarDefault}
                     alt={post.authorName || post.author || 'Author'}
-                    loading="lazy"
-                    decoding="async"
-                    onError={(e) => {
-                      e.currentTarget.src = avatarDefault;
-                    }}
-                    className="feed-author-avatar"
+                    frameId={post.authorFrameId || ''}
+                    size={34}
+                    compact
                   />
                   <div className="feed-author-meta">
                     <span className="feed-author-name-row">
                       <span className="feed-author-name">
                         {post.authorName || post.author}
+                      </span>
+                      <span
+                        className={`feed-role-pill ${
+                          post.authorRole === 'founder' ? 'founder' : 'creator'
+                        }`}
+                      >
+                        {post.authorRole === 'founder' ? 'Founder' : 'Creator'}
                       </span>
                       {post.authorRole === 'founder' &&
                         (post.companyLogoUrl ? (

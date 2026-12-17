@@ -1,7 +1,7 @@
 import { redisDeleteKeys } from './_lib/redisCache.js';
 
 const TAG_MAP = {
-  feed: ['handover:feed:posts:v2', 'handover:feed:posts:v1'],
+  feed: ['handover:feed:posts:v3', 'handover:feed:posts:v2', 'handover:feed:posts:v1'],
   overs: ['handover:overs:feed:v1', 'handover:overs:feed:v1:12', 'handover:overs:feed:v1:15', 'handover:overs:feed:v1:20'],
   deals: ['handover:deals:active:v1'],
   founders: ['handover:founders:directory:v2', 'handover:founders:directory:v1'],
@@ -30,7 +30,10 @@ export default async function handler(req, res) {
             `handover:profile:overview:v2:${suffix}`,
             `handover:profile:overview:v1:${suffix}`,
             `handover:profile:public:v2:${suffix}`,
-            `handover:profile:public:v1:${suffix}`
+            `handover:profile:public:v1:${suffix}`,
+            `handover:media:avatar:${suffix}`,
+            `handover:media:logo:${suffix}`,
+            `handover:media:founder:${suffix}`
           );
         }
       } else if (typeof tag === 'string' && tag.startsWith('comments:')) {

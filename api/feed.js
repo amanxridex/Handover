@@ -4,17 +4,23 @@ import {
   respondWithRedisCache,
 } from './_lib/redisCache.js';
 
-const FEED_CACHE_KEY = 'handover:feed:posts:v2';
+const FEED_CACHE_KEY = 'handover:feed:posts:v3';
 
 function compactImageRef(raw, fallbackUrl) {
   if (!raw) return '';
-  if (raw.length > 48000 && fallbackUrl) return fallbackUrl;
+  if ((raw.startsWith('data:') || raw.length > 48000) && fallbackUrl) {
+    return fallbackUrl;
+  }
   return raw;
 }
 
 export default async function handler(req, res) {
   if (req.method === 'POST' || req.method === 'DELETE') {
-    await redisDeleteKeys(FEED_CACHE_KEY, 'handover:feed:posts:v1');
+    await redisDeleteKeys(
+      FEED_CACHE_KEY,
+      'handover:feed:posts:v2',
+      'handover:feed:posts:v1'
+    );
     return res.status(200).json({ ok: true, invalidated: FEED_CACHE_KEY });
   }
 
@@ -30,7 +36,8 @@ export default async function handler(req, res) {
   try {
     return await respondWithRedisCache(req, res, {
       key: FEED_CACHE_KEY,
-      ttlSeconds: 60,
+      ttlSeconds: 120,
+      staleSeconds: 120,
       loader: async () => {
         // Prefer Postgres RPC that strips large data URIs inside the DB before transit
         const { data: slimData, error: slimError } = await supabase.rpc(
@@ -76,7 +83,8 @@ export default async function handler(req, res) {
               full_name,
               username,
               role,
-              company_name
+              company_name,
+              equipped_frame_id
             )
           `
           )
@@ -94,6 +102,8 @@ export default async function handler(req, res) {
             : '';
           return {
             ...row,
+            comments_count: row.comments_count || 0,
+            author_frame_id: row.author?.equipped_frame_id || '',
             image_url: compactImageRef(
               row.image_url,
               `/api/avatar?id=${row.id}&kind=post`

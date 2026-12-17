@@ -1,14 +1,45 @@
-import { getServerSupabase } from './_lib/redisCache.js';
+import crypto from 'node:crypto';
+import { getServerSupabase, redisGetJson, redisSetJson } from './_lib/redisCache.js';
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MEDIA_TTL_SECONDS = 3600;
+const MAX_REDIS_B64_LEN = 600000;
 
 const FALLBACK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" rx="64" fill="#0b2875"/><circle cx="64" cy="48" r="22" fill="#60a5fa" opacity="0.88"/><path d="M26 108c6-20 22-30 38-30s32 10 38 30" fill="#60a5fa" opacity="0.88"/></svg>`;
 
-function sendSvgFallback(res) {
+function sendSvgFallback(res, cacheStatus = 'BYPASS') {
   res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+  res.setHeader('X-Cache', cacheStatus);
   return res.status(200).send(FALLBACK_SVG);
+}
+
+function sendCachedMedia(req, res, entry, cacheStatus) {
+  if (!entry || entry.svg) {
+    return sendSvgFallback(res, cacheStatus);
+  }
+  if (entry.redirect) {
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+    res.setHeader('X-Cache', cacheStatus);
+    return res.redirect(302, entry.redirect);
+  }
+  if (entry.ct && entry.b64) {
+    const etag = entry.etag || `"${crypto.createHash('sha1').update(entry.b64).digest('hex').slice(0, 16)}"`;
+    res.setHeader('ETag', etag);
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
+    );
+    res.setHeader('X-Cache', cacheStatus);
+    if (req.headers?.['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
+    const buf = Buffer.from(entry.b64, 'base64');
+    res.setHeader('Content-Type', entry.ct);
+    return res.status(200).send(buf);
+  }
+  return sendSvgFallback(res, cacheStatus);
 }
 
 export default async function handler(req, res) {
@@ -18,9 +49,19 @@ export default async function handler(req, res) {
 
   const id = String(req.query?.id || '').trim();
   const kind = String(req.query?.kind || 'avatar').trim().toLowerCase();
-  const supabase = getServerSupabase();
 
-  if (!id || !supabase) {
+  if (!id) {
+    return sendSvgFallback(res);
+  }
+
+  const cacheKey = `handover:media:${kind}:${id.toLowerCase()}`;
+  const cached = await redisGetJson(cacheKey);
+  if (cached) {
+    return sendCachedMedia(req, res, cached, 'HIT');
+  }
+
+  const supabase = getServerSupabase();
+  if (!supabase) {
     return sendSvgFallback(res);
   }
 
@@ -67,25 +108,27 @@ export default async function handler(req, res) {
   }
 
   if (!rawValue) {
-    return sendSvgFallback(res);
+    await redisSetJson(cacheKey, { svg: true }, 300);
+    return sendSvgFallback(res, 'MISS');
   }
 
   if (/^https?:\/\//i.test(rawValue)) {
-    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
-    return res.redirect(302, rawValue);
+    const entry = { redirect: rawValue };
+    await redisSetJson(cacheKey, entry, MEDIA_TTL_SECONDS);
+    return sendCachedMedia(req, res, entry, 'MISS');
   }
 
   const dataMatch = rawValue.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
   if (dataMatch) {
-    const contentType = dataMatch[1] || 'image/jpeg';
-    const buf = Buffer.from(dataMatch[2], 'base64');
-    res.setHeader('Content-Type', contentType);
-    res.setHeader(
-      'Cache-Control',
-      'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'
-    );
-    return res.status(200).send(buf);
+    const ct = dataMatch[1] || 'image/jpeg';
+    const b64 = dataMatch[2];
+    const etag = `"${crypto.createHash('sha1').update(b64).digest('hex').slice(0, 16)}"`;
+    const entry = { ct, b64, etag };
+    if (b64.length <= MAX_REDIS_B64_LEN) {
+      await redisSetJson(cacheKey, entry, MEDIA_TTL_SECONDS);
+    }
+    return sendCachedMedia(req, res, entry, 'MISS');
   }
 
-  return sendSvgFallback(res);
+  return sendSvgFallback(res, 'MISS');
 }
