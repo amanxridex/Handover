@@ -515,24 +515,24 @@ body,
 
 /* Floating Bottom Navigation Bar */
 .bottom-nav-wrap {
-  padding: 8px 24px max(env(safe-area-inset-bottom, 0px), 16px);
+  padding: 0;
   flex-shrink: 0;
   width: 100%;
 }
 
 .bottom-nav {
   width: 100%;
-  max-width: 420px;
-  margin: 0 auto;
-  height: 60px;
-  border-radius: 9999px;
+  max-width: 100%;
+  margin: 0;
+  min-height: 60px;
+  border-radius: 18px 18px 0 0;
   background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 10px 30px rgba(10, 50, 110, 0.14), 0 2px 6px rgba(10, 50, 110, 0.06);
+  box-shadow: 0 -6px 24px rgba(10, 50, 110, 0.12);
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
   align-items: center;
-  padding: 0 10px;
+  padding: 6px 10px max(env(safe-area-inset-bottom, 0px), 8px);
 }
 
 .nav-item {
@@ -2276,7 +2276,7 @@ body,
   }
 
   .bottom-nav-wrap {
-    padding-inline: 14px;
+    padding: 0;
   }
 
   .bottom-nav {
@@ -2316,12 +2316,12 @@ body,
   }
 
   .bottom-nav-wrap {
-    padding-top: 10px;
-    padding-bottom: max(env(safe-area-inset-bottom, 0px), 10px);
+    padding: 0;
   }
 
   .bottom-nav {
-    height: 56px;
+    min-height: 56px;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 6px);
   }
 
   .setup-header {
