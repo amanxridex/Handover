@@ -1469,7 +1469,10 @@ export default function RoomsScreen({
             }));
             const unseated = [];
             for (const person of stageUsers) {
-              const si = Number(person.seat_index);
+              const si =
+                person.seat_index === null || person.seat_index === undefined
+                  ? NaN
+                  : Number(person.seat_index);
               if (Number.isInteger(si) && si >= 0 && si <= 9 && !stageSeats[si].person) {
                 stageSeats[si].person = person;
                 stageSeats[si].speaking = !person.is_muted && Boolean(person.is_speaking);
@@ -1581,10 +1584,15 @@ export default function RoomsScreen({
                             return;
                           }
                           try {
+                            persistentAudioSessionManager.applyOptimisticSeatMove(
+                              currentUser?.id,
+                              seat.index
+                            );
                             await takeAudioRoomSeat(room.id, seat.index);
                             await persistentAudioSessionManager.syncRoomState();
                             showToast(`Seated on Seat ${seat.index + 1}`);
                           } catch (err) {
+                            await persistentAudioSessionManager.syncRoomState().catch(() => {});
                             showToast(err?.message || 'Unable to take seat');
                           }
                         }}
@@ -2676,29 +2684,33 @@ export default function RoomsScreen({
                       ? 'Unlock Seat'
                       : 'Lock Seat'}
                 </button>
-                {!seatActionModal.locked && (
-                  <button
-                    type="button"
-                    className="cr-seat-modal-btn"
-                    disabled={seatActionBusy}
-                    onClick={async () => {
-                      triggerLightHaptic();
-                      setSeatActionBusy(true);
-                      try {
-                        await takeAudioRoomSeat(room.id, seatActionModal.seatIndex);
-                        await persistentAudioSessionManager.syncRoomState();
-                        showToast(`Moved to Seat ${seatActionModal.seatIndex + 1}`);
-                        setSeatActionModal(null);
-                      } catch (err) {
-                        showToast(err?.message || 'Could not take seat');
-                      } finally {
-                        setSeatActionBusy(false);
-                      }
-                    }}
-                  >
-                    Move to This Seat
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="cr-seat-modal-btn"
+                  disabled={seatActionBusy}
+                  onClick={async () => {
+                    triggerLightHaptic();
+                    setSeatActionBusy(true);
+                    const targetIdx = seatActionModal.seatIndex;
+                    try {
+                      persistentAudioSessionManager.applyOptimisticSeatMove(
+                        currentUser?.id,
+                        targetIdx
+                      );
+                      await takeAudioRoomSeat(room.id, targetIdx);
+                      await persistentAudioSessionManager.syncRoomState();
+                      showToast(`Moved to Seat ${targetIdx + 1}`);
+                      setSeatActionModal(null);
+                    } catch (err) {
+                      await persistentAudioSessionManager.syncRoomState().catch(() => {});
+                      showToast(err?.message || 'Could not take seat');
+                    } finally {
+                      setSeatActionBusy(false);
+                    }
+                  }}
+                >
+                  Move to This Seat
+                </button>
                 <button
                   type="button"
                   className="cr-seat-modal-btn is-cancel"

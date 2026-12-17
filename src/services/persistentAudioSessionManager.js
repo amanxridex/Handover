@@ -1143,6 +1143,35 @@ class PersistentAudioSessionManagerImpl {
     });
   }
 
+  applyOptimisticSeatMove(userId, seatIndex) {
+    if (!userId || !Number.isInteger(seatIndex) || seatIndex < 0 || seatIndex > 9) return;
+    const prevParts = this.state.participants || [];
+    const nextParts = prevParts.map((p) => {
+      if (p.user_id !== userId) return p;
+      return {
+        ...p,
+        seat_index: seatIndex,
+        role: p.role === 'listener' ? 'speaker' : p.role,
+      };
+    });
+    const nextRole =
+      this.state.myUserId === userId && this.state.myRole === 'listener'
+        ? 'speaker'
+        : this.state.myRole;
+    this._lastRoomSig = '';
+    this._setState({
+      participants: nextParts,
+      myRole: nextRole,
+      roomData: this.state.roomData
+        ? {
+            ...this.state.roomData,
+            participants: nextParts,
+            my_role: nextRole,
+          }
+        : this.state.roomData,
+    });
+  }
+
   applyOptimisticRoomAppearance(patch = {}) {
     if (!this.state.roomData?.room) return;
     const prevRoom = this.state.roomData.room;
@@ -1159,7 +1188,10 @@ class PersistentAudioSessionManagerImpl {
     };
     this._lastRoomSig = JSON.stringify({
       myRole: this.state.myRole || 'listener',
-      participants: (this.state.participants || []).map((p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}`),
+      participants: (this.state.participants || []).map(
+        (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.seat_index ?? ''}`
+      ),
+      locks: (nextRoom.locked_seats || []).join(','),
       jr: (nextRoomData.join_requests || []).map((j) => j.id),
       sr: (nextRoomData.speaker_requests || []).map((s) => s.id),
       msr: nextRoomData.my_speaker_request?.id || '',
@@ -1284,8 +1316,9 @@ class PersistentAudioSessionManagerImpl {
     this._lastRoomSig = JSON.stringify({
       myRole,
       participants: participants.map(
-        (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.equipped_frame_id || ''}`
+        (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.equipped_frame_id || ''}:${p.seat_index ?? ''}`
       ),
+      locks: (room.locked_seats || []).join(','),
       jr: (initialData?.join_requests || []).map((j) => j.id),
       sr: (initialData?.speaker_requests || []).map((s) => s.id),
       msr: initialData?.my_speaker_request?.id || '',
@@ -1369,8 +1402,9 @@ class PersistentAudioSessionManagerImpl {
       const nextSig = JSON.stringify({
         myRole: nextRole,
         participants: participants.map(
-          (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.equipped_frame_id || ''}`
+          (p) => `${p.user_id}:${p.role}:${p.is_muted ? 1 : 0}:${p.equipped_frame_id || ''}:${p.seat_index ?? ''}`
         ),
+        locks: (data.room.locked_seats || []).join(','),
         jr: (data.join_requests || []).map((j) => j.id),
         sr: (data.speaker_requests || []).map((s) => s.id),
         msr: data.my_speaker_request?.id || '',
