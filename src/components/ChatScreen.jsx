@@ -22,6 +22,7 @@ import { playNotificationSound } from '../services/soundService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import { parseOverShareMessage } from '../utils/overShare';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
+import { FramedCircleAvatar } from './AvatarFrameRing';
 import BottomNav from './BottomNav';
 import {
   BackChevronIcon,
@@ -918,10 +919,13 @@ export default function ChatScreen({
                 }}
                 aria-label={`Open ${activeThread.name} profile`}
               >
-                <img
+                <FramedCircleAvatar
                   src={activeThread.avatar}
                   alt={activeThread.name}
-                  className="chat-thread-avatar"
+                  frameId={activeThread.equippedFrameId || activePeer?.equippedFrameId || ''}
+                  size={38}
+                  imgClassName="chat-thread-avatar"
+                  compact
                 />
 
                 <div className="chat-thread-title">
@@ -1343,10 +1347,12 @@ export default function ChatScreen({
                     onOpenThread(person.id);
                   }}
                 >
-                  <img
+                  <FramedCircleAvatar
                     src={person.avatar}
                     alt={person.shortName}
-                    className="chat-contact-avatar"
+                    frameId={person.equippedFrameId || ''}
+                    size={56}
+                    imgClassName="chat-contact-avatar"
                   />
                   <span className="chat-contact-name">{person.shortName}</span>
                 </button>
@@ -1407,10 +1413,13 @@ export default function ChatScreen({
                     onOpenThread(chat.id);
                   }}
                 >
-                  <img
+                  <FramedCircleAvatar
                     src={chat.avatar}
                     alt={chat.name}
-                    className="chat-row-avatar"
+                    frameId={chat.equippedFrameId || ''}
+                    size={48}
+                    imgClassName="chat-row-avatar"
+                    compact
                   />
                   <div className="chat-row-body">
                     <div className="chat-row-top">
