@@ -516,14 +516,33 @@ export const AVATAR_FRAMES_CATALOG = [
   }
 ];
 
+const ADMIN_ONLY_FRAME_IDS = new Set(['clockwork_support']);
+
 export function applyLiveFramesCatalog(liveFrames = []) {
   if (!Array.isArray(liveFrames) || liveFrames.length === 0) return;
   const enriched = liveFrames
     .filter((f) => CUSTOM_SVG_URLS[String(f.id || '').toLowerCase()])
-    .map((f) => ({
-      ...f,
-      svgUrl: CUSTOM_SVG_URLS[String(f.id || '').toLowerCase()],
-    }));
+    .map((f) => {
+      const fid = String(f.id || '').toLowerCase();
+      return {
+        ...f,
+        isAdminOnly: Boolean(f.isAdminOnly || f.is_admin_only || ADMIN_ONLY_FRAME_IDS.has(fid)),
+        svgUrl: CUSTOM_SVG_URLS[fid],
+      };
+    });
+  if (!enriched.some((f) => f.id === 'clockwork_support')) {
+    enriched.unshift({
+      id: 'clockwork_support',
+      name: 'Clockwork King',
+      tier: 'OFFICIAL',
+      priceDiamonds: 0,
+      isAdminOnly: true,
+      tagline: 'OFFICIAL Voice Support · Admin Grant Only',
+      colors: ['#ffcc5a', '#39deff', '#1569ee'],
+      crestSticker: '',
+      svgUrl: CUSTOM_SVG_URLS.clockwork_support,
+    });
+  }
   if (enriched.length > 0) {
     AVATAR_FRAMES_CATALOG.splice(0, AVATAR_FRAMES_CATALOG.length, ...enriched);
   }

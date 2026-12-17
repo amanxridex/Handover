@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
-import { AVATAR_FRAMES_CATALOG } from '../data/avatarFramesCatalog';
 import { TAG_CATEGORIES, TAGS_CATALOG } from '../data/tagsCatalog';
 
-const ADMIN_ONLY_FRAMES = AVATAR_FRAMES_CATALOG.filter((f) => f.isAdminOnly);
+const ADMIN_ONLY_FRAMES = [
+  {
+    id: 'clockwork_support',
+    name: 'Clockwork King',
+    tier: 'OFFICIAL',
+    tagline: 'OFFICIAL Voice Support · Admin Grant Only',
+    svgUrl: '/frames/Clockwork-Support.svg',
+  },
+];
 
 const ADMIN_TOKEN_STORAGE_KEY = 'handover_adminyash_token_v1';
 
