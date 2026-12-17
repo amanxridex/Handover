@@ -3095,7 +3095,7 @@ export default function RoomsScreen({
                   <div className="cr-lobby-card-foot">
                     <span className="cr-lobby-counts">
                       {isPermanent && totalCount === 0
-                        ? `Host @${room.host_username || 'rajp'} · Permanent Support Room`
+                        ? `Host @${room.host_username || 'madhav'} · Permanent Support Room`
                         : totalCount === 0 && emptyRemainingSec !== null
                           ? emptyRemainingSec === 0
                             ? '0 listening · Auto-ending shortly...'
