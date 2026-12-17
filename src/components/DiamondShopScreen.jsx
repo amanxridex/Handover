@@ -360,10 +360,11 @@ export default function DiamondShopScreen({
         <div className="dia-shop-hero">
           <div className="dia-shop-hero-left">
             <div className="dia-shop-hero-crate">
-              <GlowingLootCrateGlyph size={40} />
+              <GlowingLootCrateGlyph size={26} />
             </div>
             <div className="dia-shop-hero-copy">
-              <div className="dia-shop-hero-badges">
+              <div className="dia-shop-hero-title-row">
+                <h2 className="dia-shop-hero-title">Store</h2>
                 <span className="dia-shop-currency-pill">₹ INR</span>
                 <span
                   className={`dia-shop-stripe-pill ${
@@ -371,33 +372,29 @@ export default function DiamondShopScreen({
                   }`}
                 >
                   {loadingConfig
-                    ? 'Stripe Checking...'
+                    ? 'Checking...'
                     : stripeConnected
-                      ? `Stripe ${stripeMode === 'LIVE' ? 'Live' : 'Test'} Connected`
-                      : 'Stripe Ready (Keys Pending)'}
+                      ? `Stripe ${stripeMode === 'LIVE' ? 'Live' : 'Test'}`
+                      : 'Stripe Ready'}
                 </span>
               </div>
-              <h2 className="dia-shop-hero-title">Top Up Diamonds</h2>
               <p className="dia-shop-hero-sub">
-                Pay securely in Indian Rupees (₹) via UPI, Cards &amp; Netbanking
-                to send animated stickers &amp; loot gifts in Rooms.
+                Frames, animated gifts &amp; instant ₹ top-ups.
               </p>
             </div>
+            {onOpenDailyRewards && (
+              <button
+                type="button"
+                className="dia-shop-daily-link"
+                onClick={() => {
+                  triggerLightHaptic();
+                  onOpenDailyRewards();
+                }}
+              >
+                <span>🎁 Daily</span>
+              </button>
+            )}
           </div>
-
-          {onOpenDailyRewards && (
-            <button
-              type="button"
-              className="dia-shop-daily-link"
-              onClick={() => {
-                triggerLightHaptic();
-                onOpenDailyRewards();
-              }}
-            >
-              <span>🎁 Free 30-Day Login Diamonds (Start 100 💎/day)</span>
-              <strong>Claim →</strong>
-            </button>
-          )}
         </div>
 
         <div className="dia-shop-mode-tabs" role="tablist" aria-label="Store categories">
@@ -411,7 +408,7 @@ export default function DiamondShopScreen({
               setShopSection('frames');
             }}
           >
-            ✨ Flashing Frames ({AVATAR_FRAMES_CATALOG.length})
+            ✨ Frames ({AVATAR_FRAMES_CATALOG.length})
           </button>
           <button
             type="button"
@@ -423,7 +420,7 @@ export default function DiamondShopScreen({
               setShopSection('topup');
             }}
           >
-            💎 Buy Diamonds (₹)
+            💎 Diamonds (₹)
           </button>
         </div>
 
@@ -434,34 +431,37 @@ export default function DiamondShopScreen({
                 src={myAvatarSrc}
                 alt={currentUser?.name || 'Your Avatar'}
                 frameId={activePreviewMeta?.id || equippedFrameId}
-                size={84}
+                size={56}
+                compact
               />
               <div className="dia-frame-preview-copy">
-                <span className="dia-frame-tier-pill">
-                  {activePreviewMeta?.tier || 'ROOM STYLE'}
-                </span>
-                <h3>{activePreviewMeta?.name || 'Circular Room Avatar'}</h3>
+                <div className="dia-frame-preview-head">
+                  <h3>{activePreviewMeta?.name || 'Room Avatar'}</h3>
+                  <span className="dia-frame-tier-pill">
+                    {activePreviewMeta?.tier || 'STYLE'}
+                  </span>
+                </div>
                 <p>
                   {equippedFrameId && equippedFrameId === activePreviewMeta?.id
-                    ? 'Active on your circle profile in every Room'
-                    : activePreviewMeta?.tagline || 'Tap any frame below to preview or equip'}
+                    ? 'Active on your profile & rooms'
+                    : activePreviewMeta?.tagline || 'Tap a frame to preview or equip'}
                 </p>
-                {equippedFrameId && (
-                  <button
-                    type="button"
-                    className="dia-frame-unequip-btn"
-                    disabled={Boolean(busyFrameId)}
-                    onClick={handleUnequipFrame}
-                  >
-                    Remove Equipped Frame
-                  </button>
-                )}
               </div>
+              {equippedFrameId && (
+                <button
+                  type="button"
+                  className="dia-frame-unequip-btn"
+                  disabled={Boolean(busyFrameId)}
+                  onClick={handleUnequipFrame}
+                >
+                  Remove
+                </button>
+              )}
             </div>
 
             <div className="dia-shop-section-head">
-              <span>Special Flashing Game Frames</span>
-              <span>Applied in Live Rooms</span>
+              <span>Avatar Frames</span>
+              <span>Rooms &amp; Feed</span>
             </div>
 
             <div className="dia-shop-grid">
@@ -477,19 +477,22 @@ export default function DiamondShopScreen({
                     }`}
                     onClick={() => setPreviewFrameId(frame.id)}
                   >
-                    <span
-                      className="dia-shop-pack-badge"
-                      style={{ background: isEquipped ? '#16a34a' : frame.colors[0] }}
-                    >
-                      {isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : frame.tier}
-                    </span>
+                    <div className="dia-shop-card-top">
+                      <span
+                        className="dia-shop-pack-badge"
+                        style={{ background: isEquipped ? '#16a34a' : frame.colors[0] }}
+                      >
+                        {isEquipped ? 'EQUIPPED' : isOwned ? 'OWNED' : frame.tier}
+                      </span>
+                    </div>
 
                     <div className="dia-frame-card-avatar">
                       <FramedCircleAvatar
                         src={myAvatarSrc}
                         alt={frame.name}
                         frameId={frame.id}
-                        size={70}
+                        size={52}
+                        compact
                       />
                     </div>
 
@@ -513,12 +516,12 @@ export default function DiamondShopScreen({
                       }}
                     >
                       {isBusy
-                        ? 'Updating...'
+                        ? '...'
                         : isEquipped
-                          ? '✓ Equipped (Tap to Remove)'
+                          ? '✓ Equipped'
                           : isOwned
-                            ? 'Equip in Rooms'
-                            : `Buy · 💎 ${formatDiamondCount(frame.priceDiamonds)}`}
+                            ? 'Equip'
+                            : `💎 ${formatDiamondCount(frame.priceDiamonds)}`}
                     </button>
                   </div>
                 );
@@ -528,7 +531,7 @@ export default function DiamondShopScreen({
         ) : (
           <>
             <div className="dia-shop-section-head">
-              <span>Choose a Loot Crate Pack</span>
+              <span>Diamond Packs</span>
               <span>Instant Credit · ₹ INR</span>
             </div>
 
@@ -544,14 +547,18 @@ export default function DiamondShopScreen({
                     : ''
                 }`}
               >
-                {pack.badge && (
-                  <span
-                    className="dia-shop-pack-badge"
-                    style={{ background: pack.accent }}
-                  >
-                    {pack.badge}
-                  </span>
-                )}
+                <div className="dia-shop-card-top">
+                  {pack.badge ? (
+                    <span
+                      className="dia-shop-pack-badge"
+                      style={{ background: pack.accent }}
+                    >
+                      {pack.badge}
+                    </span>
+                  ) : (
+                    <span className="dia-shop-pack-badge-spacer" aria-hidden="true" />
+                  )}
+                </div>
 
                 <div className="dia-shop-pack-art">
                   <img
@@ -577,8 +584,8 @@ export default function DiamondShopScreen({
                   onClick={() => handleBuyPack(pack)}
                 >
                   {isBusy
-                    ? 'Opening Stripe...'
-                    : `Buy · ${formatInrPrice(pack.amountPaise)}`}
+                    ? 'Opening...'
+                    : `${formatInrPrice(pack.amountPaise)}`}
                 </button>
               </div>
             );

@@ -15885,26 +15885,24 @@ button,
 }
 
 .dia-shop-hero {
-  background: #111827;
-  border-radius: 22px;
-  padding: 16px;
-  margin-bottom: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  background: rgba(17, 24, 39, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 16px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
 }
 
 .dia-shop-hero-left {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
 }
 
 .dia-shop-hero-crate {
-  width: 64px;
-  height: 64px;
-  border-radius: 18px;
-  background: #1e1b4b;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: rgba(30, 27, 75, 0.9);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -15917,73 +15915,75 @@ button,
   flex: 1;
 }
 
-.dia-shop-hero-badges {
+.dia-shop-hero-title-row {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 6px;
+  gap: 5px;
+  margin-bottom: 2px;
 }
 
 .dia-shop-currency-pill,
 .dia-shop-stripe-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
+  padding: 2px 7px;
   border-radius: 9999px;
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 800;
 }
 
 .dia-shop-currency-pill {
-  background: #1d4ed8;
+  background: rgba(29, 78, 216, 0.85);
   color: #ffffff;
 }
 
 .dia-shop-stripe-pill.is-connected {
-  background: #14532d;
+  background: rgba(20, 83, 45, 0.9);
   color: #86efac;
 }
 
 .dia-shop-stripe-pill.is-awaiting {
-  background: #78350f;
+  background: rgba(120, 53, 15, 0.85);
   color: #fde68a;
 }
 
 .dia-shop-hero-title {
-  margin: 0 0 4px;
+  margin: 0;
   font-family: var(--font-display);
-  font-size: 19px;
+  font-size: 14.5px;
   font-weight: 800;
   color: #ffffff;
 }
 
 .dia-shop-hero-sub {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.4;
+  font-size: 11px;
+  line-height: 1.3;
   color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dia-shop-daily-link {
-  width: 100%;
-  border: none;
-  border-radius: 14px;
-  padding: 10px 12px;
-  background: #1e293b;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  border-radius: 9999px;
+  padding: 6px 10px;
+  background: rgba(30, 41, 59, 0.9);
   color: #e2e8f0;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
-.dia-shop-daily-link strong {
-  color: #38bdf8;
-  flex-shrink: 0;
+.dia-shop-daily-link:active {
+  transform: scale(0.96);
 }
 
 .dia-shop-section-head {
@@ -15991,8 +15991,8 @@ button,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
-  font-size: 12px;
+  margin-bottom: 8px;
+  font-size: 11px;
   font-weight: 700;
   color: #94a3b8;
 }
@@ -16000,15 +16000,16 @@ button,
 .dia-shop-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 11px;
-  margin-bottom: 18px;
+  gap: 9px;
+  margin-bottom: 16px;
 }
 
 .dia-shop-pack-card {
   position: relative;
-  border-radius: 20px;
-  padding: 16px 12px 13px;
-  background: #111827;
+  border-radius: 16px;
+  padding: 10px 9px 9px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.12);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -16016,67 +16017,91 @@ button,
 }
 
 .dia-shop-pack-card.is-featured {
-  background: #172033;
+  background: #142038;
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+.dia-shop-card-top {
+  width: 100%;
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 6px;
 }
 
 .dia-shop-pack-badge {
-  position: absolute;
-  top: 9px;
-  right: 9px;
-  padding: 2px 8px;
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
   border-radius: 9999px;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
+  letter-spacing: 0.03em;
   color: #ffffff;
 }
 
+.dia-shop-pack-badge-spacer {
+  display: inline-block;
+  height: 16px;
+}
+
 .dia-shop-pack-art {
-  width: 58px;
-  height: 58px;
-  border-radius: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   background: #1e293b;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .dia-shop-pack-img {
-  width: 44px;
-  height: 44px;
+  width: 32px;
+  height: 32px;
   object-fit: contain;
 }
 
 .dia-shop-pack-name {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   color: #ffffff;
   margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .dia-shop-pack-diamonds {
   font-family: var(--font-display);
-  font-size: 17px;
+  font-size: 14.5px;
   font-weight: 800;
   color: #38bdf8;
 }
 
 .dia-shop-pack-sub {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 500;
   color: #94a3b8;
-  margin: 2px 0 11px;
+  margin: 1px 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .dia-shop-buy-btn {
   margin-top: auto;
   width: 100%;
   border: none;
-  border-radius: 13px;
-  padding: 10px 12px;
+  border-radius: 10px;
+  padding: 7px 9px;
   color: #ffffff;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
   transition: transform 0.14s ease, opacity 0.14s ease;
@@ -16263,11 +16288,12 @@ button,
 .dia-frame-preview-card {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 16px;
-  border-radius: 22px;
-  background: #111827;
-  margin-bottom: 16px;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #0f172a;
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  margin-bottom: 12px;
 }
 
 .dia-frame-preview-copy {
@@ -16275,51 +16301,62 @@ button,
   flex: 1;
 }
 
+.dia-frame-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
+}
+
 .dia-frame-tier-pill {
   display: inline-flex;
-  padding: 3px 8px;
+  padding: 2px 6px;
   border-radius: 9999px;
   background: #1e293b;
   color: #38bdf8;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 800;
   letter-spacing: 0.04em;
-  margin-bottom: 5px;
 }
 
 .dia-frame-preview-copy h3 {
-  margin: 0 0 3px;
+  margin: 0;
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 13.5px;
   font-weight: 800;
   color: #ffffff;
 }
 
 .dia-frame-preview-copy p {
   margin: 0;
-  font-size: 12px;
+  font-size: 11px;
   color: #94a3b8;
-  line-height: 1.35;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dia-frame-unequip-btn {
-  margin-top: 8px;
   border: none;
   border-radius: 9999px;
-  padding: 5px 11px;
+  padding: 5px 10px;
   background: #334155;
   color: #ffffff;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .dia-frame-card-avatar {
-  margin: 10px 0 8px;
+  margin: 2px 0 8px;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: visible;
 }
 
 .dia-frame-card.is-equipped,
