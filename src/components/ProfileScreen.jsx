@@ -564,29 +564,25 @@ export default function ProfileScreen({
             {isPublicView ? <BackTriangleIcon /> : <CloseXIcon />}
           </button>
 
-          <button
-            type="button"
-            className="profile-top-diamond-pill"
-            onClick={() => {
-              if (!isViewingOtherUser && onOpenDiamondShop) {
-                triggerLightHaptic();
-                onOpenDiamondShop();
-              }
-            }}
-            title="Diamond Balance"
-          >
-            <span>💎</span>
-            <strong>
-              {formatDiamondCount(
-                isViewingOtherUser
-                  ? resolvedPublicUser?.diamonds ?? overview?.diamonds ?? 10000
-                  : liveMyDiamonds
+          {!isViewingOtherUser && (
+            <button
+              type="button"
+              className="profile-top-diamond-pill"
+              onClick={() => {
+                if (onOpenDiamondShop) {
+                  triggerLightHaptic();
+                  onOpenDiamondShop();
+                }
+              }}
+              title="Diamond Balance"
+            >
+              <span>💎</span>
+              <strong>{formatDiamondCount(liveMyDiamonds)}</strong>
+              {onOpenDiamondShop && (
+                <span className="profile-top-diamond-plus">+</span>
               )}
-            </strong>
-            {!isViewingOtherUser && onOpenDiamondShop && (
-              <span className="profile-top-diamond-plus">+</span>
-            )}
-          </button>
+            </button>
+          )}
         </div>
 
         {isViewingOtherUser || !onOpenSettings ? (
