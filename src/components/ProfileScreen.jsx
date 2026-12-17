@@ -803,28 +803,39 @@ export default function ProfileScreen({
                 </span>
               </div>
 
-              {userTags.length > 0 && (
-                <div className="profile-ref-tags-wrap" aria-label="Profile Tags">
-                  {userTags.map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      className="profile-ref-tag-btn"
-                      onClick={() => {
-                        triggerLightHaptic();
-                        setSelectedTagInfo(tag);
-                      }}
-                      title={`${tag.name} (${tag.category})`}
-                    >
-                      <img
-                        src={tag.svg_url || tag.svgUrl}
-                        alt={tag.name}
-                        className="profile-ref-tag-svg"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
+              {(() => {
+                const visibleTags =
+                  userTags.length > 0
+                    ? userTags
+                    : Array.isArray(resolvedPublicUser?.tags)
+                      ? resolvedPublicUser.tags
+                      : Array.isArray(profileUser?.tags)
+                        ? profileUser.tags
+                        : [];
+                if (visibleTags.length === 0) return null;
+                return (
+                  <div className="profile-ref-tags-wrap" aria-label="Profile Tags">
+                    {visibleTags.map((tag) => (
+                      <button
+                        key={tag.id}
+                        type="button"
+                        className="profile-ref-tag-btn"
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setSelectedTagInfo(tag);
+                        }}
+                        title={`${tag.name} (${tag.category})`}
+                      >
+                        <img
+                          src={tag.svg_url || tag.svgUrl}
+                          alt={tag.name}
+                          className="profile-ref-tag-svg"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* 3-Column Stats Card (Following | Followers | Posts) */}

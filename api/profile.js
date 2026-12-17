@@ -13,7 +13,7 @@ function buildProfileCacheKey(profileId, username, mode = 'overview') {
     .trim()
     .replace(/^@+/, '')
     .toLowerCase();
-  const prefix = mode === 'public' ? 'handover:profile:public:v2' : 'handover:profile:overview:v3';
+  const prefix = mode === 'public' ? 'handover:profile:public:v3' : 'handover:profile:overview:v3';
   return `${prefix}:${cleanId || cleanUser || 'unknown'}`;
 }
 
@@ -66,6 +66,15 @@ export default async function handler(req, res) {
             .maybeSingle();
 
           if (error || !data) return null;
+          let tags = [];
+          try {
+            const { data: tagRows } = await supabase.rpc('sync_and_get_user_tags', {
+              p_user_id: data.id,
+            });
+            if (Array.isArray(tagRows)) tags = tagRows;
+          } catch {
+            tags = [];
+          }
           return {
             id: data.id,
             fullName: data.full_name || 'Handover Member',
@@ -85,6 +94,7 @@ export default async function handler(req, res) {
             giftingXp: Number(data.gifting_xp) || 0,
             profileLevel: Number(data.profile_level) || 1,
             equippedFrameId: data.equipped_frame_id || '',
+            tags,
           };
         },
       });
