@@ -529,17 +529,43 @@ export default function ProfileScreen({
     >
       {/* Pinned Top Controls */}
       <header className="profile-top-bar">
-        <button
-          type="button"
-          className="profile-circle-btn"
-          onClick={() => {
-            triggerLightHaptic();
-            onClose();
-          }}
-          aria-label={isPublicView ? 'Go back' : 'Close profile'}
-        >
-          {isPublicView ? <BackTriangleIcon /> : <CloseXIcon />}
-        </button>
+        <div className="profile-top-left-group">
+          <button
+            type="button"
+            className="profile-circle-btn"
+            onClick={() => {
+              triggerLightHaptic();
+              onClose();
+            }}
+            aria-label={isPublicView ? 'Go back' : 'Close profile'}
+          >
+            {isPublicView ? <BackTriangleIcon /> : <CloseXIcon />}
+          </button>
+
+          <button
+            type="button"
+            className="profile-top-diamond-pill"
+            onClick={() => {
+              if (!isViewingOtherUser && onOpenDiamondShop) {
+                triggerLightHaptic();
+                onOpenDiamondShop();
+              }
+            }}
+            title="Diamond Balance"
+          >
+            <span>💎</span>
+            <strong>
+              {formatDiamondCount(
+                isViewingOtherUser
+                  ? resolvedPublicUser?.diamonds ?? overview?.diamonds ?? 10000
+                  : liveMyDiamonds
+              )}
+            </strong>
+            {!isViewingOtherUser && onOpenDiamondShop && (
+              <span className="profile-top-diamond-plus">+</span>
+            )}
+          </button>
+        </div>
 
         {isViewingOtherUser || !onOpenSettings ? (
           <button
@@ -601,247 +627,177 @@ export default function ProfileScreen({
 
       {/* Scrollable Real User Profile */}
       <div className="profile-scroll">
-        {/* Clean Level Aura Backdrop (no background portrait) */}
-        <div className="profile-backdrop" aria-hidden="true">
-          <div className="profile-scrim" />
+        {/* Clean Dark Atmospheric Cover Banner */}
+        <div className={`profile-cover-banner is-lvl-${levelInfo.level}`} aria-hidden="true">
           <ProfileLevelEffectsOverlay level={levelInfo.level} />
         </div>
 
-        <div className="profile-first-fold">
-          <div className="profile-hero-avatar-wrap">
-            <FramedCircleAvatar
-              src={avatarSrc}
-              alt={displayName}
-              frameId={activeEquippedFrameId}
-              size={86}
-            />
+        <div className="profile-ref-sheet">
+          {/* Overlapping Left Avatar + Top-Right Action Chips */}
+          <div className="profile-ref-top-row">
+            <div className="profile-ref-avatar-overlap">
+              <FramedCircleAvatar
+                src={avatarSrc}
+                alt={displayName}
+                frameId={activeEquippedFrameId}
+                size={84}
+              />
+            </div>
+
+            <div className="profile-ref-top-actions">
+              {isViewingOtherUser ? (
+                <>
+                  <button
+                    type="button"
+                    className={`profile-ref-action-btn is-primary ${
+                      isFollowing ? 'following' : ''
+                    }`}
+                    onClick={handleToggleFollow}
+                    disabled={followBusy || !activeProfileId}
+                  >
+                    {isFollowing ? 'Following' : '+ Follow'}
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-ref-action-btn"
+                    onClick={() => {
+                      triggerLightHaptic();
+                      const peer = resolvedPublicUser ||
+                        profileUser || {
+                          id: activeProfileId,
+                          fullName: displayName,
+                          username,
+                          avatar: avatarSrc,
+                        };
+                      onMessageUser?.(peer);
+                    }}
+                    disabled={!activeProfileId}
+                  >
+                    Message
+                  </button>
+                </>
+              ) : (
+                <>
+                  {onOpenDailyDiamonds && (() => {
+                    const dailyClaimedToday = Boolean(dailyStatus?.claimed_today);
+                    const dailyNextDay = Math.max(
+                      1,
+                      Math.min(
+                        30,
+                        Number(dailyStatus?.next_claim_day) ||
+                          (Number(dailyStatus?.current_day) || 0) + 1
+                      )
+                    );
+                    return (
+                      <button
+                        type="button"
+                        className={`profile-ref-action-btn ${dailyClaimedToday ? '' : 'is-primary'}`}
+                        onClick={() => {
+                          triggerLightHaptic();
+                          onOpenDailyDiamonds();
+                        }}
+                      >
+                        🎁 {dailyClaimedToday ? `Day ${dailyStatus?.current_day || 1}` : `Claim Day ${dailyNextDay}`}
+                      </button>
+                    );
+                  })()}
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      className="profile-ref-action-btn"
+                      onClick={() => {
+                        triggerLightHaptic();
+                        onOpenSettings();
+                      }}
+                    >
+                      Edit
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
 
           <div className="profile-body">
-            <div className="profile-name-row">
-              <h1 className="profile-name">
-                {loadingProfile ? 'Loading...' : displayName}
-              </h1>
-              {showBadges &&
-                isFounder &&
-                (activeCompanyLogo ? (
-                  <img
-                    src={activeCompanyLogo}
-                    alt={activeCompanyName || 'Company badge'}
-                    title={
-                      activeCompanyName
-                        ? `Founder of ${activeCompanyName}`
-                        : 'Founder'
-                    }
-                    className="profile-founder-badge"
-                  />
-                ) : activeCompanyName ? (
-                  <span
-                    className="profile-founder-monogram"
-                    title={`Founder of ${activeCompanyName}`}
-                  >
-                    {activeCompanyName.trim().charAt(0).toUpperCase()}
-                  </span>
-                ) : null)}
+            {/* Left-Aligned Identity Block */}
+            <div className="profile-ref-identity">
+              <div className="profile-ref-name-line">
+                <h1 className="profile-name">
+                  {loadingProfile ? 'Loading...' : displayName}
+                </h1>
+                {showBadges &&
+                  isFounder &&
+                  (activeCompanyLogo ? (
+                    <img
+                      src={activeCompanyLogo}
+                      alt={activeCompanyName || 'Company badge'}
+                      title={
+                        activeCompanyName
+                          ? `Founder of ${activeCompanyName}`
+                          : 'Founder'
+                      }
+                      className="profile-founder-badge"
+                    />
+                  ) : activeCompanyName ? (
+                    <span
+                      className="profile-founder-monogram"
+                      title={`Founder of ${activeCompanyName}`}
+                    >
+                      {activeCompanyName.trim().charAt(0).toUpperCase()}
+                    </span>
+                  ) : null)}
+              </div>
+
               <button
                 type="button"
-                className={`profile-lvl-pill is-lvl-${levelInfo.level}`}
-                onClick={() => {
-                  triggerLightHaptic();
-                  setShowLevelRoadmap(true);
-                }}
-                title="View profile levels & rewards"
+                className="profile-ref-id-row"
+                onClick={handleCopyHandle}
+                title="Copy handle"
               >
-                <span aria-hidden="true">{levelInfo.icon}</span>
-                <span>{levelInfo.name}</span>
+                <span>@{username}</span>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" strokeWidth="2" />
+                  <path d="M6 15H5C3.9 15 3 14.1 3 13V5C3 3.9 3.9 3 5 3H13C14.1 3 15 3.9 15 5V6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
               </button>
+
+              <div className="profile-ref-badges">
+                <button
+                  type="button"
+                  className={`profile-lvl-pill is-lvl-${levelInfo.level}`}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    setShowLevelRoadmap(true);
+                  }}
+                  title="View VIP levels & rewards"
+                >
+                  <span aria-hidden="true">{levelInfo.icon}</span>
+                  <span>{levelInfo.name}</span>
+                </button>
+
+                <span className={`profile-ref-role-pill ${isFounder ? 'is-founder' : 'is-creator'}`}>
+                  {isFounder ? 'Founder' : 'Creator'}
+                </span>
+
+                <span className="profile-ref-gift-pill" title="Gifts received">
+                  🎁 {formatDiamondCount(giftReceived)} 💎
+                </span>
+              </div>
             </div>
-            <p className="profile-handle">@{username}</p>
-            {bioText ? <p className="profile-bio-inline">{bioText}</p> : null}
 
-            {isViewingOtherUser ? (
-              <div className="profile-actions">
-                <button
-                  type="button"
-                  className={`profile-follow-btn ${
-                    isFollowing ? 'following' : ''
-                  }`}
-                  onClick={handleToggleFollow}
-                  disabled={followBusy || !activeProfileId}
-                >
-                  {isFollowing ? 'Following' : 'Follow'}
-                </button>
-
-                <button
-                  type="button"
-                  className="profile-msg-pill-btn"
-                  onClick={() => {
-                    triggerLightHaptic();
-                    const peer = resolvedPublicUser ||
-                      profileUser || {
-                        id: activeProfileId,
-                        fullName: displayName,
-                        username,
-                        avatar: avatarSrc,
-                      };
-                    onMessageUser?.(peer);
-                  }}
-                  disabled={!activeProfileId}
-                >
-                  Message
-                </button>
-              </div>
-            ) : (
-              <div className="profile-actions">
-                {onOpenSettings && (
-                  <button
-                    type="button"
-                    className="profile-follow-btn"
-                    onClick={() => {
-                      triggerLightHaptic();
-                      onOpenSettings();
-                    }}
-                  >
-                    Settings &amp; Edit
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className="profile-msg-btn"
-                  onClick={handleCopyHandle}
-                  aria-label={`Copy handle @${username}`}
-                  title="Copy handle"
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                    <rect
-                      x="9"
-                      y="9"
-                      width="11"
-                      height="11"
-                      rx="2.5"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    />
-                    <path
-                      d="M6 15H5C3.9 15 3 14.1 3 13V5C3 3.9 3.9 3 5 3H13C14.1 3 15 3.9 15 5V6"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
-              </div>
-            )}
-
-            {!isViewingOtherUser && onOpenDailyDiamonds && (() => {
-              const dailyClaimedToday = Boolean(dailyStatus?.claimed_today);
-              const dailyCurrentDay = Math.max(
-                0,
-                Math.min(30, Number(dailyStatus?.current_day) || 0)
-              );
-              const dailyNextDay = Math.max(
-                1,
-                Math.min(
-                  30,
-                  Number(dailyStatus?.next_claim_day) ||
-                    (dailyClaimedToday
-                      ? dailyCurrentDay || 1
-                      : dailyCurrentDay >= 30
-                        ? 1
-                        : dailyCurrentDay + 1)
-                )
-              );
-              const dailyNextAmt =
-                Number(dailyStatus?.next_reward_amount) ||
-                getRewardForDay(dailyNextDay).diamonds;
-
-              return (
-                <button
-                  type="button"
-                  className={`profile-daily-claim-btn${dailyClaimedToday ? ' is-claimed' : ''}`}
-                  onClick={() => {
-                    triggerLightHaptic();
-                    onOpenDailyDiamonds();
-                  }}
-                >
-                  <span className="profile-daily-claim-left">
-                    <span className="profile-daily-claim-gem" aria-hidden="true">
-                      💎
-                    </span>
-                    <span className="profile-daily-claim-copy">
-                      <strong>
-                        {dailyClaimedToday
-                          ? `Day ${dailyCurrentDay || 1}/30 Claimed Today`
-                          : `Claim Day ${dailyNextDay} · +${formatDiamondCount(dailyNextAmt)} 💎`}
-                      </strong>
-                      <span>
-                        {dailyClaimedToday
-                          ? 'Tap to view your 30-day login calendar'
-                          : 'Daily Login Reward Ready · Day 1 to Day 30'}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="profile-daily-claim-pill">
-                    {dailyClaimedToday ? 'Calendar' : 'Claim'}
-                  </span>
-                </button>
-              );
-            })()}
-
-            <div className="profile-stats">
+            {/* 3-Column Stats Card (Following | Followers | Posts) */}
+            <div className="profile-ref-stats-card">
               <div className="profile-stat">
-                <div className="profile-stat-value">
-                  {overview.followingCount}
-                </div>
+                <div className="profile-stat-value">{overview.followingCount}</div>
                 <div className="profile-stat-label">Following</div>
               </div>
               <div className="profile-stat">
-                <div className="profile-stat-value">
-                  {overview.followersCount}
-                </div>
+                <div className="profile-stat-value">{overview.followersCount}</div>
                 <div className="profile-stat-label">Followers</div>
               </div>
               <div className="profile-stat">
                 <div className="profile-stat-value">{overview.postsCount}</div>
                 <div className="profile-stat-label">Posts</div>
-              </div>
-              <div
-                className={`profile-stat${!isViewingOtherUser && onOpenDailyDiamonds ? ' is-tappable' : ''}`}
-                role={!isViewingOtherUser && onOpenDailyDiamonds ? 'button' : undefined}
-                tabIndex={!isViewingOtherUser && onOpenDailyDiamonds ? 0 : undefined}
-                onClick={() => {
-                  if (!isViewingOtherUser && onOpenDailyDiamonds) {
-                    triggerLightHaptic();
-                    onOpenDailyDiamonds();
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (
-                    !isViewingOtherUser &&
-                    onOpenDailyDiamonds &&
-                    (e.key === 'Enter' || e.key === ' ')
-                  ) {
-                    e.preventDefault();
-                    triggerLightHaptic();
-                    onOpenDailyDiamonds();
-                  }
-                }}
-                title={
-                  !isViewingOtherUser && onOpenDailyDiamonds
-                    ? 'Tap to claim daily login diamonds'
-                    : 'Diamonds balance for sending room stickers'
-                }
-              >
-                <div className="profile-stat-value profile-stat-diamonds">
-                  💎{' '}
-                  {formatDiamondCount(
-                    isViewingOtherUser
-                      ? resolvedPublicUser?.diamonds ?? overview?.diamonds ?? 10000
-                      : liveMyDiamonds
-                  )}
-                </div>
-                <div className="profile-stat-label">Diamonds</div>
               </div>
             </div>
 
@@ -926,7 +882,30 @@ export default function ProfileScreen({
               </div>
             </div>
 
-            <div className="profile-bio-card-spacer" aria-hidden="true" />
+            <div
+              className="profile-ref-intro-card"
+              onClick={() => {
+                if (!isViewingOtherUser && onOpenSettings) {
+                  triggerLightHaptic();
+                  onOpenSettings();
+                }
+              }}
+              role={!isViewingOtherUser && onOpenSettings ? 'button' : undefined}
+              tabIndex={!isViewingOtherUser && onOpenSettings ? 0 : undefined}
+            >
+              <div className="profile-ref-intro-head">
+                <h2>Introduction</h2>
+                {!isViewingOtherUser && onOpenSettings && (
+                  <span className="profile-ref-intro-chevron" aria-hidden="true">›</span>
+                )}
+              </div>
+              <p className="profile-ref-intro-body">
+                {bioText ||
+                  (isViewingOtherUser
+                    ? `${displayName} hasn't added an introduction yet.`
+                    : 'No introduction yet — tap to add your bio in Settings.')}
+              </p>
+            </div>
 
             {(() => {
               const userPosts = Array.isArray(overview.posts) ? overview.posts : [];
