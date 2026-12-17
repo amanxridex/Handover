@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { formatDiamondCount, ROOM_STICKERS, STICKER_PACKS } from '../data/roomStickers';
 import { getRoomParticipantProfile } from '../services/privateCallsService';
+import { fetchUserActiveTags } from '../services/profileService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
 import { AvatarFrameOverlay } from './AvatarFrameRing';
@@ -20,6 +21,7 @@ export default function ParticipantProfileDrawer({
   onClose,
 }) {
   const [profile, setProfile] = useState(null);
+  const [userTags, setUserTags] = useState([]);
   const [busyAction, setBusyAction] = useState(false);
   const [activePack, setActivePack] = useState('romance');
   const [, setCatalogVersion] = useState(0);
@@ -50,10 +52,16 @@ export default function ParticipantProfileDrawer({
   useEffect(() => {
     let active = true;
     setProfile(null);
+    setUserTags([]);
     if (!roomId || !participant?.user_id) return undefined;
     getRoomParticipantProfile(roomId, participant.user_id)
       .then((data) => {
         if (active && data) setProfile(data);
+      })
+      .catch(() => {});
+    fetchUserActiveTags(participant.user_id)
+      .then((tags) => {
+        if (active && Array.isArray(tags)) setUserTags(tags);
       })
       .catch(() => {});
     return () => {
@@ -113,6 +121,20 @@ export default function ParticipantProfileDrawer({
         </div>
 
         {bio ? <p className="ppd-bio">{bio}</p> : null}
+
+        {userTags.length > 0 && (
+          <div className="profile-ref-tags-wrap" style={{ marginBottom: 10 }} aria-label="User Tags">
+            {userTags.slice(0, 12).map((tag) => (
+              <img
+                key={tag.id}
+                src={tag.svg_url || tag.svgUrl}
+                alt={tag.name}
+                title={`${tag.name} (${tag.category})`}
+                className="profile-ref-tag-svg"
+              />
+            ))}
+          </div>
+        )}
 
         {!isSelf && onSendSticker && (
           <div className="ppd-sticker-section">
