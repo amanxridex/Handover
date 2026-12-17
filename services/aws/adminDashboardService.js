@@ -748,15 +748,38 @@ export async function executeAdminAction({
 
     const cleanUsername = String(updated.username || '').trim().toLowerCase();
     const keysToDelete = [
+      `handover:profile:overview:v4:${userId}`,
       `handover:profile:overview:v3:${userId}`,
       ...(cleanUsername
         ? [
+            `handover:profile:overview:v4:${cleanUsername}`,
             `handover:profile:overview:v3:${cleanUsername}`,
+            `handover:profile:public:v3:${cleanUsername}`,
             `handover:profile:public:v2:${cleanUsername}`,
           ]
         : []),
     ];
     await redisDeleteKeys(...keysToDelete);
+
+    const dmBody = `💎 Handover X Rewards: You received +${amount.toLocaleString('en-US')} Diamonds from Handover Admin! Enjoy gifting & unlocking frames.`;
+    try {
+      const dmRes = await pgPool.query(
+        'select public.send_reward_assistant_dm($1::uuid, $2::text) as res',
+        [userId, dmBody]
+      );
+      const savedDm = dmRes.rows?.[0]?.res?.message;
+      if (savedDm) {
+        signaling?.publishEvent?.(`dm:${userId}`, 'new_dm', {
+          id: savedDm.id,
+          senderId: savedDm.senderId,
+          recipientId: userId,
+          body: savedDm.body,
+          createdAt: savedDm.createdAt,
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
 
     const nextDiamonds = Number(updated.diamonds) || 0;
     signaling?.publishEvent?.(`notif:${userId}`, 'new_notification', {

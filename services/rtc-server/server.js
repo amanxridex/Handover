@@ -866,6 +866,32 @@ const server = http.createServer(async (req, res) => {
               'select public.admin_grant_user_tag($1::uuid, $2::text, $3::integer) as tags',
               [userId, tagId, Number.isFinite(days) && days > 0 ? Math.floor(days) : null]
             );
+      if (action !== 'revoke') {
+        try {
+          const tagRow = await pgPool.query(
+            'select name from public.tag_catalog where id = $1 limit 1',
+            [tagId]
+          );
+          const tagName = tagRow.rows?.[0]?.name || tagId;
+          const dmBody = `🏷️ Handover X Rewards: You received the "${tagName}" tag from Handover Admin! Open your profile to view it.`;
+          const dmRes = await pgPool.query(
+            'select public.send_reward_assistant_dm($1::uuid, $2::text) as res',
+            [userId, dmBody]
+          );
+          const savedDm = dmRes.rows?.[0]?.res?.message;
+          if (savedDm) {
+            signaling?.publishEvent?.(`dm:${userId}`, 'new_dm', {
+              id: savedDm.id,
+              senderId: savedDm.senderId,
+              recipientId: userId,
+              body: savedDm.body,
+              createdAt: savedDm.createdAt,
+            });
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
       sendJson(res, 200, { ok: true, tags: rpcRes.rows?.[0]?.tags || [] });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err?.message || 'TAG_UPDATE_FAILED' });
@@ -904,6 +930,32 @@ const server = http.createServer(async (req, res) => {
               [userId, frameId]
             );
       const payload = rpcRes.rows?.[0]?.res || {};
+      if (action !== 'revoke') {
+        try {
+          const frameRow = await pgPool.query(
+            'select name from public.avatar_frame_catalog where id = $1 limit 1',
+            [frameId]
+          );
+          const frameName = frameRow.rows?.[0]?.name || frameId;
+          const dmBody = `🖼️ Handover X Rewards: You received the "${frameName}" Avatar Frame from Handover Admin! It has been equipped on your profile.`;
+          const dmRes = await pgPool.query(
+            'select public.send_reward_assistant_dm($1::uuid, $2::text) as res',
+            [userId, dmBody]
+          );
+          const savedDm = dmRes.rows?.[0]?.res?.message;
+          if (savedDm) {
+            signaling?.publishEvent?.(`dm:${userId}`, 'new_dm', {
+              id: savedDm.id,
+              senderId: savedDm.senderId,
+              recipientId: userId,
+              body: savedDm.body,
+              createdAt: savedDm.createdAt,
+            });
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
       sendJson(res, 200, {
         ok: true,
         equipped_frame_id: payload.equipped_frame_id || '',
