@@ -37,6 +37,7 @@ import PasscodeLockScreen from './components/PasscodeLockScreen';
 import ProfileScreen from './components/ProfileScreen';
 import ProfileSetupScreen from './components/ProfileSetupScreen';
 import RoleOnboardingFlow from './components/RoleOnboardingFlow';
+import DailyDiamondsScreen from './components/DailyDiamondsScreen';
 import RoomsScreen from './components/RoomsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import SignInScreen from './components/SignInScreen';
@@ -165,6 +166,7 @@ function routeForSnapshot(snap) {
     return snap.brandDealsOpen ? '/deals' : '/rooms';
   }
   if (snap.activeTab === 'profile') {
+    if (snap.dailyDiamondsOpen) return '/diamonds';
     return snap.settingsOpen ? '/settings' : '/profile';
   }
   return '/home';
@@ -188,6 +190,7 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     creatorsOpen: false,
     createPage: null,
     settingsOpen: false,
+    dailyDiamondsOpen: false,
   };
   if (!alreadyOnboarded) {
     if (path === '/signin') return { ...base, flowStep: 'signin' };
@@ -265,6 +268,9 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     };
   }
   if (path === '/search' || path === '/rooms') return { ...base, flowStep: 'main', activeTab: 'search' };
+  if (path === '/diamonds') {
+    return { ...base, flowStep: 'main', activeTab: 'profile', dailyDiamondsOpen: true };
+  }
   if (path === '/settings') {
     return { ...base, flowStep: 'main', activeTab: 'profile', settingsOpen: true };
   }
@@ -294,6 +300,9 @@ export default function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(
     Boolean(initialRouteSnap.settingsOpen)
+  );
+  const [dailyDiamondsOpen, setDailyDiamondsOpen] = useState(
+    Boolean(initialRouteSnap.dailyDiamondsOpen)
   );
   const [profileId, setProfileId] = useState(initialStored?.id || null);
   const [myDiamonds, setMyDiamonds] = useState(() => getCachedDiamondBalance());
@@ -403,6 +412,7 @@ export default function App() {
     const cleanUrl = String(url || '/notifications').split('?')[0];
     setTransitionMode('push');
     setSettingsOpen(false);
+    setDailyDiamondsOpen(false);
     setBrandDealsOpen(false);
     setSelectedDealId(null);
     setViewedUsername(null);
@@ -861,6 +871,7 @@ export default function App() {
         setCallsHistoryOpen(false);
         setNotificationsOpen(false);
         setSettingsOpen(false);
+        setDailyDiamondsOpen(false);
         setCreatePage(null);
         setActiveTab('search');
       },
@@ -1062,6 +1073,7 @@ export default function App() {
       creatorsOpen,
       createPage,
       settingsOpen,
+      dailyDiamondsOpen,
     }),
     [
       flowStep,
@@ -1079,6 +1091,7 @@ export default function App() {
       creatorsOpen,
       createPage,
       settingsOpen,
+      dailyDiamondsOpen,
     ]
   );
 
@@ -1202,6 +1215,7 @@ export default function App() {
         setCreatorsOpen(Boolean(target.creatorsOpen));
         setCreatePage(target.createPage || null);
         setSettingsOpen(Boolean(target.settingsOpen));
+        setDailyDiamondsOpen(Boolean(target.dailyDiamondsOpen));
         return;
       }
 
@@ -1231,6 +1245,7 @@ export default function App() {
         creatorsOpen,
         createPage,
         settingsOpen,
+        dailyDiamondsOpen,
       };
       window.history.pushState(
         { handoverNav: fallbackSnap },
@@ -1257,6 +1272,7 @@ export default function App() {
     creatorsOpen,
     createPage,
     settingsOpen,
+    dailyDiamondsOpen,
   ]);
 
   const activePromo = PROMO_BY_CATEGORY.All;
@@ -1308,7 +1324,8 @@ export default function App() {
           foundersOpen ||
           creatorsOpen ||
           createPage ||
-          settingsOpen
+          settingsOpen ||
+          dailyDiamondsOpen
       );
       const isAtRoot =
         (flowStep === 'main' && activeTab === 'home' && !hasOpenOverlayOrSubpage) ||
@@ -1344,6 +1361,7 @@ export default function App() {
       else if (foundersOpen) setFoundersOpen(false);
       else if (creatorsOpen) setCreatorsOpen(false);
       else if (createPage) setCreatePage(null);
+      else if (dailyDiamondsOpen) setDailyDiamondsOpen(false);
       else if (settingsOpen) setSettingsOpen(false);
       else if (activeTab !== 'home') setActiveTab('home');
       return 'handled';
@@ -1369,6 +1387,7 @@ export default function App() {
     creatorsOpen,
     createPage,
     settingsOpen,
+    dailyDiamondsOpen,
     goBackInHistory,
   ]);
 
@@ -1395,6 +1414,9 @@ export default function App() {
         } else {
           setBrandDealsOpen(false);
         }
+      } else if (activeTab === 'profile' && dailyDiamondsOpen) {
+        setTransitionMode('pop');
+        setDailyDiamondsOpen(false);
       } else if (activeTab === 'profile' && settingsOpen) {
         setTransitionMode('pop');
         setSettingsOpen(false);
@@ -1473,6 +1495,7 @@ export default function App() {
       activeCommentsPostId: null,
       notificationsOpen: false,
       settingsOpen: false,
+      dailyDiamondsOpen: false,
     };
     const roomsRoot = {
       ...homeRoot,
@@ -1500,6 +1523,7 @@ export default function App() {
     setCallMinimized(false);
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
+    setDailyDiamondsOpen(false);
     setTransitionMode('push');
     setFlowStep('main');
   };
@@ -1616,6 +1640,7 @@ export default function App() {
       activeCommentsPostId: null,
       notificationsOpen: false,
       settingsOpen: false,
+      dailyDiamondsOpen: false,
     };
     isPoppingRef.current = true;
     prevNavKeyRef.current = JSON.stringify(mainRoot);
@@ -1638,6 +1663,7 @@ export default function App() {
     setCallMinimized(false);
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
+    setDailyDiamondsOpen(false);
     setTransitionMode('push');
     setFlowStep('main');
   };
@@ -1718,6 +1744,7 @@ export default function App() {
     setCallMinimized(false);
     setActiveCommentsPostId(null);
     setSettingsOpen(false);
+    setDailyDiamondsOpen(false);
     const resetRoot = {
       flowStep: 'onboarding',
       roleSubStep: 'role',
@@ -1730,6 +1757,7 @@ export default function App() {
       activeCommentsPostId: null,
       notificationsOpen: false,
       settingsOpen: false,
+      dailyDiamondsOpen: false,
     };
     isPoppingRef.current = true;
     prevNavKeyRef.current = JSON.stringify(resetRoot);
@@ -1790,8 +1818,10 @@ export default function App() {
       ? flowStep === 'role'
         ? `role-${roleSubStep}`
         : flowStep
-      : activeTab === 'profile' && settingsOpen
-        ? 'settings'
+      : activeTab === 'profile' && dailyDiamondsOpen
+        ? 'daily-diamonds'
+        : activeTab === 'profile' && settingsOpen
+          ? 'settings'
         : activeTab === 'home' && createPage === 'post'
           ? 'create-post'
           : activeTab === 'home' && createPage === 'deal'
@@ -1882,6 +1912,17 @@ export default function App() {
             onBackToSetup={goBackInHistory}
             onComplete={handleRoleComplete}
           />
+        ) : activeTab === 'profile' && dailyDiamondsOpen ? (
+          <DailyDiamondsScreen
+            currentUser={{
+              id: profileId,
+              name: selectedUser.name,
+              username: setupData.username,
+              avatar: setupData.avatar,
+              diamonds: myDiamonds,
+            }}
+            onBack={goBackInHistory}
+          />
         ) : activeTab === 'profile' && settingsOpen ? (
           <SettingsScreen
             currentUser={{
@@ -1939,6 +1980,11 @@ export default function App() {
             onOpenSettings={() => {
               setTransitionMode('push');
               setSettingsOpen(true);
+            }}
+            onOpenDailyDiamonds={() => {
+              setTransitionMode('push');
+              setSettingsOpen(false);
+              setDailyDiamondsOpen(true);
             }}
             onOpenCreateDeal={() => {
               if (roleDetails?.role !== 'founder') return;
@@ -2370,6 +2416,14 @@ export default function App() {
               setTransitionMode('push');
               setSettingsOpen(true);
             }}
+            onOpenDailyDiamonds={() => {
+              setViewedUsername(null);
+              setViewedUserObj(null);
+              setTransitionMode('push');
+              setActiveTab('profile');
+              setSettingsOpen(false);
+              setDailyDiamondsOpen(true);
+            }}
             showBadges={settings.showBadges}
             onClose={goBackInHistory}
             selectedPost={selectedPost}
@@ -2513,6 +2567,7 @@ export default function App() {
               setCallsHistoryOpen(false);
               setNotificationsOpen(false);
               setSettingsOpen(false);
+              setDailyDiamondsOpen(false);
               setCreatePage(null);
               setActiveTab('search');
             }}

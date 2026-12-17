@@ -12,12 +12,15 @@ import {
 } from '../services/feedService';
 import {
   checkIsFollowingProfile,
+  fetchDailyDiamondStatus,
   fetchMyDiamondBalance,
   fetchPublicProfileByUsername,
+  getCachedDailyDiamondStatus,
   getCachedDiamondBalance,
   toggleFollowProfile,
 } from '../services/profileService';
 import { formatDiamondCount } from '../data/roomStickers';
+import { getRewardForDay } from '../data/dailyDiamondsSchedule';
 import {
   triggerLightHaptic,
   triggerSuccessHaptic,
@@ -56,6 +59,7 @@ export default function ProfileScreen({
   onSelectPost,
   onClosePost,
   onOpenSettings,
+  onOpenDailyDiamonds,
   tabs,
   activeTab,
   onSelectTab,
@@ -91,6 +95,9 @@ export default function ProfileScreen({
     Number.isFinite(Number(currentUser?.diamonds))
       ? Number(currentUser.diamonds)
       : getCachedDiamondBalance()
+  );
+  const [dailyStatus, setDailyStatus] = useState(() =>
+    getCachedDailyDiamondStatus()
   );
   const [profileDeals, setProfileDeals] = useState(initialCachedDeals || []);
   const [loadingDeals, setLoadingDeals] = useState(false);
@@ -213,11 +220,34 @@ export default function ProfileScreen({
           setLiveMyDiamonds(Number(bal));
         }
       });
+      fetchDailyDiamondStatus().then((ds) => {
+        if (active && ds) {
+          setDailyStatus(ds);
+        }
+      });
     }
     return () => {
       active = false;
     };
   }, [activeProfileId, activeUsername, isPublicView]);
+
+  useEffect(() => {
+    if (isViewingOtherUser) return undefined;
+    const onDailyUpdate = (e) => {
+      const next = e?.detail || getCachedDailyDiamondStatus();
+      if (next) setDailyStatus(next);
+    };
+    const onDiamondsUpdate = (e) => {
+      const bal = Number(e?.detail);
+      if (Number.isFinite(bal)) setLiveMyDiamonds(bal);
+    };
+    window.addEventListener('handover-daily-status-updated', onDailyUpdate);
+    window.addEventListener('handover-diamonds-updated', onDiamondsUpdate);
+    return () => {
+      window.removeEventListener('handover-daily-status-updated', onDailyUpdate);
+      window.removeEventListener('handover-diamonds-updated', onDiamondsUpdate);
+    };
+  }, [isViewingOtherUser]);
 
   useEffect(() => {
     if (Number.isFinite(Number(currentUser?.diamonds))) {
@@ -521,6 +551,61 @@ export default function ProfileScreen({
               </div>
             )}
 
+            {!isViewingOtherUser && onOpenDailyDiamonds && (() => {
+              const dailyClaimedToday = Boolean(dailyStatus?.claimed_today);
+              const dailyCurrentDay = Math.max(
+                0,
+                Math.min(30, Number(dailyStatus?.current_day) || 0)
+              );
+              const dailyNextDay = Math.max(
+                1,
+                Math.min(
+                  30,
+                  Number(dailyStatus?.next_claim_day) ||
+                    (dailyClaimedToday
+                      ? dailyCurrentDay || 1
+                      : dailyCurrentDay >= 30
+                        ? 1
+                        : dailyCurrentDay + 1)
+                )
+              );
+              const dailyNextAmt =
+                Number(dailyStatus?.next_reward_amount) ||
+                getRewardForDay(dailyNextDay).diamonds;
+
+              return (
+                <button
+                  type="button"
+                  className={`profile-daily-claim-btn${dailyClaimedToday ? ' is-claimed' : ''}`}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    onOpenDailyDiamonds();
+                  }}
+                >
+                  <span className="profile-daily-claim-left">
+                    <span className="profile-daily-claim-gem" aria-hidden="true">
+                      💎
+                    </span>
+                    <span className="profile-daily-claim-copy">
+                      <strong>
+                        {dailyClaimedToday
+                          ? `Day ${dailyCurrentDay || 1}/30 Claimed Today`
+                          : `Claim Day ${dailyNextDay} · +${formatDiamondCount(dailyNextAmt)} 💎`}
+                      </strong>
+                      <span>
+                        {dailyClaimedToday
+                          ? 'Tap to view your 30-day login calendar'
+                          : 'Daily Login Reward Ready · Day 1 to Day 30'}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="profile-daily-claim-pill">
+                    {dailyClaimedToday ? 'Calendar' : 'Claim'}
+                  </span>
+                </button>
+              );
+            })()}
+
             <div className="profile-stats">
               <div className="profile-stat">
                 <div className="profile-stat-value">
@@ -538,7 +623,33 @@ export default function ProfileScreen({
                 <div className="profile-stat-value">{overview.postsCount}</div>
                 <div className="profile-stat-label">Posts</div>
               </div>
-              <div className="profile-stat" title="Diamonds balance for sending room stickers">
+              <div
+                className={`profile-stat${!isViewingOtherUser && onOpenDailyDiamonds ? ' is-tappable' : ''}`}
+                role={!isViewingOtherUser && onOpenDailyDiamonds ? 'button' : undefined}
+                tabIndex={!isViewingOtherUser && onOpenDailyDiamonds ? 0 : undefined}
+                onClick={() => {
+                  if (!isViewingOtherUser && onOpenDailyDiamonds) {
+                    triggerLightHaptic();
+                    onOpenDailyDiamonds();
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    !isViewingOtherUser &&
+                    onOpenDailyDiamonds &&
+                    (e.key === 'Enter' || e.key === ' ')
+                  ) {
+                    e.preventDefault();
+                    triggerLightHaptic();
+                    onOpenDailyDiamonds();
+                  }
+                }}
+                title={
+                  !isViewingOtherUser && onOpenDailyDiamonds
+                    ? 'Tap to claim daily login diamonds'
+                    : 'Diamonds balance for sending room stickers'
+                }
+              >
                 <div className="profile-stat-value profile-stat-diamonds">
                   💎{' '}
                   {formatDiamondCount(

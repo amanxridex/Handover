@@ -163,6 +163,78 @@ export async function fetchMyDiamondBalance() {
   return getCachedDiamondBalance();
 }
 
+const DAILY_REWARD_STATUS_KEY = 'handover_daily_diamonds_status_v1';
+
+export function getCachedDailyDiamondStatus() {
+  try {
+    const raw = window.localStorage.getItem(DAILY_REWARD_STATUS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && parsed.ok) {
+      return parsed;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return null;
+}
+
+function cacheDailyDiamondStatus(statusObj) {
+  if (!statusObj || typeof statusObj !== 'object') return;
+  try {
+    window.localStorage.setItem(DAILY_REWARD_STATUS_KEY, JSON.stringify(statusObj));
+    window.dispatchEvent(
+      new CustomEvent('handover-daily-status-updated', { detail: statusObj })
+    );
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export async function fetchDailyDiamondStatus() {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    return getCachedDailyDiamondStatus();
+  }
+  try {
+    const { data, error } = await supabase.rpc('get_daily_diamond_status', {
+      p_session_token: token,
+    });
+    if (!error && data?.ok) {
+      if (Number.isFinite(Number(data.diamonds))) {
+        updateCachedDiamondBalance(Number(data.diamonds));
+      }
+      cacheDailyDiamondStatus(data);
+      return data;
+    }
+  } catch {
+    // Return cached status when offline
+  }
+  return getCachedDailyDiamondStatus();
+}
+
+export async function claimDailyDiamondsReward() {
+  const token = getStoredSessionToken();
+  if (!token || !isSupabaseConfigured || !supabase) {
+    throw new Error('Sign in required to claim daily rewards.');
+  }
+  const { data, error } = await supabase.rpc('claim_daily_diamonds', {
+    p_session_token: token,
+  });
+  if (error) {
+    throw new Error(error.message || 'Could not claim daily reward.');
+  }
+  if (data && Number.isFinite(Number(data.diamonds))) {
+    updateCachedDiamondBalance(Number(data.diamonds));
+  }
+  if (data) {
+    cacheDailyDiamondStatus({
+      ...data,
+      ok: true,
+    });
+  }
+  return data;
+}
+
 export function persistLocalProfile(profileRecord) {
   let preservedDiamonds = profileRecord?.diamonds ?? profileRecord?.setupData?.diamonds;
   if (!Number.isFinite(Number(preservedDiamonds))) {
@@ -243,6 +315,7 @@ export function clearStoredOnboardingState() {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
     window.localStorage.removeItem(SESSION_TOKEN_KEY);
+    window.localStorage.removeItem(DAILY_REWARD_STATUS_KEY);
   } catch {
     // Ignore storage errors
   }

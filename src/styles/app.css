@@ -5835,6 +5835,25 @@ body,
   color: #0f172a;
 }
 
+[data-theme='light'] .profile-daily-claim-btn {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+[data-theme='light'] .profile-daily-claim-btn.is-claimed {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+[data-theme='light'] .profile-daily-claim-btn.is-claimed .profile-daily-claim-copy span {
+  color: #475569;
+}
+
+[data-theme='light'] .profile-daily-claim-btn.is-claimed .profile-daily-claim-pill {
+  background: #cbd5e1;
+  color: #0f172a;
+}
+
 /* Light Mode: Comments Drawer */
 [data-theme='light'] .comments-drawer-sheet {
   background: #ffffff;
@@ -14917,4 +14936,596 @@ button,
 
 .welcome-diamonds-cta:active {
   transform: scale(0.97);
+}
+
+/* Profile Daily Rewards Entry & Tappable Stat */
+.profile-stat.is-tappable {
+  cursor: pointer;
+  border-radius: 14px;
+  padding: 6px 4px;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.profile-stat.is-tappable:active {
+  transform: scale(0.96);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.profile-daily-claim-btn {
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: none;
+  border-radius: 18px;
+  background: #1d4ed8;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease;
+}
+
+.profile-daily-claim-btn.is-claimed {
+  background: #172033;
+  color: #e2e8f0;
+}
+
+.profile-daily-claim-btn:active {
+  transform: scale(0.98);
+}
+
+.profile-daily-claim-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.profile-daily-claim-gem {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: #0f172a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.profile-daily-claim-btn.is-claimed .profile-daily-claim-gem {
+  background: #1e293b;
+}
+
+.profile-daily-claim-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.profile-daily-claim-copy strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-daily-claim-copy span {
+  font-size: 11px;
+  font-weight: 500;
+  color: #dbeafe;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-daily-claim-btn.is-claimed .profile-daily-claim-copy span {
+  color: #94a3b8;
+}
+
+.profile-daily-claim-pill {
+  padding: 7px 13px;
+  border: none;
+  border-radius: 9999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.profile-daily-claim-btn.is-claimed .profile-daily-claim-pill {
+  background: #273449;
+  color: #e2e8f0;
+}
+
+/* 30-Day Daily Diamond Rewards Screen (solid, borderless) */
+.daily-dia-screen {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #070b14;
+  color: #ffffff;
+  overflow: hidden;
+}
+
+.daily-dia-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 12px;
+  background: #0b1120;
+  flex-shrink: 0;
+}
+
+.daily-dia-back-btn {
+  width: 38px;
+  height: 38px;
+  border: none;
+  border-radius: 9999px;
+  background: #1e293b;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.daily-dia-back-btn:active {
+  transform: scale(0.94);
+}
+
+.daily-dia-heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.daily-dia-balance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 9999px;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.daily-dia-balance-pill strong {
+  color: #38bdf8;
+}
+
+.daily-dia-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px calc(32px + env(safe-area-inset-bottom, 0px));
+}
+
+.daily-dia-banner-toast {
+  margin-bottom: 12px;
+  padding: 11px 14px;
+  border: none;
+  border-radius: 14px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.daily-dia-hero-card {
+  background: #111827;
+  border: none;
+  border-radius: 24px;
+  padding: 18px 16px 16px;
+  margin-bottom: 18px;
+}
+
+.daily-dia-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.daily-dia-hero-sticker {
+  width: 68px;
+  height: 68px;
+  object-fit: contain;
+  flex-shrink: 0;
+  background: #1e293b;
+  border-radius: 18px;
+  padding: 8px;
+}
+
+.daily-dia-hero-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.daily-dia-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.daily-dia-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 9999px;
+  background: #1e293b;
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.daily-dia-chip.is-streak {
+  background: #9a3412;
+  color: #ffedd5;
+}
+
+.daily-dia-hero-title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.daily-dia-hero-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.daily-dia-hero-sub strong {
+  color: #ffffff;
+}
+
+.daily-dia-progress-wrap {
+  margin: 14px 0 14px;
+}
+
+.daily-dia-progress-bar {
+  height: 10px;
+  border-radius: 9999px;
+  background: #1e293b;
+  overflow: hidden;
+}
+
+.daily-dia-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: #16a34a;
+  transition: width 0.25s ease;
+}
+
+.daily-dia-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.daily-dia-claim-btn {
+  width: 100%;
+  padding: 14px 18px;
+  border: none;
+  border-radius: 16px;
+  background: #16a34a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.daily-dia-claim-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.daily-dia-claim-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.daily-dia-claimed-cta {
+  width: 100%;
+  padding: 12px 14px;
+  border: none;
+  border-radius: 16px;
+  background: #14532d;
+  color: #dcfce7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.daily-dia-claimed-cta strong {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.daily-dia-claimed-cta span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #bbf7d0;
+}
+
+.daily-dia-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.daily-dia-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.daily-dia-card {
+  border: none;
+  border-radius: 18px;
+  padding: 10px 8px;
+  background: #111827;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-family: inherit;
+  cursor: default;
+  transition: transform 0.14s ease;
+}
+
+.daily-dia-card.is-today {
+  background: #1d4ed8;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.daily-dia-card.is-today:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.daily-dia-card.is-claimed {
+  background: #0f2e1d;
+  color: #dcfce7;
+}
+
+.daily-dia-card.is-milestone.is-locked {
+  background: #1e1b4b;
+}
+
+.daily-dia-card.is-finale {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 14px 16px;
+  background: #312e81;
+}
+
+.daily-dia-card.is-finale.is-today {
+  background: #16a34a;
+}
+
+.daily-dia-card.is-finale.is-claimed {
+  background: #14532d;
+}
+
+.daily-dia-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.daily-dia-card.is-finale .daily-dia-card-top {
+  width: auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.daily-dia-day-tag {
+  font-size: 11px;
+  font-weight: 800;
+  color: #cbd5e1;
+}
+
+.daily-dia-card.is-today .daily-dia-day-tag {
+  color: #ffffff;
+}
+
+.daily-dia-state-pill {
+  padding: 2px 6px;
+  border: none;
+  border-radius: 9999px;
+  background: #1e293b;
+  color: #94a3b8;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.daily-dia-card.is-today .daily-dia-state-pill {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.daily-dia-card.is-claimed .daily-dia-state-pill {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+.daily-dia-card-img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+}
+
+.daily-dia-card.is-locked .daily-dia-card-img {
+  opacity: 0.78;
+}
+
+.daily-dia-card-amt {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.daily-dia-card-foot {
+  font-size: 10px;
+  font-weight: 700;
+  color: #dbeafe;
+  text-align: center;
+}
+
+.daily-dia-card.is-claimed .daily-dia-card-foot {
+  color: #86efac;
+}
+
+[data-theme='light'] .daily-dia-screen {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+[data-theme='light'] .daily-dia-topbar {
+  background: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-heading {
+  color: #0f172a;
+}
+
+[data-theme='light'] .daily-dia-back-btn,
+[data-theme='light'] .daily-dia-balance-pill {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+[data-theme='light'] .daily-dia-balance-pill strong {
+  color: #0284c7;
+}
+
+[data-theme='light'] .daily-dia-hero-card,
+[data-theme='light'] .daily-dia-card {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+[data-theme='light'] .daily-dia-card.is-milestone.is-locked {
+  background: #e0e7ff;
+  color: #1e1b4b;
+}
+
+[data-theme='light'] .daily-dia-card.is-milestone.is-locked .daily-dia-card-foot {
+  color: #3730a3;
+}
+
+[data-theme='light'] .daily-dia-card.is-finale.is-claimed {
+  background: #14532d;
+  color: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-card.is-finale.is-claimed .daily-dia-card-amt,
+[data-theme='light'] .daily-dia-card.is-finale.is-claimed .daily-dia-day-tag,
+[data-theme='light'] .daily-dia-card.is-finale.is-claimed .daily-dia-card-foot {
+  color: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-hero-sticker,
+[data-theme='light'] .daily-dia-chip,
+[data-theme='light'] .daily-dia-progress-bar,
+[data-theme='light'] .daily-dia-state-pill {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+[data-theme='light'] .daily-dia-chip.is-streak {
+  background: #ea580c;
+  color: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-hero-title,
+[data-theme='light'] .daily-dia-hero-sub strong,
+[data-theme='light'] .daily-dia-card-amt {
+  color: #0f172a;
+}
+
+[data-theme='light'] .daily-dia-hero-sub,
+[data-theme='light'] .daily-dia-progress-meta,
+[data-theme='light'] .daily-dia-section-head,
+[data-theme='light'] .daily-dia-day-tag {
+  color: #475569;
+}
+
+[data-theme='light'] .daily-dia-card.is-today {
+  background: #1d4ed8;
+  color: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-card.is-today .daily-dia-card-amt,
+[data-theme='light'] .daily-dia-card.is-today .daily-dia-day-tag {
+  color: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-card.is-claimed {
+  background: #dcfce7;
+  color: #14532d;
+}
+
+[data-theme='light'] .daily-dia-card.is-claimed .daily-dia-card-amt,
+[data-theme='light'] .daily-dia-card.is-claimed .daily-dia-day-tag,
+[data-theme='light'] .daily-dia-card.is-claimed .daily-dia-card-foot {
+  color: #14532d;
+}
+
+[data-theme='light'] .daily-dia-card.is-finale {
+  background: #312e81;
+  color: #ffffff;
+}
+
+[data-theme='light'] .daily-dia-card.is-finale .daily-dia-card-amt,
+[data-theme='light'] .daily-dia-card.is-finale .daily-dia-day-tag {
+  color: #ffffff;
 }
