@@ -87,6 +87,8 @@ export default function OversScreen({
   const videoRefs = useRef({});
   const progressFillRefs = useRef({});
   const prefetchedUrlsRef = useRef(new Set());
+  const blobCacheRef = useRef(new Map());
+  const [preloadedBlobUrls, setPreloadedBlobUrls] = useState({});
   const waitingTimerRef = useRef(null);
   const lastVideoTimeRef = useRef({ id: null, t: -1, stalledFrames: 0 });
   const pullStartYRef = useRef(null);
@@ -264,24 +266,91 @@ export default function OversScreen({
     };
   }, [focusedOverId, allOvers, onClearFocusedOver]);
 
-  // Warm next 2 Over videos (first 256 KB range) so vertical swipes start playing faster
+  // Smart prebuffer for current + next 2 Overs:
+  // 1) Preload posters
+  // 2) Warm 1MB range chunk; if clip <= 10MB, cache full Blob in RAM for 0ms instant swipe playback
   useEffect(() => {
-    const nextSlides = [
+    let active = true;
+    const candidates = [
+      visibleOvers[activeIndex],
       visibleOvers[activeIndex + 1],
       visibleOvers[activeIndex + 2],
-    ].filter((s) => s?.videoUrl && !String(s.videoUrl).startsWith('data:'));
+    ].filter(Boolean);
 
-    for (const slide of nextSlides) {
-      const url = String(slide.videoUrl);
+    for (const slide of candidates) {
+      if (slide.thumbnailUrl && !prefetchedUrlsRef.current.has(`img:${slide.thumbnailUrl}`)) {
+        prefetchedUrlsRef.current.add(`img:${slide.thumbnailUrl}`);
+        const img = new Image();
+        img.src = slide.thumbnailUrl;
+      }
+      const url = String(slide.videoUrl || '');
+      if (!url || url.startsWith('data:')) continue;
       if (prefetchedUrlsRef.current.has(url)) continue;
       prefetchedUrlsRef.current.add(url);
-      fetch(url, {
-        method: 'GET',
-        mode: 'cors',
-        headers: { Range: 'bytes=0-262143' },
-      }).catch(() => {});
+
+      (async () => {
+        try {
+          const rangeRes = await fetch(url, {
+            method: 'GET',
+            mode: 'cors',
+            headers: { Range: 'bytes=0-1048575' },
+          });
+          if (!active || !rangeRes.ok) return;
+          const contentRange = rangeRes.headers.get('content-range') || '';
+          const totalMatch = contentRange.match(/\/(\d+)$/);
+          const totalBytes = totalMatch
+            ? Number(totalMatch[1])
+            : Number(rangeRes.headers.get('content-length') || 0);
+
+          if (totalBytes > 0 && totalBytes <= 10 * 1024 * 1024) {
+            let fullBlob = null;
+            if (rangeRes.status === 200 || totalBytes <= 1048576) {
+              fullBlob = await rangeRes.blob();
+            } else {
+              const fullRes = await fetch(url, { method: 'GET', mode: 'cors' });
+              if (!active || !fullRes.ok) return;
+              fullBlob = await fullRes.blob();
+            }
+            if (!active || !fullBlob) return;
+            const objUrl = URL.createObjectURL(fullBlob);
+            const map = blobCacheRef.current;
+            if (map.has(slide.id)) {
+              URL.revokeObjectURL(map.get(slide.id));
+              map.delete(slide.id);
+            }
+            map.set(slide.id, objUrl);
+            while (map.size > 4) {
+              const oldestKey = map.keys().next().value;
+              const oldestUrl = map.get(oldestKey);
+              map.delete(oldestKey);
+              if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+            }
+            setPreloadedBlobUrls((prev) => {
+              const next = {};
+              for (const [k, v] of map.entries()) next[k] = v;
+              return next;
+            });
+          }
+        } catch {
+          // Ignore CORS/network errors on third-party video hosts
+        }
+      })();
     }
+
+    return () => {
+      active = false;
+    };
   }, [activeIndex, visibleOvers]);
+
+  useEffect(() => {
+    const map = blobCacheRef.current;
+    return () => {
+      for (const objUrl of map.values()) {
+        URL.revokeObjectURL(objUrl);
+      }
+      map.clear();
+    };
+  }, []);
 
   // Dual tracking (IntersectionObserver + snap scroll settle) so fast flicks always lock activeSlideId
   useEffect(() => {
@@ -866,9 +935,10 @@ export default function OversScreen({
             const isSaved = Boolean(savedIds[item.id]);
             const isPaused = Boolean(pausedIds[item.id]);
             const isActiveSlide = idx === activeIndex;
-            const inDecoderWindow = Math.abs(idx - activeIndex) <= 1;
+            const inDecoderWindow = idx >= activeIndex - 1 && idx <= activeIndex + 2;
             const preloadMode =
-              idx === activeIndex || idx === activeIndex + 1 ? 'auto' : 'metadata';
+              idx >= activeIndex && idx <= activeIndex + 2 ? 'auto' : 'metadata';
+            const resolvedVideoSrc = preloadedBlobUrls[item.id] || item.videoUrl;
             const likeCount = getLikeCount(item);
             const commentCount = Math.max(
               item.commentsCount || 0,
@@ -902,7 +972,7 @@ export default function OversScreen({
                           if (el) videoRefs.current[item.id] = el;
                           else delete videoRefs.current[item.id];
                         }}
-                        src={withFirstFrameHint(item.videoUrl)}
+                        src={resolvedVideoSrc}
                         poster={item.thumbnailUrl || DARK_VIDEO_POSTER}
                         className={`overs-media-img ${isPaused ? 'is-paused' : ''}`}
                         loop

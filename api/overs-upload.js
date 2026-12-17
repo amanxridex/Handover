@@ -150,6 +150,7 @@ export async function uploadBufferToR2IfConfigured({
     method: 'PUT',
     headers: {
       'Content-Type': contentType || 'application/octet-stream',
+      'Cache-Control': 'public, max-age=31536000, immutable',
     },
     body: buffer,
   });
