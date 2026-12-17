@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import avatarDefault from '../assets/avatar-default.jpg';
+import { AVATAR_FRAMES_CATALOG } from '../data/avatarFramesCatalog';
 import { TAG_CATEGORIES, TAGS_CATALOG } from '../data/tagsCatalog';
+
+const ADMIN_ONLY_FRAMES = AVATAR_FRAMES_CATALOG.filter((f) => f.isAdminOnly);
 
 const ADMIN_TOKEN_STORAGE_KEY = 'handover_adminyash_token_v1';
 
@@ -185,6 +188,44 @@ export default function RajTagPanel() {
     }
   };
 
+  const handleFrameAction = async (frameId, action) => {
+    if (!selectedUser?.id || busyTagId) return;
+    setBusyTagId(`frame:${frameId}`);
+    try {
+      const res = await fetch('/api/rajpanel/frames', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify({
+          action,
+          userId: selectedUser.id,
+          frameId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || 'Failed to update frame');
+        return;
+      }
+      const patch = {
+        equipped_frame_id: data.equipped_frame_id || '',
+        owned_frame_ids: Array.isArray(data.owned_frame_ids) ? data.owned_frame_ids : [],
+      };
+      setSelectedUser((prev) => (prev ? { ...prev, ...patch } : prev));
+      setUsers((prev) =>
+        prev.map((u) => (u.id === selectedUser.id ? { ...u, ...patch } : u))
+      );
+      showToast(action === 'revoke' ? 'Frame revoked' : 'Frame granted & equipped!');
+    } catch {
+      showToast('Network error');
+    } finally {
+      setBusyTagId('');
+    }
+  };
+
   const filteredCatalog = useMemo(() => {
     const q = tagSearch.trim().toLowerCase();
     return TAGS_CATALOG.filter((t) => {
@@ -362,6 +403,51 @@ export default function RajTagPanel() {
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {/* Official Admin-Only Frames */}
+      {selectedUser && ADMIN_ONLY_FRAMES.length > 0 && (
+        <section className="rajpanel-card">
+          <label className="rajpanel-label">Official Frame (Admin Grant Only)</label>
+          <div className="rajpanel-tags-grid" style={{ maxHeight: 'none', marginTop: 8 }}>
+            {ADMIN_ONLY_FRAMES.map((frame) => {
+              const owned = Array.isArray(selectedUser.owned_frame_ids)
+                ? selectedUser.owned_frame_ids.includes(frame.id)
+                : false;
+              const equipped = selectedUser.equipped_frame_id === frame.id;
+              const busy = busyTagId === `frame:${frame.id}`;
+              return (
+                <div key={frame.id} className="rajpanel-tag-row">
+                  <img
+                    src={frame.svgUrl}
+                    alt={frame.name}
+                    style={{ width: 44, height: 44, objectFit: 'contain', flexShrink: 0 }}
+                  />
+                  <div className="rajpanel-tag-info">
+                    <strong>
+                      {frame.name} <span className="rajpanel-official-chip">ADMIN ONLY</span>
+                    </strong>
+                    <span>
+                      {equipped
+                        ? 'Owned & Equipped'
+                        : owned
+                          ? 'Owned (Not Equipped)'
+                          : frame.tagline}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`rajpanel-grant-btn ${owned ? 'is-owned' : ''}`}
+                    disabled={busy}
+                    onClick={() => handleFrameAction(frame.id, owned ? 'revoke' : 'grant')}
+                  >
+                    {busy ? '...' : owned ? 'Revoke' : 'Grant & Equip'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </section>
       )}
 

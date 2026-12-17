@@ -809,12 +809,16 @@ const server = http.createServer(async (req, res) => {
       const rowsRes = await pgPool.query(
         q
           ? `select id, full_name, username, role, diamonds, profile_level,
+               coalesce(equipped_frame_id, '') as equipped_frame_id,
+               coalesce((select array_agg(frame_id order by purchased_at desc) from public.user_avatar_frames where profile_id = profiles.id), array[]::text[]) as owned_frame_ids,
                public.compact_media_ref(avatar_url, id, 'avatar') as avatar_url,
                public.sync_and_get_user_tags(id) as tags
              from public.profiles
              where username ilike $1 or full_name ilike $1 or id::text = $2
              order by created_at desc limit 25`
           : `select id, full_name, username, role, diamonds, profile_level,
+               coalesce(equipped_frame_id, '') as equipped_frame_id,
+               coalesce((select array_agg(frame_id order by purchased_at desc) from public.user_avatar_frames where profile_id = profiles.id), array[]::text[]) as owned_frame_ids,
                public.compact_media_ref(avatar_url, id, 'avatar') as avatar_url,
                public.sync_and_get_user_tags(id) as tags
              from public.profiles
@@ -865,6 +869,48 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, tags: rpcRes.rows?.[0]?.tags || [] });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err?.message || 'TAG_UPDATE_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/rajpanel/frames' && req.method === 'POST') {
+    res.setHeader('Cache-Control', 'no-store');
+    const session = adminAuth.authenticateRequest(req);
+    if (!session) {
+      sendJson(res, 401, { ok: false, error: 'ADMIN_AUTH_REQUIRED' });
+      return;
+    }
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const body = await readJsonRequestBody(req);
+      const action = String(body?.action || 'grant').trim().toLowerCase();
+      const userId = String(body?.userId || '').trim();
+      const frameId = String(body?.frameId || '').trim().toLowerCase();
+      if (!userId || !frameId) {
+        sendJson(res, 400, { ok: false, error: 'USER_AND_FRAME_REQUIRED' });
+        return;
+      }
+      const rpcRes =
+        action === 'revoke'
+          ? await pgPool.query(
+              'select public.admin_revoke_user_frame($1::uuid, $2::text) as res',
+              [userId, frameId]
+            )
+          : await pgPool.query(
+              'select public.admin_grant_user_frame($1::uuid, $2::text) as res',
+              [userId, frameId]
+            );
+      const payload = rpcRes.rows?.[0]?.res || {};
+      sendJson(res, 200, {
+        ok: true,
+        equipped_frame_id: payload.equipped_frame_id || '',
+        owned_frame_ids: Array.isArray(payload.owned_frame_ids) ? payload.owned_frame_ids : [],
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'FRAME_UPDATE_FAILED' });
     }
     return;
   }

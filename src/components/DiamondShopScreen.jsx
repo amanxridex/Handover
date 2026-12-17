@@ -257,6 +257,10 @@ export default function DiamondShopScreen({
     const ownedSet = new Set(frameState?.owned_frame_ids || []);
     const isOwned = ownedSet.has(frame.id);
     const isEquipped = frameState?.equipped_frame_id === frame.id;
+    if (!isOwned && frame.isAdminOnly) {
+      setBanner({ type: 'info', text: `${frame.name} is Admin-Grant Only.` });
+      return;
+    }
 
     setBusyFrameId(frame.id);
     setBanner({ type: '', text: '' });
@@ -465,7 +469,9 @@ export default function DiamondShopScreen({
             </div>
 
             <div className="dia-shop-grid">
-              {AVATAR_FRAMES_CATALOG.map((frame) => {
+              {AVATAR_FRAMES_CATALOG.filter(
+                (frame) => !frame.isAdminOnly || ownedFrameSet.has(frame.id)
+              ).map((frame) => {
                 const isOwned = ownedFrameSet.has(frame.id);
                 const isEquipped = equippedFrameId === frame.id;
                 const isBusy = busyFrameId === frame.id;

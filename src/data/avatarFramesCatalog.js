@@ -33,9 +33,25 @@ const CUSTOM_SVG_URLS = {
   "valkyrie": "/frames/Valkyrie.svg",
   "whirlpool": "/frames/Whirlpool.svg",
   "wildvine": "/frames/Wildvine.svg",
+  "clockwork_support": "/frames/Clockwork-Support.svg",
 };
 
 export const AVATAR_FRAMES_CATALOG = [
+  {
+    "id": "clockwork_support",
+    "name": "Clockwork King",
+    "tier": "OFFICIAL",
+    "priceDiamonds": 0,
+    "isAdminOnly": true,
+    "tagline": "OFFICIAL Voice Support · Admin Grant Only",
+    "colors": [
+      "#ffcc5a",
+      "#39deff",
+      "#1569ee"
+    ],
+    "crestSticker": "",
+    "svgUrl": "/frames/Clockwork-Support.svg"
+  },
   {
     "id": "meridian",
     "name": "Meridian",
