@@ -246,7 +246,7 @@ export default function ProfileScreen({
       active = false;
       window.removeEventListener('focus', loadTags);
     };
-  }, [activeProfileId, isActive]);
+  }, [activeProfileId]);
 
   const bioText = isPublicView
     ? resolvedPublicUser?.bio?.trim() ||

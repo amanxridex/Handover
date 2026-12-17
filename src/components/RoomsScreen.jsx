@@ -432,6 +432,36 @@ export default function RoomsScreen({
             />
           </label>
 
+          {!roomSettingsTarget.is_permanent && (
+            <div className="rooms-create-label">
+              <span>Room Access</span>
+              <div className="rooms-vis-segmented" role="radiogroup" aria-label="Room Access">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={roomSettingsForm.visibility === 'public'}
+                  className={`rooms-vis-btn ${roomSettingsForm.visibility === 'public' ? 'active' : ''}`}
+                  onClick={() =>
+                    setRoomSettingsForm((prev) => ({ ...prev, visibility: 'public' }))
+                  }
+                >
+                  🌍 Open Public
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={roomSettingsForm.visibility === 'private'}
+                  className={`rooms-vis-btn ${roomSettingsForm.visibility === 'private' ? 'active' : ''}`}
+                  onClick={() =>
+                    setRoomSettingsForm((prev) => ({ ...prev, visibility: 'private' }))
+                  }
+                >
+                  🔒 Locked Private
+                </button>
+              </div>
+            </div>
+          )}
+
           <button
             type="submit"
             className="rooms-create-submit"
@@ -2322,20 +2352,30 @@ export default function RoomsScreen({
                     triggerLightHaptic();
                     setSeatActionBusy(true);
                     const nextLocked = !seatActionModal.locked;
+                    const seatIdx = seatActionModal.seatIndex;
+                    persistentAudioSessionManager.applyOptimisticSeatLock(seatIdx, nextLocked);
                     try {
-                      await toggleAudioRoomSeatLock(
+                      const lockRes = await toggleAudioRoomSeatLock(
                         room.id,
-                        seatActionModal.seatIndex,
+                        seatIdx,
                         nextLocked
                       );
-                      await persistentAudioSessionManager.syncRoomState();
+                      if (Array.isArray(lockRes?.locked_seats)) {
+                        persistentAudioSessionManager.applyOptimisticSeatLock(
+                          seatIdx,
+                          nextLocked,
+                          lockRes.locked_seats
+                        );
+                      }
+                      persistentAudioSessionManager.syncRoomState();
                       showToast(
                         nextLocked
-                          ? `Seat ${seatActionModal.seatIndex + 1} locked`
-                          : `Seat ${seatActionModal.seatIndex + 1} unlocked`
+                          ? `Seat ${seatIdx + 1} locked`
+                          : `Seat ${seatIdx + 1} unlocked`
                       );
                       setSeatActionModal(null);
                     } catch (err) {
+                      persistentAudioSessionManager.applyOptimisticSeatLock(seatIdx, !nextLocked);
                       showToast(err?.message || 'Could not update seat lock');
                     } finally {
                       setSeatActionBusy(false);

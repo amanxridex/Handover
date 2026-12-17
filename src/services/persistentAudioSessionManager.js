@@ -857,21 +857,7 @@ class PersistentAudioSessionManagerImpl {
         return;
       }
       if (ev?.type === 'seat_lock' && Number.isInteger(ev.seatIndex)) {
-        const curLocks = Array.isArray(this.state.roomData?.room?.locked_seats)
-          ? this.state.roomData.room.locked_seats
-          : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-        const nextLocks = ev.locked
-          ? Array.from(new Set([...curLocks, ev.seatIndex])).sort((a, b) => a - b)
-          : curLocks.filter((s) => s !== ev.seatIndex);
-        this._setState({
-          roomData: {
-            ...(this.state.roomData || {}),
-            room: {
-              ...(this.state.roomData?.room || {}),
-              locked_seats: nextLocks,
-            },
-          },
-        });
+        this.applyOptimisticSeatLock(ev.seatIndex, Boolean(ev.locked));
         return;
       }
       if (ev?.type === 'frame_updated' && ev.userId) {
@@ -1074,6 +1060,27 @@ class PersistentAudioSessionManagerImpl {
     }
 
     return { ok: true, diamonds: optimisticBalance, spent: 0 };
+  }
+
+  applyOptimisticSeatLock(seatIndex, locked, exactLockedSeats = null) {
+    if (!this.state.roomData?.room) return;
+    const curLocks = Array.isArray(this.state.roomData.room.locked_seats)
+      ? this.state.roomData.room.locked_seats
+      : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const nextLocks = Array.isArray(exactLockedSeats)
+      ? exactLockedSeats
+      : locked
+        ? Array.from(new Set([...curLocks, seatIndex])).sort((a, b) => a - b)
+        : curLocks.filter((s) => s !== seatIndex);
+    this._setState({
+      roomData: {
+        ...this.state.roomData,
+        room: {
+          ...this.state.roomData.room,
+          locked_seats: nextLocks,
+        },
+      },
+    });
   }
 
   applyOptimisticRoomAppearance(patch = {}) {
