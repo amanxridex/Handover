@@ -129,6 +129,25 @@ export async function joinAudioRoom(roomId) {
   return data;
 }
 
+export async function joinOfficialSupportRoom() {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('join_official_support_room', {
+    p_session_token: token,
+  });
+  if (error) throw new Error(error.message || 'SUPPORT_ROOM_JOIN_FAILED');
+  const roomId = data?.room_id || data?.room_state?.room?.id;
+  invalidateCachePrefix('rooms:');
+  invalidateServerRedisTags(['rooms']);
+  if (roomId) {
+    broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+      type: 'participant_joined',
+      roomId,
+    }).catch(() => {});
+    notifyRoomsLobby({ type: 'participant_joined', roomId });
+  }
+  return data;
+}
+
 export async function requestPrivateRoomJoin(roomId, modIds = [], requesterName = '') {
   const token = requireSession();
   const { data, error } = await supabase.rpc('request_private_room_join', {

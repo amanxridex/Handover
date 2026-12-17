@@ -14817,3 +14817,104 @@ button,
   border: none;
   color: #ffffff;
 }
+
+/* New-User 5,000 Diamonds Signup Welcome Popup (Solid, Zero Glassmorphism/Borders) */
+.welcome-diamonds-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  background: rgba(5, 7, 12, 0.76);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.welcome-diamonds-card {
+  width: 100%;
+  max-width: 340px;
+  border-radius: 24px;
+  border: none;
+  background: #121724;
+  color: #ffffff;
+  padding: 24px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  animation: crStickerPop 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.welcome-diamonds-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  border: none;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.welcome-diamonds-gem {
+  width: 82px;
+  height: 82px;
+  object-fit: contain;
+  display: block;
+  margin-top: 2px;
+}
+
+.welcome-diamonds-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.welcome-diamonds-amount {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  border: none;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.welcome-diamonds-desc {
+  margin: 2px 0 6px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.welcome-diamonds-desc strong {
+  color: #ffffff;
+}
+
+.welcome-diamonds-cta {
+  width: 100%;
+  border: none;
+  border-radius: 9999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 800;
+  padding: 13px 18px;
+  cursor: pointer;
+}
+
+.welcome-diamonds-cta:active {
+  transform: scale(0.97);
+}

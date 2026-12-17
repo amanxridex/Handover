@@ -1,11 +1,15 @@
--- Migration 022: Grant 10,000 Diamonds to every user + atomic sticker spend RPC + profile/session diamonds
+-- Migration 022: Grant 10,000 Diamonds to every existing user + atomic sticker spend RPC + profile/session diamonds
 
 alter table public.profiles
   add column if not exists diamonds integer not null default 10000;
 
--- Grant 10,000 diamonds to every existing user currently on the platform
-update public.profiles
-set diamonds = 10000;
+-- Grant 10,000 diamonds to every existing user currently on the platform (via trusted RPC context)
+do $$
+begin
+  perform set_config('handover.trusted_rpc', '1', true);
+  update public.profiles
+  set diamonds = 10000;
+end $$;
 
 alter table public.profiles
   drop constraint if exists profiles_diamonds_nonnegative;

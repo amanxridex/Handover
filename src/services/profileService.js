@@ -164,11 +164,25 @@ export async function fetchMyDiamondBalance() {
 }
 
 export function persistLocalProfile(profileRecord) {
+  let preservedDiamonds = profileRecord?.diamonds ?? profileRecord?.setupData?.diamonds;
+  if (!Number.isFinite(Number(preservedDiamonds))) {
+    try {
+      const prevRaw = window.localStorage.getItem(STORAGE_KEY);
+      const prevParsed = prevRaw ? JSON.parse(prevRaw) : null;
+      if (Number.isFinite(Number(prevParsed?.diamonds))) {
+        preservedDiamonds = Number(prevParsed.diamonds);
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }
   const safeRecord = profileRecord?.id
     ? {
         ...profileRecord,
+        ...(Number.isFinite(Number(preservedDiamonds)) ? { diamonds: Number(preservedDiamonds) } : {}),
         setupData: {
           ...profileRecord.setupData,
+          ...(Number.isFinite(Number(preservedDiamonds)) ? { diamonds: Number(preservedDiamonds) } : {}),
           avatar: sanitizeStoredMediaRef(
             profileRecord.setupData?.avatar || '',
             profileRecord.id,

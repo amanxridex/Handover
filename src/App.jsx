@@ -73,7 +73,10 @@ import {
   upsertDmThreadInCache,
 } from './services/chatService';
 import { fetchOversFeed } from './services/oversService';
-import { listPublicAudioRooms } from './services/audioRoomsService';
+import {
+  joinOfficialSupportRoom,
+  listPublicAudioRooms,
+} from './services/audioRoomsService';
 import { fetchBrandDeals } from './services/dealsService';
 import { fetchFoundersDirectory } from './services/foundersService';
 import { fetchCreatorsDirectory } from './services/creatorsService';
@@ -366,6 +369,10 @@ export default function App() {
   const [notifPromptMode, setNotifPromptMode] = useState(null); // null | 'permissions' | 'permission' | 'ios-install'
   const [notifPromptBusy, setNotifPromptBusy] = useState(false);
   const [permSnapshot, setPermSnapshot] = useState(null);
+  const [welcomeDiamondsModal, setWelcomeDiamondsModal] = useState({
+    open: false,
+    diamonds: 5000,
+  });
   const [liveAlert, setLiveAlert] = useState(null);
   const [exitHint, setExitHint] = useState(false);
   const [transitionMode, setTransitionMode] = useState('none'); // none | push | pop | tab-right | tab-left
@@ -1454,6 +1461,117 @@ export default function App() {
     goBackInHistory();
   };
 
+  const enterSupportRoomRoot = () => {
+    const homeRoot = {
+      flowStep: 'main',
+      roleSubStep: 'role',
+      activeTab: 'home',
+      brandDealsOpen: false,
+      selectedDealId: null,
+      hasPostModal: false,
+      activeChatId: null,
+      activeCommentsPostId: null,
+      notificationsOpen: false,
+      settingsOpen: false,
+    };
+    const roomsRoot = {
+      ...homeRoot,
+      activeTab: 'search',
+    };
+    isPoppingRef.current = true;
+    prevNavKeyRef.current = JSON.stringify(roomsRoot);
+    window.history.replaceState({ handoverSentinel: true }, '', '/home');
+    window.history.pushState({ handoverNav: homeRoot }, '', '/home');
+    window.history.pushState({ handoverNav: roomsRoot }, '', '/rooms');
+
+    setActiveTab('search');
+    setBrandDealsOpen(false);
+    setSelectedDealId(null);
+    setViewedUsername(null);
+    setViewedUserObj(null);
+    setActiveChatPeer(null);
+    setFoundersOpen(false);
+    setCreatorsOpen(false);
+    setCreatePage(null);
+    setNotificationsOpen(false);
+    setActiveChatId(null);
+    setCallsHistoryOpen(false);
+    setActiveVoiceCall(null);
+    setCallMinimized(false);
+    setActiveCommentsPostId(null);
+    setSettingsOpen(false);
+    setTransitionMode('push');
+    setFlowStep('main');
+  };
+
+  const completeNewUserSignup = async ({
+    profile,
+    setupSnapshot,
+    roleDetailsSnapshot,
+  }) => {
+    const nextDia = Number.isFinite(Number(profile?.diamonds))
+      ? Number(profile.diamonds)
+      : 5000;
+
+    if (profile?.id) {
+      setProfileId(profile.id);
+      setMyDiamonds(nextDia);
+      updateCachedDiamondBalance(nextDia);
+      saveUserSettings(profile.id, settings);
+
+      const userForRoom = {
+        id: profile.id,
+        fullName: profile.setupData?.name || setupSnapshot?.name || 'Member',
+        username: profile.setupData?.username || setupSnapshot?.username || 'member',
+        avatar: profile.setupData?.avatar || setupSnapshot?.avatar || '',
+        diamonds: nextDia,
+      };
+
+      try {
+        const joinRes = await joinOfficialSupportRoom();
+        const supportRoomId =
+          joinRes?.room_id || joinRes?.room_state?.room?.id;
+        if (supportRoomId) {
+          await persistentAudioSessionManager.joinRoomSession({
+            roomId: supportRoomId,
+            userId: profile.id,
+            forceEndCall: true,
+            roomPreview: joinRes?.room_state?.room || null,
+            preloadedRoomState: joinRes?.room_state || null,
+            currentUser: userForRoom,
+          });
+        }
+      } catch (err) {
+        console.warn('[Signup] Official Support Room auto-join fallback:', err?.message);
+        try {
+          const rooms = await listPublicAudioRooms({ force: true });
+          const permRoom = (rooms || []).find((r) => r.is_permanent) || null;
+          if (permRoom?.id) {
+            await persistentAudioSessionManager.joinRoomSession({
+              roomId: permRoom.id,
+              userId: profile.id,
+              forceEndCall: true,
+              roomPreview: permRoom,
+              currentUser: userForRoom,
+            });
+          }
+        } catch {
+          // Safe fallback: user still opens /rooms cleanly
+        }
+      }
+    } else {
+      setMyDiamonds(nextDia);
+      updateCachedDiamondBalance(nextDia);
+    }
+
+    if (roleDetailsSnapshot) {
+      setRoleDetails(roleDetailsSnapshot);
+    }
+    setSetupData((prev) => ({ ...prev, password: '' }));
+    enterSupportRoomRoot();
+    setWelcomeDiamondsModal({ open: true, diamonds: nextDia });
+  };
+
   const handleSetupComplete = async (data) => {
     setSetupError('');
     setSetupData(data);
@@ -1474,11 +1592,16 @@ export default function App() {
       );
       return;
     }
-
-    if (result?.profile?.id) {
-      setProfileId(result.profile.id);
+    if (result?.error && !result?.profile) {
+      setSetupError(result.error);
+      return;
     }
-    enterHomeFeedRoot();
+
+    await completeNewUserSignup({
+      profile: result?.profile || null,
+      setupSnapshot: data,
+      roleDetailsSnapshot: defaultRole,
+    });
   };
 
   const enterHomeFeedRoot = () => {
@@ -1613,6 +1736,8 @@ export default function App() {
     window.history.replaceState({ handoverSentinel: true }, '', '/auth');
     window.history.pushState({ handoverNav: resetRoot }, '', '/auth');
     setProfileId(null);
+    setMyDiamonds(5000);
+    setWelcomeDiamondsModal({ open: false, diamonds: 5000 });
     setTransitionMode('pop');
     setFlowStep('onboarding');
   };
@@ -1653,17 +1778,11 @@ export default function App() {
       return;
     }
 
-    if (result?.profile?.id) {
-      setProfileId(result.profile.id);
-      const nextDia = Number.isFinite(Number(result.profile.diamonds))
-        ? Number(result.profile.diamonds)
-        : 10000;
-      setMyDiamonds(nextDia);
-      updateCachedDiamondBalance(nextDia);
-      saveUserSettings(result.profile.id, settings);
-    }
-    setSetupData((prev) => ({ ...prev, password: '' }));
-    enterHomeFeedRoot();
+    await completeNewUserSignup({
+      profile: result?.profile || null,
+      setupSnapshot: setupData,
+      roleDetailsSnapshot: details,
+    });
   };
 
   const screenViewKey =
@@ -2347,7 +2466,7 @@ export default function App() {
         />
 
         <NotificationPermissionPrompt
-          open={Boolean(notifPromptMode) && !appLocked && !showSplash}
+          open={Boolean(notifPromptMode) && !appLocked && !showSplash && !welcomeDiamondsModal?.open}
           mode={notifPromptMode || 'permissions'}
           busy={notifPromptBusy}
           permissionSnapshot={permSnapshot}
@@ -2524,6 +2643,44 @@ export default function App() {
                 }}
               >
                 ×
+              </button>
+            </div>
+          </div>
+        )}
+
+        {welcomeDiamondsModal.open && (
+          <div
+            className="welcome-diamonds-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Welcome Diamonds Reward"
+            onClick={() => setWelcomeDiamondsModal((prev) => ({ ...prev, open: false }))}
+          >
+            <div className="welcome-diamonds-card" onClick={(e) => e.stopPropagation()}>
+              <span className="welcome-diamonds-badge">WELCOME GIFT</span>
+              <img
+                src="/stickers/gem.webp"
+                alt="5,000 Diamonds"
+                className="welcome-diamonds-gem"
+              />
+              <h2 className="welcome-diamonds-title">
+                You got {Number(welcomeDiamondsModal.diamonds || 5000).toLocaleString('en-US')} Diamonds!
+              </h2>
+              <p className="welcome-diamonds-amount">
+                💎 +{Number(welcomeDiamondsModal.diamonds || 5000).toLocaleString('en-US')}
+              </p>
+              <p className="welcome-diamonds-desc">
+                Welcome to Handover! You&apos;re live inside the <strong>Official Support Room</strong>. Use your Diamonds to send animated stickers to speakers &amp; friends.
+              </p>
+              <button
+                type="button"
+                className="welcome-diamonds-cta"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setWelcomeDiamondsModal((prev) => ({ ...prev, open: false }));
+                }}
+              >
+                Awesome, Let&apos;s Go!
               </button>
             </div>
           </div>
