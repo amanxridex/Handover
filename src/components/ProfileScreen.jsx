@@ -13,9 +13,11 @@ import {
 import {
   checkIsFollowingProfile,
   fetchDailyDiamondStatus,
+  fetchMyAvatarFrames,
   fetchMyDiamondBalance,
   fetchProfileGiftingStats,
   fetchPublicProfileByUsername,
+  getCachedAvatarFrames,
   getCachedDailyDiamondStatus,
   getCachedDiamondBalance,
   toggleFollowProfile,
@@ -27,6 +29,7 @@ import {
   triggerLightHaptic,
   triggerSuccessHaptic,
 } from '../utils/nativeBridge';
+import { FramedCircleAvatar } from './AvatarFrameRing';
 import BottomNav from './BottomNav';
 import BrandLogoMark from './BrandLogoMark';
 import { GlowingLootCrateGlyph } from './DiamondShopScreen';
@@ -96,6 +99,9 @@ export default function ProfileScreen({
   );
   const [contentTab, setContentTab] = useState('posts'); // posts | overs
   const [selectedOver, setSelectedOver] = useState(null);
+  const [myEquippedFrameId, setMyEquippedFrameId] = useState(() =>
+    String(getCachedAvatarFrames()?.equipped_frame_id || '')
+  );
   const [liveMyDiamonds, setLiveMyDiamonds] = useState(() =>
     Number.isFinite(Number(currentUser?.diamonds))
       ? Number(currentUser.diamonds)
@@ -194,6 +200,34 @@ export default function ProfileScreen({
   const activeCompanyLogo = isPublicView
     ? resolvedPublicUser?.companyLogoUrl || profileUser?.companyLogoUrl || ''
     : roleDetails?.companyLogoUrl || '';
+
+  const activeEquippedFrameId = isViewingOtherUser
+    ? String(
+        resolvedPublicUser?.equippedFrameId ||
+          profileUser?.equippedFrameId ||
+          ''
+      )
+    : myEquippedFrameId;
+
+  useEffect(() => {
+    if (isViewingOtherUser) return undefined;
+    let active = true;
+    fetchMyAvatarFrames().then((fs) => {
+      if (active && fs && typeof fs.equipped_frame_id === 'string') {
+        setMyEquippedFrameId(fs.equipped_frame_id);
+      }
+    });
+    const onFramesUpdate = (e) => {
+      if (e?.detail && typeof e.detail.equipped_frame_id === 'string') {
+        setMyEquippedFrameId(e.detail.equipped_frame_id);
+      }
+    };
+    window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    };
+  }, [isViewingOtherUser]);
 
   const bioText = isPublicView
     ? resolvedPublicUser?.bio?.trim() ||
@@ -576,7 +610,14 @@ export default function ProfileScreen({
         </div>
 
         <div className="profile-first-fold">
-          <div className="profile-spacer" />
+          <div className="profile-hero-avatar-wrap">
+            <FramedCircleAvatar
+              src={avatarSrc}
+              alt={displayName}
+              frameId={activeEquippedFrameId}
+              size={86}
+            />
+          </div>
 
           <div className="profile-body">
             <div className="profile-name-row">
@@ -618,6 +659,7 @@ export default function ProfileScreen({
               </button>
             </div>
             <p className="profile-handle">@{username}</p>
+            {bioText ? <p className="profile-bio-inline">{bioText}</p> : null}
 
             {isViewingOtherUser ? (
               <div className="profile-actions">
@@ -886,14 +928,7 @@ export default function ProfileScreen({
               </div>
             </div>
 
-            <div className="profile-bio-card">
-              <p className="profile-bio-text">
-                {bioText ||
-                  (isViewingOtherUser
-                    ? `${displayName} hasn't added a bio yet.`
-                    : 'No bio yet — customize your profile in Settings.')}
-              </p>
-            </div>
+            <div className="profile-bio-card-spacer" aria-hidden="true" />
 
             {(() => {
               const userPosts = Array.isArray(overview.posts) ? overview.posts : [];
