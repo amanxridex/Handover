@@ -2638,6 +2638,13 @@ export default function App() {
               setActiveTab('home');
               setNotificationsOpen(true);
             }}
+            onOpenUserProfile={(username, userObj = null) => {
+              if (!username && !userObj?.id) return;
+              setTransitionMode('push');
+              setViewedUserObj(userObj || null);
+              setViewedUsername(username || userObj?.username || '');
+              setActiveTab('search');
+            }}
             tabs={TABS}
             activeTab={activeTab}
             onSelectTab={handleTabSelect}

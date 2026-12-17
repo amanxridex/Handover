@@ -97,6 +97,8 @@ function RoomListSkeleton() {
 
 export default function RoomsScreen({
   currentUser,
+  onOpenNotifications,
+  onOpenUserProfile,
   tabs,
   activeTab,
   onSelectTab,
@@ -2553,6 +2555,10 @@ export default function RoomsScreen({
                   showToast(err?.message || 'Action failed');
                   persistentAudioSessionManager.syncRoomState();
                 });
+            }}
+            onOpenFullProfile={(targetUser) => {
+              setProfileDrawerUserId(null);
+              onOpenUserProfile?.(targetUser?.username, targetUser);
             }}
             onClose={() => setProfileDrawerUserId(null)}
           />

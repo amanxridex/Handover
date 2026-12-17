@@ -18,6 +18,7 @@ export default function ParticipantProfileDrawer({
   onCancelCall,
   onSendSticker,
   onModerate,
+  onOpenFullProfile,
   onClose,
 }) {
   const [profile, setProfile] = useState(null);
@@ -96,18 +97,45 @@ export default function ParticipantProfileDrawer({
         <div className="sheet-handle" />
 
         <div className="ppd-top-row">
-          <div className="ppd-avatar-wrap">
+          <div
+            className="ppd-avatar-wrap"
+            style={{ cursor: onOpenFullProfile ? 'pointer' : 'default' }}
+            onClick={() => {
+              if (!onOpenFullProfile) return;
+              triggerLightHaptic();
+              onOpenFullProfile({
+                id: participant.user_id,
+                username,
+                fullName: displayName,
+                avatar,
+              });
+            }}
+            title="Open full profile"
+          >
             <img src={avatar} alt={displayName} className="ppd-avatar" />
             <AvatarFrameOverlay frameId={equippedFrameId} />
             {online && <span className="ppd-online-dot" aria-label="Online" />}
           </div>
-          <div className="ppd-identity">
+          <div
+            className="ppd-identity"
+            style={{ cursor: onOpenFullProfile ? 'pointer' : 'default' }}
+            onClick={() => {
+              if (!onOpenFullProfile) return;
+              triggerLightHaptic();
+              onOpenFullProfile({
+                id: participant.user_id,
+                username,
+                fullName: displayName,
+                avatar,
+              });
+            }}
+          >
             <div className="ppd-name-row">
               <h2 className="ppd-name">{displayName}</h2>
               <span className="ppd-role-pill">{roleLabel}</span>
             </div>
             <div className="ppd-handle">
-              @{username} · {online ? 'Online' : 'Offline'}
+              @{username} · {online ? 'Online' : 'Offline'} · View Profile →
             </div>
           </div>
           <button
