@@ -411,6 +411,41 @@ export async function updateAudioRoomAppearance(roomId, { theme = null, backgrou
   return data;
 }
 
+export async function toggleAudioRoomSeatLock(roomId, seatIndex, locked) {
+  const token = requireSession();
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'seat_lock',
+    roomId,
+    seatIndex,
+    locked: Boolean(locked),
+  }).catch(() => {});
+
+  const { data, error } = await supabase.rpc('toggle_audio_room_seat_lock', {
+    p_session_token: token,
+    p_room_id: roomId,
+    p_seat_index: seatIndex,
+    p_locked: Boolean(locked),
+  });
+  if (error) throw new Error(error.message || 'TOGGLE_SEAT_LOCK_FAILED');
+  return data;
+}
+
+export async function takeAudioRoomSeat(roomId, seatIndex) {
+  const token = requireSession();
+  const { data, error } = await supabase.rpc('take_audio_room_seat', {
+    p_session_token: token,
+    p_room_id: roomId,
+    p_seat_index: seatIndex,
+  });
+  if (error) throw new Error(error.message || 'TAKE_SEAT_FAILED');
+  broadcastRealtimeEvent(roomChannelName(roomId), 'room_sync', {
+    type: 'seat_taken',
+    roomId,
+    seatIndex,
+  }).catch(() => {});
+  return data;
+}
+
 export async function uploadRoomBackgroundImage(file, actorId = 'roomhost') {
   if (!file || !String(file.type || '').startsWith('image/')) {
     throw new Error('Please choose a valid image file.');

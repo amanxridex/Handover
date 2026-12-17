@@ -777,6 +777,22 @@ class PersistentAudioSessionManagerImpl {
         });
         return;
       }
+      if (ev?.type === 'seat_lock' && Number.isInteger(ev.seatIndex)) {
+        const curLocks = Array.isArray(this.state.room?.locked_seats)
+          ? this.state.room.locked_seats
+          : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        const nextLocks = ev.locked
+          ? Array.from(new Set([...curLocks, ev.seatIndex])).sort((a, b) => a - b)
+          : curLocks.filter((s) => s !== ev.seatIndex);
+        this.setState({
+          ...this.state,
+          room: {
+            ...(this.state.room || {}),
+            locked_seats: nextLocks,
+          },
+        });
+        return;
+      }
       if (ev?.type === 'frame_updated' && ev.userId) {
         this._patchParticipantFields(ev.userId, {
           equipped_frame_id: String(ev.equippedFrameId || ''),

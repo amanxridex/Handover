@@ -3,6 +3,7 @@ import BottomNav from './BottomNav';
 import RoomEmojiDrawer from './RoomEmojiDrawer';
 import RoomStickerFlightOverlay from './RoomStickerFlightOverlay';
 import FullRoomGiftOverlay from './FullRoomGiftOverlay';
+import StageSeatsWebGL from './StageSeatsWebGL';
 import { formatDiamondCount, getRoomStickerById } from '../data/roomStickers';
 import {
   buildRoomThemeVars,
@@ -34,6 +35,8 @@ import {
   searchAudioRooms,
   subscribeRoomsLobbyEvents,
   subscribeUserRoomNotifications,
+  takeAudioRoomSeat,
+  toggleAudioRoomSeatLock,
   updateAudioRoomAppearance,
   uploadRoomBackgroundImage,
 } from '../services/audioRoomsService';
@@ -120,6 +123,8 @@ export default function RoomsScreen({
   const [roomChatDraft, setRoomChatDraft] = useState('');
   const [lastReadChatCount, setLastReadChatCount] = useState(0);
   const [profileDrawerUserId, setProfileDrawerUserId] = useState(null);
+  const [seatActionModal, setSeatActionModal] = useState(null);
+  const [seatActionBusy, setSeatActionBusy] = useState(false);
   const dockPullStartYRef = useRef(null);
   const dockDraggedOpenRef = useRef(false);
   const chatSheetDragStartYRef = useRef(null);
@@ -973,72 +978,160 @@ export default function RoomsScreen({
         {/* Clubhouse Stage & Audience Scroll */}
         <div className="cr-scroll">
           <div className="cr-section-header">
-            <span className="cr-section-title">Stage · {stageUsers.length}</span>
+            <span className="cr-section-title">Stage · {stageUsers.length} / 10</span>
           </div>
-          <div className="cr-stage-grid">
-            {stageUsers.map((person) => {
-              const speaking = !person.is_muted && Boolean(person.is_speaking);
-              const isHost = person.role === 'host';
-              const isAdmin = person.role === 'admin';
-              const firstName =
-                (person.full_name || person.username || 'Speaker').split(' ')[0];
-              const incomingSticker = activeStickersByTarget.get(person.user_id);
-              const incomingStickerUrl = incomingSticker
-                ? getRoomStickerById(incomingSticker.stickerId)?.url || incomingSticker.stickerUrl
-                : '';
-              return (
-                <button
-                  key={person.user_id}
-                  ref={(el) => {
-                    if (el) participantTileRefs.current[person.user_id] = el;
-                    else delete participantTileRefs.current[person.user_id];
-                  }}
-                  type="button"
-                  className="cr-stage-tile"
-                  onClick={() => {
-                    triggerLightHaptic();
-                    setProfileDrawerUserId(person.user_id);
-                  }}
-                >
-                  <div
-                    className={`cr-stage-avatar-ring ${speaking ? 'is-speaking' : ''}${
-                      person.equipped_frame_id ? ' has-frame' : ''
-                    }`}
-                  >
-                    <img
-                      src={person.avatar_url || avatarDefault}
-                      alt={person.full_name}
-                      className="cr-stage-avatar"
-                    />
-                    <AvatarFrameOverlay frameId={person.equipped_frame_id} />
-                    {incomingStickerUrl && (
-                      <div key={incomingSticker.id} className="cr-avatar-sticker-pop" aria-hidden="true">
-                        <img src={incomingStickerUrl} alt="" className="cr-avatar-sticker-img" />
-                        <span className="cr-avatar-sticker-from">@{incomingSticker.username}</span>
-                      </div>
-                    )}
-                    {person.is_muted && (
-                      <span className="cr-stage-mic-badge" aria-label="Muted">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                          <path d="M9 5V11C9 12.66 10.34 14 12 14C13.66 14 15 12.66 15 11V5C15 3.34 13.66 2 12 2C10.34 2 9 3.34 9 5Z" stroke="#FFFFFF" strokeWidth="2" />
-                          <path d="M4 4L20 20" stroke="#F87171" strokeWidth="2.2" strokeLinecap="round" />
-                        </svg>
-                      </span>
-                    )}
-                  </div>
-                  <div className="cr-stage-name-row">
-                    {(isHost || isAdmin) && (
-                      <span className={`cr-club-star ${isHost ? 'is-host' : 'is-mod'}`} title={isHost ? 'Host' : 'Moderator'}>
-                        ★
-                      </span>
-                    )}
-                    <span className="cr-stage-name">{firstName}</span>
-                  </div>
-                  <span className="cr-stage-handle">@{person.username}</span>
-                </button>
-              );
-            })}
-          </div>
+          {(() => {
+            const lockedSeatSet = new Set(
+              Array.isArray(room?.locked_seats)
+                ? room.locked_seats
+                : [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+            );
+            const stageSeats = Array.from({ length: 10 }, (_, idx) => ({
+              index: idx,
+              locked: lockedSeatSet.has(idx),
+              person: null,
+              speaking: false,
+            }));
+            const unseated = [];
+            for (const person of stageUsers) {
+              const si = Number(person.seat_index);
+              if (Number.isInteger(si) && si >= 0 && si <= 9 && !stageSeats[si].person) {
+                stageSeats[si].person = person;
+                stageSeats[si].speaking = !person.is_muted && Boolean(person.is_speaking);
+              } else {
+                unseated.push(person);
+              }
+            }
+            for (const person of unseated) {
+              const emptySlot = stageSeats.find((s) => !s.person);
+              if (emptySlot) {
+                emptySlot.person = person;
+                emptySlot.speaking = !person.is_muted && Boolean(person.is_speaking);
+              }
+            }
+
+            return (
+              <div className="cr-stage-wrap">
+                <StageSeatsWebGL seats={stageSeats} />
+                <div className="cr-stage-grid">
+                  {stageSeats.map((seat) => {
+                    const person = seat.person;
+                    if (person) {
+                      const speaking = seat.speaking;
+                      const isHost = person.role === 'host';
+                      const isAdmin = person.role === 'admin';
+                      const firstName =
+                        (person.full_name || person.username || 'Speaker').split(' ')[0];
+                      const incomingSticker = activeStickersByTarget.get(person.user_id);
+                      const incomingStickerUrl = incomingSticker
+                        ? getRoomStickerById(incomingSticker.stickerId)?.url || incomingSticker.stickerUrl
+                        : '';
+                      return (
+                        <button
+                          key={`seat-${seat.index}`}
+                          ref={(el) => {
+                            if (el) participantTileRefs.current[person.user_id] = el;
+                            else delete participantTileRefs.current[person.user_id];
+                          }}
+                          type="button"
+                          className="cr-stage-tile"
+                          onClick={() => {
+                            triggerLightHaptic();
+                            setProfileDrawerUserId(person.user_id);
+                          }}
+                        >
+                          <div
+                            className={`cr-stage-avatar-ring ${speaking ? 'is-speaking' : ''}${
+                              person.equipped_frame_id ? ' has-frame' : ''
+                            }`}
+                          >
+                            <img
+                              src={person.avatar_url || avatarDefault}
+                              alt={person.full_name}
+                              className="cr-stage-avatar"
+                            />
+                            <AvatarFrameOverlay frameId={person.equipped_frame_id} />
+                            {incomingStickerUrl && (
+                              <div key={incomingSticker.id} className="cr-avatar-sticker-pop" aria-hidden="true">
+                                <img src={incomingStickerUrl} alt="" className="cr-avatar-sticker-img" />
+                                <span className="cr-avatar-sticker-from">@{incomingSticker.username}</span>
+                              </div>
+                            )}
+                            {person.is_muted && (
+                              <span className="cr-stage-mic-badge" aria-label="Muted">
+                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                  <path d="M9 5V11C9 12.66 10.34 14 12 14C13.66 14 15 12.66 15 11V5C15 3.34 13.66 2 12 2C10.34 2 9 3.34 9 5Z" stroke="#FFFFFF" strokeWidth="2" />
+                                  <path d="M4 4L20 20" stroke="#F87171" strokeWidth="2.2" strokeLinecap="round" />
+                                </svg>
+                              </span>
+                            )}
+                          </div>
+                          <div className="cr-stage-name-row">
+                            {(isHost || isAdmin) && (
+                              <span className={`cr-club-star ${isHost ? 'is-host' : 'is-mod'}`} title={isHost ? 'Host' : 'Moderator'}>
+                                ★
+                              </span>
+                            )}
+                            <span className="cr-stage-name">{firstName}</span>
+                          </div>
+                          <span className="cr-stage-handle">@{person.username}</span>
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={`seat-${seat.index}`}
+                        type="button"
+                        className={`cr-stage-tile cr-stage-seat-empty ${seat.locked ? 'is-locked' : 'is-unlocked'}`}
+                        onClick={async () => {
+                          triggerLightHaptic();
+                          if (isMod) {
+                            setSeatActionModal({
+                              seatIndex: seat.index,
+                              locked: seat.locked,
+                            });
+                            return;
+                          }
+                          if (seat.locked) {
+                            showToast(`Seat ${seat.index + 1} is locked by Host/Admin`);
+                            return;
+                          }
+                          try {
+                            await takeAudioRoomSeat(room.id, seat.index);
+                            await persistentAudioSessionManager.syncRoomState();
+                            showToast(`Seated on Seat ${seat.index + 1}`);
+                          } catch (err) {
+                            showToast(err?.message || 'Unable to take seat');
+                          }
+                        }}
+                        aria-label={seat.locked ? `Locked seat ${seat.index + 1}` : `Open seat ${seat.index + 1}`}
+                      >
+                        <div className={`cr-stage-seat-circle ${seat.locked ? 'is-locked' : 'is-unlocked'}`}>
+                          {seat.locked ? (
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <rect x="5" y="11" width="14" height="10" rx="2.5" stroke="currentColor" strokeWidth="2" />
+                              <path d="M8 11V7C8 4.8 9.8 3 12 3C14.2 3 16 4.8 16 7V11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                            </svg>
+                          ) : (
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                              <path d="M12 5V19M5 12H19" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                            </svg>
+                          )}
+                        </div>
+                        <span className="cr-stage-name cr-seat-label">
+                          {seat.locked ? `Seat ${seat.index + 1}` : 'Open'}
+                        </span>
+                        <span className="cr-stage-handle cr-seat-sub">
+                          {seat.locked ? 'Locked' : `Seat ${seat.index + 1}`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           <div className="cr-section-header" style={{ marginTop: 6 }}>
             <span className="cr-section-title">Audience · {audienceUsers.length}</span>
@@ -1812,6 +1905,102 @@ export default function RoomsScreen({
                   onClick={handleEndLiveRoom}
                 >
                   End Room for Everyone
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {seatActionModal && isMod && (
+          <div
+            className="cr-sheet-backdrop"
+            onClick={() => !seatActionBusy && setSeatActionModal(null)}
+            role="presentation"
+          >
+            <div
+              className="cr-mod-sheet cr-seat-action-sheet"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-label={`Seat ${seatActionModal.seatIndex + 1} Options`}
+            >
+              <div className="cr-mod-sheet-header">
+                <strong>
+                  Seat {seatActionModal.seatIndex + 1} ·{' '}
+                  {seatActionModal.locked ? 'Locked' : 'Unlocked'}
+                </strong>
+                <button
+                  type="button"
+                  className="cr-mod-close"
+                  onClick={() => setSeatActionModal(null)}
+                  disabled={seatActionBusy}
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="cr-mod-actions-grid">
+                <button
+                  type="button"
+                  className="cr-mod-sheet-btn is-primary"
+                  disabled={seatActionBusy}
+                  onClick={async () => {
+                    triggerLightHaptic();
+                    setSeatActionBusy(true);
+                    const nextLocked = !seatActionModal.locked;
+                    try {
+                      await toggleAudioRoomSeatLock(
+                        room.id,
+                        seatActionModal.seatIndex,
+                        nextLocked
+                      );
+                      await persistentAudioSessionManager.syncRoomState();
+                      showToast(
+                        nextLocked
+                          ? `Seat ${seatActionModal.seatIndex + 1} locked`
+                          : `Seat ${seatActionModal.seatIndex + 1} unlocked`
+                      );
+                      setSeatActionModal(null);
+                    } catch (err) {
+                      showToast(err?.message || 'Could not update seat lock');
+                    } finally {
+                      setSeatActionBusy(false);
+                    }
+                  }}
+                >
+                  {seatActionBusy
+                    ? 'Updating...'
+                    : seatActionModal.locked
+                      ? 'Unlock Seat'
+                      : 'Lock Seat'}
+                </button>
+                {!seatActionModal.locked && (
+                  <button
+                    type="button"
+                    className="cr-mod-sheet-btn"
+                    disabled={seatActionBusy}
+                    onClick={async () => {
+                      triggerLightHaptic();
+                      setSeatActionBusy(true);
+                      try {
+                        await takeAudioRoomSeat(room.id, seatActionModal.seatIndex);
+                        await persistentAudioSessionManager.syncRoomState();
+                        showToast(`Moved to Seat ${seatActionModal.seatIndex + 1}`);
+                        setSeatActionModal(null);
+                      } catch (err) {
+                        showToast(err?.message || 'Could not take seat');
+                      } finally {
+                        setSeatActionBusy(false);
+                      }
+                    }}
+                  >
+                    Move to This Seat
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cr-mod-sheet-btn"
+                  disabled={seatActionBusy}
+                  onClick={() => setSeatActionModal(null)}
+                >
+                  Cancel
                 </button>
               </div>
             </div>
