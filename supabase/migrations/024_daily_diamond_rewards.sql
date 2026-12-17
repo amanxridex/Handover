@@ -88,7 +88,7 @@ begin
   end if;
 
   v_cur_day := coalesce(v_prof.daily_reward_day, 0);
-  v_claimed_today := (v_prof.daily_reward_last_date = v_today);
+  v_claimed_today := coalesce(v_prof.daily_reward_last_date = v_today, false);
   v_next_day := case
     when v_claimed_today then greatest(1, least(30, v_cur_day))
     when v_cur_day >= 30 or v_cur_day < 1 then 1
