@@ -38,6 +38,7 @@ import { startOutboxWorker } from '../event-worker/outboxWorker.js';
 import { HandoverPushDeliveryService } from '../push/pushDeliveryService.js';
 import { HandoverCallController } from '../calls/callController.js';
 import { startCallExpiryWorker } from '../calls/callExpiryWorker.js';
+import { startRoomAutoEndWorker } from '../rooms/roomAutoEndWorker.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = path.resolve(__dirname, '..', '..');
@@ -845,6 +846,17 @@ const callExpiryWorker = startCallExpiryWorker({
   },
 });
 
+const roomAutoEndWorker = startRoomAutoEndWorker({
+  pgPool,
+  signaling,
+  mediaEngine,
+  redisPub,
+  intervalMs: 10000,
+  emptyMinutes: 5,
+  staleSeconds: 75,
+  startupGraceMs: 35000,
+});
+
 server.listen(PORT, () => {
   console.log(`Handover Self-Hosted RTC, API & Web Server listening on :${PORT} (localPg=${isLocalPostgres})`);
 });
@@ -852,6 +864,7 @@ server.listen(PORT, () => {
 function shutdown() {
   outbox.stop();
   callExpiryWorker.stop();
+  roomAutoEndWorker.stop();
   server.close(() => process.exit(0));
 }
 

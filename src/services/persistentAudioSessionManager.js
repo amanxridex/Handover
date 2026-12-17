@@ -1238,10 +1238,11 @@ class PersistentAudioSessionManagerImpl {
     );
     if (this.state.myRole === 'host') {
       if (others.length === 0) {
-        await this.endRoomForEveryone();
+        // Leave quietly without deleting the room immediately; server auto-ends after 5 straight empty minutes.
+        await this.leaveRoomConfirmed();
         return { ok: true };
       }
-      // Never leave a live room without an authorized host
+      // Never leave a live room with active members without an authorized host
       this._setState({
         hostLeavePromptOpen: true,
         minimized: false,

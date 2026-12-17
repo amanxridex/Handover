@@ -220,9 +220,28 @@ export function attachHandoverSignalingServer({
     });
   });
 
+  function getActiveRoomUserPairs() {
+    const pairs = [];
+    const seen = new Set();
+    for (const [topic, clients] of topics.entries()) {
+      if (!topic.startsWith('audio_room:')) continue;
+      const roomId = topic.slice('audio_room:'.length).trim();
+      if (!roomId || !clients || clients.size === 0) continue;
+      for (const client of clients) {
+        if (client.readyState !== 1 || !client.userId) continue;
+        const key = `${roomId}:${client.userId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        pairs.push({ room_id: roomId, user_id: client.userId });
+      }
+    }
+    return pairs;
+  }
+
   return {
     wss,
     publishEvent,
+    getActiveRoomUserPairs,
     getMetrics: () => ({ ...metrics, activeTopics: topics.size }),
   };
 }

@@ -393,7 +393,8 @@ export default function RoomsScreen({
     (liveState?.speaker_requests?.length || 0) > 0 ||
       liveState?.my_speaker_request?.status === 'pending' ||
       callState.incoming_request ||
-      callState.outgoing_request
+      callState.outgoing_request ||
+      livePublicRooms.some((r) => !r?.is_permanent && r?.empty_since)
   );
 
   useEffect(() => {
@@ -2039,26 +2040,39 @@ export default function RoomsScreen({
             </div>
 
             {displayedPublicRooms.map((room) => {
-              const speakers =
-                Array.isArray(room.speakers_preview) && room.speakers_preview.length > 0
-                  ? room.speakers_preview
-                  : [
-                      {
-                        user_id: room.host_id,
-                        full_name: room.host_name || 'Host',
-                        username: room.host_username || 'host',
-                        avatar_url: room.host_avatar || avatarDefault,
-                      },
-                    ];
+              const isPermanent = Boolean(room.is_permanent);
               const totalCount =
                 typeof room.participant_count === 'number'
                   ? room.participant_count
-                  : speakers.length || 0;
+                  : Array.isArray(room.speakers_preview)
+                    ? room.speakers_preview.length
+                    : 0;
+              const speakers =
+                Array.isArray(room.speakers_preview) && room.speakers_preview.length > 0
+                  ? room.speakers_preview
+                  : isPermanent || totalCount > 0
+                    ? [
+                        {
+                          user_id: room.host_id,
+                          full_name: room.host_name || 'Host',
+                          username: room.host_username || 'host',
+                          avatar_url: room.host_avatar || avatarDefault,
+                        },
+                      ]
+                    : [];
               const stageCount =
                 typeof room.speakers_count === 'number'
                   ? room.speakers_count
                   : speakers.length || 0;
-              const isPermanent = Boolean(room.is_permanent);
+              const emptyRemainingSec =
+                !isPermanent && totalCount === 0 && room.empty_since
+                  ? Math.max(
+                      0,
+                      Math.ceil(
+                        (new Date(room.empty_since).getTime() + 5 * 60 * 1000 - nowTick) / 1000
+                      )
+                    )
+                  : null;
               const isJoining = joiningRoomId === room.id;
 
               return (
@@ -2082,34 +2096,48 @@ export default function RoomsScreen({
 
                   <h3 className="cr-lobby-title">{room.name}</h3>
 
-                  <div className="cr-lobby-speakers-row">
-                    <div className="cr-lobby-avatars-stack">
-                      {speakers.slice(0, 3).map((sp) => (
-                        <img
-                          key={sp.user_id || sp.username}
-                          src={sp.avatar_url || avatarDefault}
-                          alt={sp.full_name || sp.username}
-                          className="cr-lobby-speaker-avatar"
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      ))}
+                  {speakers.length > 0 ? (
+                    <div className="cr-lobby-speakers-row">
+                      <div className="cr-lobby-avatars-stack">
+                        {speakers.slice(0, 3).map((sp) => (
+                          <img
+                            key={sp.user_id || sp.username}
+                            src={sp.avatar_url || avatarDefault}
+                            alt={sp.full_name || sp.username}
+                            className="cr-lobby-speaker-avatar"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        ))}
+                      </div>
+                      <div className="cr-lobby-speakers-names">
+                        {speakers.slice(0, 3).map((sp) => (
+                          <div key={sp.user_id || sp.username} className="cr-lobby-speaker-line">
+                            <span>{sp.full_name || `@${sp.username}`}</span>
+                            <span className="cr-lobby-speech-dot" aria-hidden="true">💬</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <div className="cr-lobby-speakers-names">
-                      {speakers.slice(0, 3).map((sp) => (
-                        <div key={sp.user_id || sp.username} className="cr-lobby-speaker-line">
-                          <span>{sp.full_name || `@${sp.username}`}</span>
-                          <span className="cr-lobby-speech-dot" aria-hidden="true">💬</span>
+                  ) : (
+                    <div className="cr-lobby-speakers-row">
+                      <div className="cr-lobby-speakers-names">
+                        <div className="cr-lobby-speaker-line">
+                          <span>No one inside right now · Tap Join to enter</span>
                         </div>
-                      ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div className="cr-lobby-card-foot">
                     <span className="cr-lobby-counts">
                       {isPermanent && totalCount === 0
                         ? `Host @${room.host_username || 'rajp'} · Permanent Support Room`
-                        : `${totalCount} listening · ${stageCount} on stage`}
+                        : totalCount === 0 && emptyRemainingSec !== null
+                          ? emptyRemainingSec === 0
+                            ? '0 listening · Auto-ending shortly...'
+                            : `0 listening · Auto-ends in ${Math.floor(emptyRemainingSec / 60)}m ${String(emptyRemainingSec % 60).padStart(2, '0')}s`
+                          : `${totalCount} listening · ${stageCount} on stage`}
                     </span>
                     <span className="cr-lobby-join-pill">
                       {isJoining ? 'Joining...' : 'Join Room'}
