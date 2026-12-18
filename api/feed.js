@@ -84,7 +84,8 @@ export default async function handler(req, res) {
               username,
               role,
               company_name,
-              equipped_frame_id
+              equipped_frame_id,
+              equipped_tick_id
             )
           `
           )
@@ -104,6 +105,7 @@ export default async function handler(req, res) {
             ...row,
             comments_count: row.comments_count || 0,
             author_frame_id: row.author?.equipped_frame_id || '',
+            author_tick_id: row.author?.equipped_tick_id || '',
             image_url: compactImageRef(
               row.image_url,
               `/api/avatar?id=${row.id}&kind=post`

@@ -23,6 +23,7 @@ import { triggerLightHaptic } from '../utils/nativeBridge';
 import { parseOverShareMessage } from '../utils/overShare';
 import { useHorizontalSwipe } from '../utils/useHorizontalSwipe';
 import { FramedCircleAvatar } from './AvatarFrameRing';
+import VerifiedTickBadge from './VerifiedTickBadge';
 import BottomNav from './BottomNav';
 import {
   BackChevronIcon,
@@ -929,7 +930,13 @@ export default function ChatScreen({
                 />
 
                 <div className="chat-thread-title">
-                  <span className="chat-thread-first">{firstName}</span>
+                  <span className="chat-thread-first" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span>{firstName}</span>
+                    <VerifiedTickBadge
+                      tickId={activeThread.equippedTickId || activePeer?.equippedTickId || ''}
+                      size={14}
+                    />
+                  </span>
                   {peerTyping ? (
                     <span className="chat-thread-typing">typing...</span>
                   ) : (
@@ -1424,7 +1431,10 @@ export default function ChatScreen({
                   />
                   <div className="chat-row-body">
                     <div className="chat-row-top">
-                      <span className="chat-row-name">{chat.name}</span>
+                      <span className="chat-row-name" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span>{chat.name}</span>
+                        <VerifiedTickBadge tickId={chat.equippedTickId || ''} size={14} />
+                      </span>
                       <span className="chat-row-time">{chat.time}</span>
                     </div>
                     <div className="chat-row-bottom">

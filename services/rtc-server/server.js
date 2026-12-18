@@ -114,6 +114,37 @@ if (process.env.REDIS_URL) {
 
 setLocalInfra({ pgPool, redis: redisPub });
 
+const VERIFIED_TICK_PRICES = {
+  '01-blue': 1000000,
+  '02-gold': 2000000,
+  '03-platinum-double': 3500000,
+  '04-emerald': 5000000,
+  '05-ruby': 7500000,
+  '06-amethyst': 10000000,
+  '07-rose-gold': 15000000,
+  '08-diamond-double': 25000000,
+  '09-obsidian-double': 50000000,
+  '10-royal-prism-double': 100000000,
+};
+
+let verifiedTicksSchemaReady = false;
+async function ensureVerifiedTicksSchema() {
+  if (verifiedTicksSchemaReady || !pgPool) return;
+  await pgPool.query(`
+    ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS equipped_tick_id text DEFAULT '';
+    CREATE TABLE IF NOT EXISTS public.user_verified_ticks (
+      profile_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+      tick_id text NOT NULL,
+      purchased_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (profile_id, tick_id)
+    );
+  `);
+  verifiedTicksSchemaReady = true;
+}
+if (pgPool) {
+  ensureVerifiedTicksSchema().catch(() => {});
+}
+
 try {
   fs.mkdirSync(path.join(UPLOADS_DIR, 'overs'), { recursive: true });
   fs.mkdirSync(path.join(UPLOADS_DIR, 'catalog'), { recursive: true });
@@ -1301,6 +1332,170 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err?.message || 'CLAIM_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/verified-ticks/me' && req.method === 'GET') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      await ensureVerifiedTicksSchema();
+      const token = String(req.headers['x-session-token'] || '').trim();
+      const userId = token ? await verifySession(token) : null;
+      if (!userId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const [profRes, ownedRes] = await Promise.all([
+        pgPool.query(
+          `SELECT coalesce(equipped_tick_id, '') AS equipped_tick_id, coalesce(diamonds, 0)::int AS diamonds
+           FROM public.profiles WHERE id = $1 LIMIT 1`,
+          [userId]
+        ),
+        pgPool.query(
+          `SELECT tick_id FROM public.user_verified_ticks WHERE profile_id = $1 ORDER BY purchased_at DESC`,
+          [userId]
+        ),
+      ]);
+      const prof = profRes.rows?.[0];
+      sendJson(res, 200, {
+        ok: true,
+        equipped_tick_id: prof?.equipped_tick_id || '',
+        owned_tick_ids: (ownedRes.rows || []).map((r) => r.tick_id),
+        diamonds: Number(prof?.diamonds || 0),
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'VERIFIED_TICKS_LOAD_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/verified-ticks/buy' && req.method === 'POST') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      await ensureVerifiedTicksSchema();
+      const token = String(req.headers['x-session-token'] || '').trim();
+      const userId = token ? await verifySession(token) : null;
+      if (!userId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const body = await readJsonRequestBody(req, 4096);
+      const tickId = String(body?.tickId || '').trim();
+      const price = VERIFIED_TICK_PRICES[tickId];
+      if (!price) {
+        sendJson(res, 400, { ok: false, error: 'INVALID_TICK_ID' });
+        return;
+      }
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        const profRes = await client.query(
+          `SELECT coalesce(diamonds, 0)::int AS diamonds, coalesce(equipped_tick_id, '') AS equipped_tick_id
+           FROM public.profiles WHERE id = $1 FOR UPDATE`,
+          [userId]
+        );
+        const prof = profRes.rows?.[0];
+        if (!prof) {
+          await client.query('ROLLBACK');
+          sendJson(res, 404, { ok: false, error: 'PROFILE_NOT_FOUND' });
+          return;
+        }
+        const alreadyRes = await client.query(
+          `SELECT 1 FROM public.user_verified_ticks WHERE profile_id = $1 AND tick_id = $2`,
+          [userId, tickId]
+        );
+        let nextDiamonds = Number(prof.diamonds || 0);
+        if (alreadyRes.rows.length === 0) {
+          if (nextDiamonds < price) {
+            await client.query('ROLLBACK');
+            sendJson(res, 400, {
+              ok: false,
+              error: 'INSUFFICIENT_DIAMONDS',
+              required: price,
+              diamonds: nextDiamonds,
+            });
+            return;
+          }
+          const upd = await client.query(
+            `UPDATE public.profiles SET diamonds = coalesce(diamonds, 0) - $2, equipped_tick_id = $3
+             WHERE id = $1 RETURNING coalesce(diamonds, 0)::int AS diamonds`,
+            [userId, price, tickId]
+          );
+          nextDiamonds = Number(upd.rows?.[0]?.diamonds ?? nextDiamonds - price);
+          await client.query(
+            `INSERT INTO public.user_verified_ticks (profile_id, tick_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+            [userId, tickId]
+          );
+        } else {
+          await client.query(`UPDATE public.profiles SET equipped_tick_id = $2 WHERE id = $1`, [userId, tickId]);
+        }
+        const ownedRes = await client.query(
+          `SELECT tick_id FROM public.user_verified_ticks WHERE profile_id = $1 ORDER BY purchased_at DESC`,
+          [userId]
+        );
+        await client.query('COMMIT');
+        sendJson(res, 200, {
+          ok: true,
+          equipped_tick_id: tickId,
+          owned_tick_ids: (ownedRes.rows || []).map((r) => r.tick_id),
+          diamonds: nextDiamonds,
+        });
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'VERIFIED_TICK_BUY_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/verified-ticks/equip' && req.method === 'POST') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      await ensureVerifiedTicksSchema();
+      const token = String(req.headers['x-session-token'] || '').trim();
+      const userId = token ? await verifySession(token) : null;
+      if (!userId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const body = await readJsonRequestBody(req, 4096);
+      const tickId = body?.tickId ? String(body.tickId).trim() : '';
+      if (tickId) {
+        const ownedCheck = await pgPool.query(
+          `SELECT 1 FROM public.user_verified_ticks WHERE profile_id = $1 AND tick_id = $2`,
+          [userId, tickId]
+        );
+        if (ownedCheck.rows.length === 0) {
+          sendJson(res, 403, { ok: false, error: 'TICK_NOT_OWNED' });
+          return;
+        }
+      }
+      await pgPool.query(`UPDATE public.profiles SET equipped_tick_id = $2 WHERE id = $1`, [userId, tickId]);
+      const ownedRes = await pgPool.query(
+        `SELECT tick_id FROM public.user_verified_ticks WHERE profile_id = $1 ORDER BY purchased_at DESC`,
+        [userId]
+      );
+      sendJson(res, 200, {
+        ok: true,
+        equipped_tick_id: tickId,
+        owned_tick_ids: (ownedRes.rows || []).map((r) => r.tick_id),
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'VERIFIED_TICK_EQUIP_FAILED' });
     }
     return;
   }

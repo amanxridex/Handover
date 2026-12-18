@@ -15,14 +15,17 @@ import {
   fetchDailyDiamondStatus,
   fetchMyAvatarFrames,
   fetchMyDiamondBalance,
+  fetchMyVerifiedTicks,
   fetchProfileGiftingStats,
   fetchPublicProfileByUsername,
   fetchUserActiveTags,
   getCachedAvatarFrames,
   getCachedDailyDiamondStatus,
   getCachedDiamondBalance,
+  getCachedVerifiedTicks,
   toggleFollowProfile,
 } from '../services/profileService';
+import VerifiedTickBadge from './VerifiedTickBadge';
 import {
   getCachedVipVideoSrc,
   getProfileLevelProgress,
@@ -112,6 +115,9 @@ export default function ProfileScreen({
   const [selectedTagInfo, setSelectedTagInfo] = useState(null);
   const [myEquippedFrameId, setMyEquippedFrameId] = useState(() =>
     String(getCachedAvatarFrames()?.equipped_frame_id || '')
+  );
+  const [myEquippedTickId, setMyEquippedTickId] = useState(() =>
+    String(getCachedVerifiedTicks()?.equipped_tick_id || '')
   );
   const [liveMyDiamonds, setLiveMyDiamonds] = useState(() =>
     Number.isFinite(Number(currentUser?.diamonds))
@@ -276,6 +282,15 @@ export default function ProfileScreen({
       )
     : myEquippedFrameId;
 
+  const activeEquippedTickId = isViewingOtherUser
+    ? String(
+        resolvedPublicUser?.equippedTickId ||
+          profileUser?.equippedTickId ||
+          profileOverview?.equippedTickId ||
+          ''
+      )
+    : myEquippedTickId;
+
   useEffect(() => {
     if (isViewingOtherUser) return undefined;
     let active = true;
@@ -284,15 +299,27 @@ export default function ProfileScreen({
         setMyEquippedFrameId(fs.equipped_frame_id);
       }
     });
+    fetchMyVerifiedTicks().then((ts) => {
+      if (active && ts && typeof ts.equipped_tick_id === 'string') {
+        setMyEquippedTickId(ts.equipped_tick_id);
+      }
+    });
     const onFramesUpdate = (e) => {
       if (e?.detail && typeof e.detail.equipped_frame_id === 'string') {
         setMyEquippedFrameId(e.detail.equipped_frame_id);
       }
     };
+    const onTicksUpdate = (e) => {
+      if (e?.detail && typeof e.detail.equipped_tick_id === 'string') {
+        setMyEquippedTickId(e.detail.equipped_tick_id);
+      }
+    };
     window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    window.addEventListener('handover-verified-ticks-updated', onTicksUpdate);
     return () => {
       active = false;
       window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+      window.removeEventListener('handover-verified-ticks-updated', onTicksUpdate);
     };
   }, [isViewingOtherUser]);
 
@@ -967,6 +994,7 @@ export default function ProfileScreen({
                 <h1 className="profile-name">
                   {loadingProfile ? 'Loading...' : displayName}
                 </h1>
+                <VerifiedTickBadge tickId={activeEquippedTickId} size={20} />
                 {showBadges &&
                   isFounder &&
                   (activeCompanyLogo ? (

@@ -59,7 +59,7 @@ export default async function handler(req, res) {
           const { data, error } = await supabase
             .from('profiles')
             .select(
-              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id'
+              'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id'
             )
             .ilike('username', cleanUsername)
             .limit(1)
@@ -94,6 +94,7 @@ export default async function handler(req, res) {
             giftingXp: Number(data.gifting_xp) || 0,
             profileLevel: Number(data.profile_level) || 1,
             equippedFrameId: data.equipped_frame_id || '',
+            equippedTickId: data.equipped_tick_id || '',
             tags,
           };
         },
@@ -156,12 +157,12 @@ export default async function handler(req, res) {
         const profileDiamondsPromise = hasId
           ? supabase
               .from('profiles')
-              .select('id, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .select('id, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id')
               .eq('id', profileId)
               .maybeSingle()
           : supabase
               .from('profiles')
-              .select('id, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .select('id, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id')
               .ilike('username', cleanUsername)
               .limit(1)
               .maybeSingle();
@@ -210,6 +211,7 @@ export default async function handler(req, res) {
           giftingXp: Number(pRow.gifting_xp) || 0,
           profileLevel: Number(pRow.profile_level) || 1,
           equippedFrameId: pRow.equipped_frame_id || '',
+          equippedTickId: pRow.equipped_tick_id || '',
           tags,
         };
       },

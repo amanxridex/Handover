@@ -5,6 +5,7 @@ import { fetchUserActiveTags } from '../services/profileService';
 import { triggerLightHaptic } from '../utils/nativeBridge';
 import avatarDefault from '../assets/avatar-default.jpg';
 import { AvatarFrameOverlay } from './AvatarFrameRing';
+import VerifiedTickBadge from './VerifiedTickBadge';
 
 export default function ParticipantProfileDrawer({
   roomId,
@@ -132,6 +133,10 @@ export default function ParticipantProfileDrawer({
           >
             <div className="ppd-name-row">
               <h2 className="ppd-name">{displayName}</h2>
+              <VerifiedTickBadge
+                tickId={participant?.equipped_tick_id || profile?.equipped_tick_id || ''}
+                size={16}
+              />
               <span className="ppd-role-pill">{roleLabel}</span>
             </div>
             <div className="ppd-handle">

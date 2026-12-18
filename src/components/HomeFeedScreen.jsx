@@ -26,6 +26,7 @@ import { checkAndApplyAppUpdate } from '../utils/appUpdater';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import BottomNav from './BottomNav';
 import { FramedCircleAvatar } from './AvatarFrameRing';
+import VerifiedTickBadge from './VerifiedTickBadge';
 import CommentsDrawer from './CommentsDrawer';
 import SnowfallOverlay from './SnowfallOverlay';
 import {
@@ -767,6 +768,7 @@ export default function HomeFeedScreen({
                       <span className="feed-author-name">
                         {post.authorName || post.author}
                       </span>
+                      <VerifiedTickBadge tickId={post.authorTickId} size={15} />
                       <span
                         className={`feed-role-pill ${
                           post.authorRole === 'founder' ? 'founder' : 'creator'

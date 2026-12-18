@@ -463,6 +463,117 @@ export async function equipAvatarFrame(frameId = null) {
   return data;
 }
 
+const VERIFIED_TICKS_CACHE_KEY = 'handover_verified_ticks_v1';
+
+export function getCachedVerifiedTicks() {
+  try {
+    const raw = window.localStorage.getItem(VERIFIED_TICKS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        ok: true,
+        equipped_tick_id: String(parsed?.equipped_tick_id || ''),
+        owned_tick_ids: Array.isArray(parsed?.owned_tick_ids) ? parsed.owned_tick_ids : [],
+      };
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return { ok: true, equipped_tick_id: '', owned_tick_ids: [] };
+}
+
+export function cacheVerifiedTicks(data) {
+  if (!data) return;
+  const payload = {
+    equipped_tick_id: String(data.equipped_tick_id || ''),
+    owned_tick_ids: Array.isArray(data.owned_tick_ids) ? data.owned_tick_ids : [],
+  };
+  try {
+    window.localStorage.setItem(VERIFIED_TICKS_CACHE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('handover-verified-ticks-updated', { detail: payload }));
+  } catch {
+    // Ignore
+  }
+}
+
+export async function fetchMyVerifiedTicks() {
+  const token = getStoredSessionToken();
+  if (!token) return getCachedVerifiedTicks();
+  try {
+    const resp = await fetch('/api/verified-ticks/me', {
+      headers: { 'x-session-token': token },
+    });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.ok) {
+      if (Number.isFinite(Number(data.diamonds))) {
+        updateCachedDiamondBalance(Number(data.diamonds));
+      }
+      cacheVerifiedTicks(data);
+      return data;
+    }
+  } catch {
+    // Fallback to cached
+  }
+  return getCachedVerifiedTicks();
+}
+
+export async function buyVerifiedTick(tickId) {
+  const token = getStoredSessionToken();
+  if (!token) throw new Error('Sign in required to buy verified ticks.');
+  const resp = await fetch('/api/verified-ticks/buy', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-session-token': token,
+    },
+    body: JSON.stringify({ tickId }),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.ok) {
+    const err = new Error(
+      data?.error === 'INSUFFICIENT_DIAMONDS'
+        ? `Need ${Number(data.required || 0).toLocaleString('en-IN')} 💎 (you have ${Number(data.diamonds || 0).toLocaleString('en-IN')} 💎)`
+        : data?.error || 'Could not purchase verified tick.'
+    );
+    err.code = data?.error;
+    err.required = data?.required;
+    err.diamonds = data?.diamonds;
+    throw err;
+  }
+  if (Number.isFinite(Number(data.diamonds))) {
+    updateCachedDiamondBalance(Number(data.diamonds));
+  }
+  cacheVerifiedTicks(data);
+  invalidateCachePrefix('feed:');
+  invalidateCachePrefix('profile:');
+  return data;
+}
+
+export async function equipVerifiedTick(tickId = null) {
+  const token = getStoredSessionToken();
+  if (!token) throw new Error('Sign in required to equip verified tick.');
+  const resp = await fetch('/api/verified-ticks/equip', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-session-token': token,
+    },
+    body: JSON.stringify({ tickId: tickId || '' }),
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data?.ok) {
+    throw new Error(data?.error || 'Could not update verified tick.');
+  }
+  cacheVerifiedTicks(data);
+  invalidateCachePrefix('feed:');
+  invalidateCachePrefix('profile:');
+  return data;
+}
+
 export function persistLocalProfile(profileRecord) {
   let preservedDiamonds = profileRecord?.diamonds ?? profileRecord?.setupData?.diamonds;
   if (!Number.isFinite(Number(preservedDiamonds))) {
@@ -879,8 +990,8 @@ export async function fetchPublicProfileByUsername(username, { force = false } =
       try {
         const isProd = Boolean(import.meta.env.PROD);
         const selectCols = isProd
-          ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id'
-          : 'id, full_name, username, avatar_url, role, company_name, company_logo_url, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id';
+          ? 'id, full_name, username, role, company_name, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id'
+          : 'id, full_name, username, avatar_url, role, company_name, company_logo_url, sector, company_pitch, bio, content_types, diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id';
 
         const { data, error } = await supabase
           .from('profiles')
@@ -917,6 +1028,7 @@ export async function fetchPublicProfileByUsername(username, { force = false } =
           giftingXp: Number(data.gifting_xp) || 0,
           profileLevel: Number(data.profile_level) || 1,
           equippedFrameId: data.equipped_frame_id || '',
+          equippedTickId: data.equipped_tick_id || '',
         };
       } catch {
         return null;

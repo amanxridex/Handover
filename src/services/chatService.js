@@ -68,6 +68,7 @@ function mapThreadRow(row) {
     username: row.username || '',
     avatar: compactChatAvatar(row.avatar, row.id),
     equippedFrameId: row.equippedFrameId || row.equipped_frame_id || '',
+    equippedTickId: row.equippedTickId || row.equipped_tick_id || '',
     preview: formatDmPreviewText(row.preview || ''),
     lastAt: row.lastAt || null,
     lastMessageId: row.lastMessageId || '',
@@ -91,6 +92,8 @@ function mapDirectMessagesPayload(data) {
         avatar: compactChatAvatar(data.peer.avatar, data.peer.id),
         equippedFrameId:
           data.peer.equippedFrameId || data.peer.equipped_frame_id || '',
+        equippedTickId:
+          data.peer.equippedTickId || data.peer.equipped_tick_id || '',
       }
     : null;
 

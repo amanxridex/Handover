@@ -97,6 +97,7 @@ function mapFeedPostRow(row) {
     likesCount: row.likes_count || 0,
     commentsCount: Number(row.comments_count ?? row.commentsCount ?? 0),
     authorFrameId: row.author_frame_id || prof?.equipped_frame_id || '',
+    authorTickId: row.author_tick_id || prof?.equipped_tick_id || '',
     liked: false,
   };
 }
@@ -790,12 +791,12 @@ export async function fetchUserProfileOverview(
         const profileDiaPromise = hasId
           ? supabase
               .from('profiles')
-              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id')
               .eq('id', profileId)
               .maybeSingle()
           : supabase
               .from('profiles')
-              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id')
+              .select('diamonds, gift_diamonds_sent, gift_diamonds_received, gifting_xp, profile_level, equipped_frame_id, equipped_tick_id')
               .ilike('username', cleanUsername)
               .limit(1)
               .maybeSingle();
@@ -830,6 +831,7 @@ export async function fetchUserProfileOverview(
           giftingXp: Number(pRow.gifting_xp) || 0,
           profileLevel: Number(pRow.profile_level) || 1,
           equippedFrameId: pRow.equipped_frame_id || '',
+          equippedTickId: pRow.equipped_tick_id || '',
         };
       } catch {
         return empty;

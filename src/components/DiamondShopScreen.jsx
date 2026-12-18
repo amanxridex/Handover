@@ -13,15 +13,24 @@ import {
 } from '../data/profileLevels';
 import { formatDiamondCount } from '../data/roomStickers';
 import {
+  VERIFIED_TICKS_CATALOG,
+  getVerifiedTickById,
+} from '../data/verifiedTicksCatalog';
+import VerifiedTickBadge from './VerifiedTickBadge';
+import {
   buyAndEquipAvatarFrame,
+  buyVerifiedTick,
   equipAvatarFrame,
+  equipVerifiedTick,
   fetchDiamondStoreConfig,
   fetchMyAvatarFrames,
   fetchMyDiamondBalance,
   fetchMyTopupOrders,
+  fetchMyVerifiedTicks,
   fetchProfileGiftingStats,
   getCachedAvatarFrames,
   getCachedDiamondBalance,
+  getCachedVerifiedTicks,
   startStripeDiamondCheckout,
   verifyStripeDiamondSession,
 } from '../services/profileService';
@@ -94,6 +103,11 @@ export default function DiamondShopScreen({
   const [shopSection, setShopSection] = useState('frames');
   const [frameState, setFrameState] = useState(() => getCachedAvatarFrames());
   const [busyFrameId, setBusyFrameId] = useState('');
+  const [tickState, setTickState] = useState(() => getCachedVerifiedTicks());
+  const [busyTickId, setBusyTickId] = useState('');
+  const [previewTickId, setPreviewTickId] = useState(
+    () => getCachedVerifiedTicks()?.equipped_tick_id || VERIFIED_TICKS_CATALOG[0].id
+  );
   const [largePreviewFrame, setLargePreviewFrame] = useState(null);
   const [myVipLevel, setMyVipLevel] = useState(1);
   const [, setCatalogVersion] = useState(0);
@@ -121,11 +135,18 @@ export default function DiamondShopScreen({
       }
     };
     window.addEventListener('handover-avatar-frames-updated', onFramesUpdate);
+    const onTicksUpdate = (e) => {
+      if (e?.detail && typeof e.detail === 'object') {
+        setTickState(e.detail);
+      }
+    };
+    window.addEventListener('handover-verified-ticks-updated', onTicksUpdate);
     const onCat = () => setCatalogVersion((v) => v + 1);
     window.addEventListener('handover-economy-catalog-updated', onCat);
     return () => {
       window.removeEventListener('handover-diamonds-updated', onDiaUpdate);
       window.removeEventListener('handover-avatar-frames-updated', onFramesUpdate);
+      window.removeEventListener('handover-verified-ticks-updated', onTicksUpdate);
       window.removeEventListener('handover-economy-catalog-updated', onCat);
     };
   }, []);
@@ -137,12 +158,14 @@ export default function DiamondShopScreen({
       fetchMyDiamondBalance(),
       fetchMyTopupOrders(10),
       fetchMyAvatarFrames(),
+      fetchMyVerifiedTicks(),
       currentUser?.id ? fetchProfileGiftingStats(currentUser.id) : Promise.resolve(null),
     ])
-      .then(([cfg, bal, ordersRes, framesRes, statsRes]) => {
+      .then(([cfg, bal, ordersRes, framesRes, ticksRes, statsRes]) => {
         if (!active) return;
         if (cfg) setStoreConfig(cfg);
         if (Number.isFinite(Number(bal))) setBalance(Number(bal));
+        if (ticksRes?.ok) setTickState(ticksRes);
         if (Array.isArray(ordersRes?.orders)) setOrders(ordersRes.orders);
         if (framesRes) setFrameState(framesRes);
         if (statsRes) {
@@ -270,6 +293,47 @@ export default function DiamondShopScreen({
       }
     } finally {
       setBuyingPackId('');
+    }
+  };
+
+  const handleVerifiedTickAction = async (tick) => {
+    if (!tick || busyTickId) return;
+    triggerLightHaptic();
+    setPreviewTickId(tick.id);
+    const ownedSet = new Set(tickState?.owned_tick_ids || []);
+    const isOwned = ownedSet.has(tick.id);
+    const isEquipped = tickState?.equipped_tick_id === tick.id;
+    setBusyTickId(tick.id);
+    setBanner({ type: '', text: '' });
+    try {
+      if (isEquipped) {
+        const res = await equipVerifiedTick(null);
+        setTickState(res);
+        setBanner({ type: 'info', text: `Unequipped ${tick.name}.` });
+      } else if (isOwned) {
+        const res = await equipVerifiedTick(tick.id);
+        setTickState(res);
+        triggerSuccessHaptic();
+        setBanner({ type: 'success', text: `${tick.name} is now live after your name everywhere!` });
+      } else {
+        const res = await buyVerifiedTick(tick.id);
+        setTickState(res);
+        if (Number.isFinite(Number(res.diamonds))) {
+          setBalance(Number(res.diamonds));
+        }
+        triggerSuccessHaptic();
+        setBanner({
+          type: 'success',
+          text: `${tick.name} unlocked & applied after your name everywhere!`,
+        });
+      }
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err?.message || 'Could not update verified tick.',
+      });
+    } finally {
+      setBusyTickId('');
     }
   };
 
@@ -452,6 +516,18 @@ export default function DiamondShopScreen({
           <button
             type="button"
             role="tab"
+            aria-selected={shopSection === 'verified'}
+            className={`dia-shop-mode-tab${shopSection === 'verified' ? ' is-active' : ''}`}
+            onClick={() => {
+              triggerLightHaptic();
+              setShopSection('verified');
+            }}
+          >
+            ✓ Verified ({VERIFIED_TICKS_CATALOG.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={shopSection === 'topup'}
             className={`dia-shop-mode-tab${shopSection === 'topup' ? ' is-active' : ''}`}
             onClick={() => {
@@ -581,6 +657,123 @@ export default function DiamondShopScreen({
                 );
               })}
             </div>
+          </>
+        ) : shopSection === 'verified' ? (
+          <>
+            {(() => {
+              const equippedTickId = String(tickState?.equipped_tick_id || '');
+              const ownedTicks = new Set(tickState?.owned_tick_ids || []);
+              const previewTick =
+                getVerifiedTickById(previewTickId || equippedTickId) || VERIFIED_TICKS_CATALOG[0];
+              const previewName = currentUser?.fullName || currentUser?.username || 'You';
+              return (
+                <>
+                  <div className="dia-frame-preview-card">
+                    <div
+                      style={{
+                        width: 56,
+                        height: 56,
+                        borderRadius: 16,
+                        background: 'rgba(15, 23, 42, 0.85)',
+                        border: `1px solid ${previewTick.accent}55`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <VerifiedTickBadge tickId={previewTick.id} size={40} />
+                    </div>
+                    <div className="dia-frame-preview-info">
+                      <div className="dia-frame-preview-head">
+                        <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span>{previewName}</span>
+                          <VerifiedTickBadge tickId={previewTick.id} size={18} />
+                        </h3>
+                        <span className="dia-frame-tier-pill">{previewTick.tier}</span>
+                      </div>
+                      <p>
+                        {previewTick.name} · {previewTick.desc}. Appears after your name everywhere!
+                      </p>
+                      {equippedTickId && (
+                        <button
+                          type="button"
+                          className="dia-frame-unequip-link"
+                          disabled={Boolean(busyTickId)}
+                          onClick={() => equipVerifiedTick(null).then(setTickState).catch(() => {})}
+                        >
+                          Remove active tick
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="dia-shop-grid">
+                    {VERIFIED_TICKS_CATALOG.map((tick) => {
+                      const isOwned = ownedTicks.has(tick.id);
+                      const isEquipped = equippedTickId === tick.id;
+                      const isBusy = busyTickId === tick.id;
+                      return (
+                        <div
+                          key={tick.id}
+                          className={`dia-shop-pack-card dia-frame-card${
+                            isEquipped ? ' is-equipped' : isOwned ? ' is-owned' : ''
+                          }`}
+                          onClick={() => {
+                            triggerLightHaptic();
+                            setPreviewTickId(tick.id);
+                          }}
+                        >
+                          <div className="dia-shop-card-top">
+                            <span
+                              className="dia-shop-pack-badge"
+                              style={{ background: isEquipped ? '#16a34a' : tick.accent }}
+                            >
+                              {isEquipped ? 'ACTIVE' : isOwned ? 'OWNED' : tick.tier}
+                            </span>
+                          </div>
+
+                          <div
+                            className="dia-frame-card-avatar"
+                            style={{ display: 'flex', justifyContent: 'center', padding: '6px 0' }}
+                          >
+                            <VerifiedTickBadge tickId={tick.id} size={46} />
+                          </div>
+
+                          <div className="dia-shop-pack-name">{tick.name}</div>
+                          <div className="dia-shop-pack-sub">{tick.desc}</div>
+
+                          <button
+                            type="button"
+                            className="dia-shop-buy-btn"
+                            style={{
+                              background: isEquipped
+                                ? '#14532d'
+                                : isOwned
+                                  ? '#1d4ed8'
+                                  : tick.accent,
+                            }}
+                            disabled={Boolean(busyTickId)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleVerifiedTickAction(tick);
+                            }}
+                          >
+                            {isBusy
+                              ? '...'
+                              : isEquipped
+                                ? '✓ Active'
+                                : isOwned
+                                  ? 'Equip'
+                                  : `💎 ${formatDiamondCount(tick.priceDiamonds)}`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </>
         ) : shopSection === 'vip' ? (
           <>

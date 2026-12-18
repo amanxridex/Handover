@@ -1,28 +1,43 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BackTriangleIcon } from './Icons';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
+import {
+  VERIFIED_TICKS_CATALOG,
+  formatVerifiedDiamonds,
+} from '../data/verifiedTicksCatalog';
+import VerifiedTickBadge from './VerifiedTickBadge';
+import {
+  buyVerifiedTick,
+  equipVerifiedTick,
+  fetchMyVerifiedTicks,
+  getCachedVerifiedTicks,
+} from '../services/profileService';
+
+const ANIMATED_VERIFIED_BADGES = VERIFIED_TICKS_CATALOG.map((t) => ({
+  id: t.id,
+  name: t.name,
+  category: 'Verified',
+  isVerifiedTick: true,
+  tickSrc: t.src,
+  priceDiamonds: t.priceDiamonds,
+  priceLabel: `💎 ${formatVerifiedDiamonds(t.priceDiamonds)}`,
+  accent: t.accent,
+  desc: t.desc,
+  perks: 'Displays after your name across Profile, Feed, Overs, Chats & Rooms',
+}));
 
 const BADGE_CATALOG = [
+  ...ANIMATED_VERIFIED_BADGES,
   {
     id: 'early-adopter',
     name: 'Early Adopter',
-    category: 'Verified',
+    category: 'Creator',
     priceInr: 0,
     priceLabel: 'Free',
     accent: '#3b82f6',
     desc: 'Joined Handover Founding Wave',
     perks: 'Shown on your public profile card',
     ownedDefault: true,
-  },
-  {
-    id: 'verified-tick',
-    name: 'Verified Blue Tick',
-    category: 'Verified',
-    priceInr: 99,
-    priceLabel: '₹99',
-    accent: '#0ea5e9',
-    desc: 'Official blue verification checkmark',
-    perks: 'Displays across Feed, Overs & Rooms',
   },
   {
     id: 'creator-pro',
@@ -93,10 +108,27 @@ export default function BadgesPage({
   onToggleShowBadges,
   onBack,
 }) {
-  const [category, setCategory] = useState('All');
+  const [category, setCategory] = useState('Verified');
   const [ownedIds, setOwnedIds] = useState(() => ({ 'early-adopter': true }));
   const [equippedId, setEquippedId] = useState('early-adopter');
+  const [tickState, setTickState] = useState(() => getCachedVerifiedTicks());
+  const [busyTickId, setBusyTickId] = useState('');
   const [toastMsg, setToastMsg] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchMyVerifiedTicks().then((res) => {
+      if (active && res?.ok) setTickState(res);
+    });
+    const onTicksUpdate = (e) => {
+      if (e?.detail && typeof e.detail === 'object') setTickState(e.detail);
+    };
+    window.addEventListener('handover-verified-ticks-updated', onTicksUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener('handover-verified-ticks-updated', onTicksUpdate);
+    };
+  }, []);
 
   const visibleBadges =
     category === 'All'
@@ -110,7 +142,37 @@ export default function BadgesPage({
     }, 2000);
   };
 
-  const handleBadgeAction = (badge) => {
+  const handleBadgeAction = async (badge) => {
+    if (badge.isVerifiedTick) {
+      if (busyTickId) return;
+      const ownedSet = new Set(tickState?.owned_tick_ids || []);
+      const isTickOwned = ownedSet.has(badge.id);
+      const isTickEquipped = tickState?.equipped_tick_id === badge.id;
+      setBusyTickId(badge.id);
+      try {
+        if (isTickEquipped) {
+          const res = await equipVerifiedTick(null);
+          setTickState(res);
+          triggerLightHaptic();
+          showToast(`Removed ${badge.name}`);
+        } else if (isTickOwned) {
+          const res = await equipVerifiedTick(badge.id);
+          setTickState(res);
+          triggerLightHaptic();
+          showToast(`Equipped ${badge.name} after your name!`);
+        } else {
+          const res = await buyVerifiedTick(badge.id);
+          setTickState(res);
+          triggerSuccessHaptic();
+          showToast(`Unlocked ${badge.name} (${badge.priceLabel})!`);
+        }
+      } catch (err) {
+        showToast(err?.message || 'Could not update verified tick');
+      } finally {
+        setBusyTickId('');
+      }
+      return;
+    }
     if (ownedIds[badge.id]) {
       triggerLightHaptic();
       setEquippedId(badge.id);
@@ -178,8 +240,13 @@ export default function BadgesPage({
       <div className="badges-scroll">
         <div className="badges-grid">
           {visibleBadges.map((badge) => {
-            const isOwned = Boolean(ownedIds[badge.id]);
-            const isEquipped = equippedId === badge.id;
+            const ownedTicks = new Set(tickState?.owned_tick_ids || []);
+            const isOwned = badge.isVerifiedTick
+              ? ownedTicks.has(badge.id)
+              : Boolean(ownedIds[badge.id]);
+            const isEquipped = badge.isVerifiedTick
+              ? tickState?.equipped_tick_id === badge.id
+              : equippedId === badge.id;
 
             return (
               <article
@@ -189,23 +256,27 @@ export default function BadgesPage({
               >
                 <div className="badge-card-top">
                   <span className="badge-emblem">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path
-                        d="M12 2.8L14.6 5.2L18.1 5.1L19.1 8.5L21.8 10.7L20.3 14L21.1 17.5L17.9 19L16.2 22.1L12.7 21.1L9.5 22.7L7.4 19.9L4 19.1L4.2 15.6L2.2 12.6L4.4 9.8L4.9 6.3L8.3 5.7L10.7 3.1L12 2.8Z"
-                        fill={badge.accent}
-                        fillOpacity="0.22"
-                        stroke={badge.accent}
-                        strokeWidth="1.8"
-                        strokeLinejoin="round"
-                      />
-                      <path
-                        d="M8.8 12.3L11 14.5L15.4 10.1"
-                        stroke="#FFFFFF"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
+                    {badge.isVerifiedTick ? (
+                      <VerifiedTickBadge tickId={badge.id} size={28} />
+                    ) : (
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path
+                          d="M12 2.8L14.6 5.2L18.1 5.1L19.1 8.5L21.8 10.7L20.3 14L21.1 17.5L17.9 19L16.2 22.1L12.7 21.1L9.5 22.7L7.4 19.9L4 19.1L4.2 15.6L2.2 12.6L4.4 9.8L4.9 6.3L8.3 5.7L10.7 3.1L12 2.8Z"
+                          fill={badge.accent}
+                          fillOpacity="0.22"
+                          stroke={badge.accent}
+                          strokeWidth="1.8"
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d="M8.8 12.3L11 14.5L15.4 10.1"
+                          stroke="#FFFFFF"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    )}
                   </span>
                   <span className="badge-price-tag">{badge.priceLabel}</span>
                 </div>
