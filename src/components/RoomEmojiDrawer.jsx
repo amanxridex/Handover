@@ -44,6 +44,8 @@ export default function RoomEmojiDrawer({
   open,
   myDiamonds = 10000,
   initialGroup = null,
+  participants = [],
+  myUserId = '',
   onClose,
   onSelectEmoji,
   onSelectSticker,
@@ -52,7 +54,8 @@ export default function RoomEmojiDrawer({
   const [loading, setLoading] = useState(() => !cachedEmojiGroups);
   const [query, setQuery] = useState('');
   const [activeGroup, setActiveGroup] = useState(initialGroup || 'All');
-  const [activeStickerPack, setActiveStickerPack] = useState('romance');
+  const [activeStickerPack, setActiveStickerPack] = useState('all');
+  const [pendingGiftSticker, setPendingGiftSticker] = useState(null);
   const [recentEmojis, setRecentEmojis] = useState(() => readRecentEmojis());
   const [, setCatalogVersion] = useState(0);
   const dragStartYRef = useRef(null);
@@ -66,6 +69,9 @@ export default function RoomEmojiDrawer({
   useEffect(() => {
     if (open && initialGroup) {
       setActiveGroup(initialGroup);
+    }
+    if (!open) {
+      setPendingGiftSticker(null);
     }
   }, [open, initialGroup]);
 
@@ -157,7 +163,13 @@ export default function RoomEmojiDrawer({
       >
         <div className="sheet-handle" />
         <div className="cr-chat-header">
-          <span>{activeGroup === 'Stickers' ? 'Room Stickers' : 'All Emojis'}</span>
+          <span>
+            {activeGroup === 'Stickers'
+              ? pendingGiftSticker
+                ? 'Choose Recipient'
+                : 'Big Full-Screen Gifts'
+              : 'All Emojis'}
+          </span>
           <div className="cr-emoji-head-right">
             <span className="ppd-diamond-balance-pill" title="Your diamond balance">
               💎 {formatDiamondCount(myDiamonds)}
@@ -188,7 +200,7 @@ export default function RoomEmojiDrawer({
               setActiveGroup('Stickers');
             }}
           >
-            Stickers
+            Gifts
           </button>
           <button
             type="button"
@@ -221,69 +233,174 @@ export default function RoomEmojiDrawer({
 
         <div className="cr-emoji-scroll">
           {activeGroup === 'Stickers' ? (
-            <div className="cr-emoji-section">
-              <div className="ppd-sticker-packs" role="tablist" aria-label="Sticker packs">
-                {STICKER_PACKS.map((pk) => (
+            pendingGiftSticker ? (
+              <div className="cr-emoji-section" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '10px 12px',
+                    borderRadius: 14,
+                    background: 'rgba(15, 23, 42, 0.9)',
+                    border: '1px solid rgba(251, 191, 36, 0.35)',
+                  }}
+                >
                   <button
-                    key={pk.id}
                     type="button"
-                    role="tab"
-                    aria-selected={activeStickerPack === pk.id}
-                    className={`ppd-pack-pill ${activeStickerPack === pk.id ? 'is-active' : ''}`}
                     onClick={() => {
                       triggerLightHaptic();
-                      setActiveStickerPack(pk.id);
+                      setPendingGiftSticker(null);
+                    }}
+                    style={{
+                      border: '1px solid rgba(148, 163, 184, 0.25)',
+                      background: 'rgba(30, 41, 59, 0.9)',
+                      color: '#f8fafc',
+                      borderRadius: 9999,
+                      padding: '5px 10px',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      flexShrink: 0,
                     }}
                   >
-                    <span>{pk.badge}</span>
-                    <span>{pk.label}</span>
+                    ← Back
                   </button>
-                ))}
+                  <img
+                    src={pendingGiftSticker.url}
+                    alt={pendingGiftSticker.label}
+                    style={{ width: 42, height: 42, objectFit: 'contain', flexShrink: 0 }}
+                  />
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ color: '#f8fafc', fontSize: 13.5, fontWeight: 800 }}>
+                      {pendingGiftSticker.label}
+                    </div>
+                    <div style={{ color: '#fde047', fontSize: 12, fontWeight: 700 }}>
+                      💎 {formatDiamondCount(pendingGiftSticker.cost)} · Tap user to send
+                    </div>
+                  </div>
+                </div>
+
+                <div className="cr-emoji-section-title">
+                  Live Users in Room ({(participants || []).length})
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {(participants || []).length === 0 ? (
+                    <p style={{ color: '#94a3b8', fontSize: 12.5, padding: '8px 4px' }}>
+                      No live users found in this room yet.
+                    </p>
+                  ) : (
+                    (participants || []).map((person) => {
+                      const isMe = person.user_id === myUserId;
+                      return (
+                        <button
+                          key={person.user_id}
+                          type="button"
+                          onClick={() => {
+                            triggerLightHaptic();
+                            if (onSelectSticker) onSelectSticker(pendingGiftSticker, person);
+                            setPendingGiftSticker(null);
+                            onClose?.();
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '9px 12px',
+                            borderRadius: 14,
+                            background: 'rgba(30, 41, 59, 0.72)',
+                            border: '1px solid rgba(148, 163, 184, 0.18)',
+                            color: '#f8fafc',
+                            width: '100%',
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <img
+                            src={person.avatar_url || '/assets/avatar-default.jpg'}
+                            alt={person.full_name || person.username || 'User'}
+                            style={{
+                              width: 38,
+                              height: 38,
+                              borderRadius: 9999,
+                              objectFit: 'cover',
+                              flexShrink: 0,
+                            }}
+                          />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {person.full_name || person.username || 'Member'}
+                              {isMe ? ' (You)' : ''}
+                            </div>
+                            <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>
+                              @{person.username || 'member'} · {person.role || 'listener'}
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              flexShrink: 0,
+                              padding: '5px 10px',
+                              borderRadius: 9999,
+                              background: 'linear-gradient(180deg, #f43f5e 0%, #be123c 100%)',
+                              color: '#ffffff',
+                              fontSize: 11.5,
+                              fontWeight: 800,
+                            }}
+                          >
+                            Send 💎
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-              <div className="cr-emoji-section-title">
-                {STICKER_PACKS.find((p) => p.id === activeStickerPack)?.label || 'Stickers'} · Tap to Send
-              </div>
-              <div className="ppd-sticker-grid cr-emoji-sticker-grid">
-                {ROOM_STICKERS.filter((s) => {
-                  const q = query.trim().toLowerCase();
-                  if (q) {
+            ) : (
+              <div className="cr-emoji-section">
+                <div className="cr-emoji-section-title">
+                  Full-Screen Room Gifts · Tap to Pick User
+                </div>
+                <div className="ppd-sticker-grid cr-emoji-sticker-grid">
+                  {ROOM_STICKERS.filter((s) => {
+                    if (!s.isBigGift) return false;
+                    const q = query.trim().toLowerCase();
+                    if (q) {
+                      return (
+                        s.label.toLowerCase().includes(q) ||
+                        s.id.includes(q) ||
+                        s.pack.includes(q)
+                      );
+                    }
+                    return true;
+                  }).map((sticker) => {
+                    const canAfford = myDiamonds >= sticker.cost;
                     return (
-                      s.label.toLowerCase().includes(q) ||
-                      s.id.includes(q) ||
-                      s.pack.includes(q)
-                    );
-                  }
-                  return activeStickerPack === 'all' || s.pack === activeStickerPack;
-                }).map((sticker) => {
-                  const canAfford = myDiamonds >= sticker.cost;
-                  return (
-                    <button
-                      key={`st-${sticker.id}`}
-                      type="button"
-                      className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} ${sticker.isBigGift ? 'is-big-gift' : ''} ${canAfford ? '' : 'is-unaffordable'}`}
-                      onClick={() => {
-                        triggerLightHaptic();
-                        if (onSelectSticker) onSelectSticker(sticker);
-                        else onSelectEmoji?.(sticker.emoji);
-                      }}
-                    >
-                      {sticker.isBigGift && (
+                      <button
+                        key={`st-${sticker.id}`}
+                        type="button"
+                        className={`ppd-sticker-btn ${sticker.tier ? `is-${sticker.tier}` : ''} is-big-gift ${canAfford ? '' : 'is-unaffordable'}`}
+                        onClick={() => {
+                          triggerLightHaptic();
+                          setPendingGiftSticker(sticker);
+                        }}
+                      >
                         <span className="ppd-big-gift-badge">FULL ROOM</span>
-                      )}
-                      <img
-                        src={sticker.url}
-                        alt={sticker.label}
-                        className="ppd-sticker-img"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                      <span className="ppd-sticker-label">{sticker.label}</span>
+                        <img
+                          src={sticker.url}
+                          alt={sticker.label}
+                          className="ppd-sticker-img"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                        <span className="ppd-sticker-label">{sticker.label}</span>
                       <span className="ppd-sticker-cost">💎 {formatDiamondCount(sticker.cost)}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
+            )
           ) : (
             <>
               {!query.trim() && activeGroup === 'All' && (

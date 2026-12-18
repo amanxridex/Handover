@@ -2613,12 +2613,14 @@ export default function RoomsScreen({
           open={emojiDrawerOpen}
           myDiamonds={liveMyDiamonds}
           initialGroup={emojiDrawerInitialTab}
+          participants={participants}
+          myUserId={currentUser?.id || ''}
           onClose={() => setEmojiDrawerOpen(false)}
           onSelectEmoji={(emoji) => {
             persistentAudioSessionManager.sendRoomReaction(emoji, currentUser);
           }}
-          onSelectSticker={(sticker) => {
-            handleSendPaidSticker(sticker, null);
+          onSelectSticker={(sticker, recipient) => {
+            handleSendPaidSticker(sticker, recipient || null);
           }}
         />
 

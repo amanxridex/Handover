@@ -25,7 +25,7 @@ export default function ParticipantProfileDrawer({
   const [profile, setProfile] = useState(null);
   const [userTags, setUserTags] = useState([]);
   const [busyAction, setBusyAction] = useState(false);
-  const [activePack, setActivePack] = useState('romance');
+  const [activePack, setActivePack] = useState('all');
   const [, setCatalogVersion] = useState(0);
 
   useEffect(() => {
@@ -34,10 +34,23 @@ export default function ParticipantProfileDrawer({
     return () => window.removeEventListener('handover-economy-catalog-updated', onCat);
   }, []);
 
+  const regularStickers = useMemo(
+    () => ROOM_STICKERS.filter((s) => !s.isBigGift),
+    []
+  );
+
+  const visiblePacks = useMemo(
+    () =>
+      STICKER_PACKS.filter(
+        (pk) => pk.id === 'all' || regularStickers.some((s) => s.pack === pk.id)
+      ),
+    [regularStickers]
+  );
+
   const visibleStickers = useMemo(() => {
-    if (activePack === 'all') return ROOM_STICKERS;
-    return ROOM_STICKERS.filter((s) => s.pack === activePack);
-  }, [activePack]);
+    if (activePack === 'all') return regularStickers;
+    return regularStickers.filter((s) => s.pack === activePack);
+  }, [activePack, regularStickers]);
 
   const isSelf = participant?.user_id === myUserId;
   const isMod = myRole === 'host' || myRole === 'admin';
@@ -178,7 +191,7 @@ export default function ParticipantProfileDrawer({
               </span>
             </div>
             <div className="ppd-sticker-packs" role="tablist" aria-label="Sticker packs">
-              {STICKER_PACKS.map((pk) => (
+              {visiblePacks.map((pk) => (
                 <button
                   key={pk.id}
                   type="button"
