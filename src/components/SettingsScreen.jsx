@@ -612,45 +612,6 @@ export default function SettingsScreen({
           </span>
         </button>
 
-        {/* Upgrade to Pro Banner */}
-        <div className="settings-pro-banner">
-          <div className="settings-pro-sparkle" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z"
-                fill="url(#proSparkleGrad)"
-              />
-              <defs>
-                <linearGradient id="proSparkleGrad" x1="2" y1="2" x2="22" y2="22">
-                  <stop stopColor="#60A5FA" />
-                  <stop offset="1" stopColor="#1A66FF" />
-                </linearGradient>
-              </defs>
-            </svg>
-          </div>
-          <div className="settings-pro-copy">
-            <div className="settings-pro-title">
-              {settings.planTier === 'free'
-                ? 'Upgrade to Pro'
-                : `${currentPlanLabel} Active`}
-            </div>
-            <div className="settings-pro-desc">
-              Unlock analytics insights, custom badges &amp; priority founder reach.
-            </div>
-          </div>
-          <button
-            type="button"
-            className="settings-pro-btn"
-            onClick={() => {
-              triggerLightHaptic();
-              setActiveSheet('plan');
-            }}
-          >
-            <span>{settings.planTier === 'free' ? 'Upgrade' : 'Manage'}</span>
-            <ChevronRight />
-          </button>
-        </div>
-
         {/* Group 1: Security, Plan, Badges, Haptics, Biometric */}
         <div className="settings-section-label">Account &amp; Security</div>
         <div className="settings-card-group">
