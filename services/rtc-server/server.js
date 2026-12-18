@@ -1396,6 +1396,7 @@ const server = http.createServer(async (req, res) => {
       const client = await pgPool.connect();
       try {
         await client.query('BEGIN');
+        await client.query("SELECT set_config('handover.trusted_rpc', '1', true)");
         const profRes = await client.query(
           `SELECT coalesce(diamonds, 0)::int AS diamonds, coalesce(equipped_tick_id, '') AS equipped_tick_id
            FROM public.profiles WHERE id = $1 FOR UPDATE`,
@@ -1484,16 +1485,27 @@ const server = http.createServer(async (req, res) => {
           return;
         }
       }
-      await pgPool.query(`UPDATE public.profiles SET equipped_tick_id = $2 WHERE id = $1`, [userId, tickId]);
-      const ownedRes = await pgPool.query(
-        `SELECT tick_id FROM public.user_verified_ticks WHERE profile_id = $1 ORDER BY purchased_at DESC`,
-        [userId]
-      );
-      sendJson(res, 200, {
-        ok: true,
-        equipped_tick_id: tickId,
-        owned_tick_ids: (ownedRes.rows || []).map((r) => r.tick_id),
-      });
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('handover.trusted_rpc', '1', true)");
+        await client.query(`UPDATE public.profiles SET equipped_tick_id = $2 WHERE id = $1`, [userId, tickId]);
+        const ownedRes = await client.query(
+          `SELECT tick_id FROM public.user_verified_ticks WHERE profile_id = $1 ORDER BY purchased_at DESC`,
+          [userId]
+        );
+        await client.query('COMMIT');
+        sendJson(res, 200, {
+          ok: true,
+          equipped_tick_id: tickId,
+          owned_tick_ids: (ownedRes.rows || []).map((r) => r.tick_id),
+        });
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
     } catch (err) {
       sendJson(res, 500, { ok: false, error: err?.message || 'VERIFIED_TICK_EQUIP_FAILED' });
     }
