@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 
-const FLAKES = Array.from({ length: 18 }, (_, i) => ({
+const FLAKES = Array.from({ length: 10 }, (_, i) => ({
   id: i,
   left: ((i * 19 + 7) % 96) + 2,
   size: 2.5 + (i % 3) * 1.1,

@@ -19771,6 +19771,22 @@ button,
   cursor: pointer;
 }
 
+/* Mobile Thermal & GPU Relief: eliminate continuous backdrop-filter framebuffer readbacks on touch devices */
+@media (pointer: coarse) {
+  .bottom-nav,
+  .feed-card,
+  .profile-circle-btn,
+  .profile-top-diamond-pill,
+  .global-audio-bar,
+  .cr-dock,
+  .cr-seat-circle,
+  .chat-thread-header,
+  .chat-thread-composer {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
 .cr-yt-results {
   flex: 1;
   overflow-y: auto;

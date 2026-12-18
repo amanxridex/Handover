@@ -426,8 +426,13 @@ export default function OversScreen({
     if (!currentActiveId || pausedIds[currentActiveId]) {
       return undefined;
     }
+    if (!currentActiveId || pausedIds[currentActiveId]) return undefined;
     let rafId = 0;
-    const tick = () => {
+    let lastTickMs = 0;
+    const tick = (now) => {
+      rafId = requestAnimationFrame(tick);
+      if (document.hidden || now - lastTickMs < 80) return;
+      lastTickMs = now;
       const videoEl = videoRefs.current[currentActiveId];
       const fillEl = progressFillRefs.current[currentActiveId];
       if (
@@ -451,7 +456,6 @@ export default function OversScreen({
           prevTracker.stalledFrames += 1;
         }
       }
-      rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => {

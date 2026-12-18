@@ -100,49 +100,76 @@ export default function StageSeatsWebGL({ seats = [], stageWrapRef, seatCircleRe
     const uSeats = gl.getUniformLocation(prog, 'u_seats');
 
     let rafId = 0;
+    let lastRenderMs = 0;
+    let lastLayoutMs = 0;
+    const cachedRects = new Float32Array(30); // cx, cy, rad per seat
     const startMs = performance.now();
 
-    const render = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    const measureSeats = (h) => {
+      const wrapRect = stageWrapRef?.current?.getBoundingClientRect();
+      if (!wrapRect) return;
+      for (let i = 0; i < 10; i++) {
+        const circleEl = seatCircleRefs?.current?.[i];
+        if (circleEl) {
+          const r = circleEl.getBoundingClientRect();
+          cachedRects[i * 3] = r.left - wrapRect.left + r.width * 0.5;
+          cachedRects[i * 3 + 1] = h - (r.top - wrapRect.top + r.height * 0.5);
+          cachedRects[i * 3 + 2] = r.width * 0.5;
+        }
+      }
+      lastLayoutMs = performance.now();
+    };
+
+    const onResize = () => {
+      lastLayoutMs = 0;
+    };
+    window.addEventListener('resize', onResize);
+
+    const render = (now) => {
+      rafId = requestAnimationFrame(render);
+      if (document.hidden) return;
+      if (now - lastRenderMs < 80) return; // ~12.5fps thermal-safe cap
+      lastRenderMs = now;
+
+      const w = Math.max(1, Math.floor(canvas.clientWidth));
+      const h = Math.max(1, Math.floor(canvas.clientHeight));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
+        lastLayoutMs = 0;
       }
+      if (!lastLayoutMs || now - lastLayoutMs > 1500) {
+        measureSeats(h);
+      }
+
       gl.viewport(0, 0, w, h);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       const flat = new Float32Array(40);
-      const wrapRect = stageWrapRef?.current?.getBoundingClientRect();
       const cur = seatsRef.current || [];
       for (let i = 0; i < 10; i++) {
         const s = cur[i];
-        const circleEl = seatCircleRefs?.current?.[i];
-        if (wrapRect && circleEl) {
-          const r = circleEl.getBoundingClientRect();
-          const cx = (r.left - wrapRect.left + r.width * 0.5) * dpr;
-          const cy = h - (r.top - wrapRect.top + r.height * 0.5) * dpr;
-          const rad = r.width * 0.5 * dpr;
+        const rad = cachedRects[i * 3 + 2];
+        if (rad > 1) {
           const mode = s?.speaking ? 3 : s?.person ? 2 : s?.locked ? 0 : 1;
-          flat[i * 4] = cx;
-          flat[i * 4 + 1] = cy;
+          flat[i * 4] = cachedRects[i * 3];
+          flat[i * 4 + 1] = cachedRects[i * 3 + 1];
           flat[i * 4 + 2] = mode;
           flat[i * 4 + 3] = rad;
         }
       }
 
       gl.uniform2f(uRes, w, h);
-      gl.uniform1f(uTime, (performance.now() - startMs) / 1000);
+      gl.uniform1f(uTime, (now - startMs) / 1000);
       gl.uniform4fv(uSeats, flat);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      rafId = requestAnimationFrame(render);
     };
 
     rafId = requestAnimationFrame(render);
     return () => {
       cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
       gl.deleteShader(vs);

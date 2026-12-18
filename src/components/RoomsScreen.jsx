@@ -855,19 +855,24 @@ export default function RoomsScreen({
     };
   }, [currentUser?.id, syncPrivateCallState, showToast]);
 
-  const needsCountdownTick = Boolean(
+  const hasFastCountdown = Boolean(
     (liveState?.speaker_requests?.length || 0) > 0 ||
       liveState?.my_speaker_request?.status === 'pending' ||
       callState.incoming_request ||
-      callState.outgoing_request ||
-      livePublicRooms.some((r) => !r?.is_permanent && r?.empty_since)
+      callState.outgoing_request
+  );
+  const needsCountdownTick = Boolean(
+    hasFastCountdown || livePublicRooms.some((r) => !r?.is_permanent && r?.empty_since)
   );
 
   useEffect(() => {
     if (!needsCountdownTick) return undefined;
-    const t = setInterval(() => setNowTick(Date.now()), 1000);
+    const t = setInterval(
+      () => setNowTick(Date.now()),
+      hasFastCountdown ? 1000 : 5000
+    );
     return () => clearInterval(t);
-  }, [needsCountdownTick]);
+  }, [needsCountdownTick, hasFastCountdown]);
 
   // 0ms client-side instant filter + merge remote results, always pinning permanent Official Support Room #1
   const displayedPublicRooms = useMemo(() => {
