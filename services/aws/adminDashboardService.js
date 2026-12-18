@@ -394,7 +394,7 @@ export async function fetchAdminDashboardData({
         coalesce((SELECT sum(gifting_xp) FROM public.profiles), 0)::bigint AS total_gifting_xp,
         coalesce((SELECT sum(diamonds_amount) FROM public.diamond_topup_orders WHERE status = 'paid'), 0)::bigint AS purchased_diamonds,
         coalesce((SELECT sum(amount_paise) FROM public.diamond_topup_orders WHERE status = 'paid'), 0)::bigint AS topup_revenue_paise,
-        coalesce((SELECT sum(reward_diamonds) FROM public.daily_diamond_claims), 0)::bigint AS daily_claimed_diamonds
+        coalesce((SELECT sum(diamonds_awarded) FROM public.daily_diamond_claims), 0)::bigint AS daily_claimed_diamonds
     `).catch(() => ({ rows: [{}] })),
 
     pgPool.query(`
