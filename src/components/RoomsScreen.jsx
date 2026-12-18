@@ -204,19 +204,57 @@ export default function RoomsScreen({
   const [ytResults, setYtResults] = useState([]);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytActiveVideo, setYtActiveVideo] = useState(null);
+  const [ytDismissedId, setYtDismissedId] = useState('');
   const ytSyncedVideo = persistentSession?.roomYouTube || null;
 
   useEffect(() => {
     if (ytSyncedVideo?.videoId) {
       setYtActiveVideo(ytSyncedVideo);
+      setYtDismissedId((prev) => (prev === ytSyncedVideo.videoId ? prev : ''));
+    } else if (ytSyncedVideo === null) {
+      setYtActiveVideo(null);
+      setYtDismissedId('');
     }
-  }, [ytSyncedVideo?.videoId, ytSyncedVideo?.title]);
+  }, [ytSyncedVideo]);
+
+  const playRoomYouTube = useCallback(
+    (videoObj) => {
+      if (!videoObj?.videoId) return;
+      setYtActiveVideo(videoObj);
+      setYtDismissedId('');
+      if (isMod && room?.id) {
+        broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+          type: 'room_youtube',
+          videoId: videoObj.videoId,
+          title: videoObj.title || 'YouTube',
+          sharedBy: currentUser?.username || 'host',
+        }).catch(() => {});
+        setYtOpen(false);
+      }
+    },
+    [isMod, room?.id, currentUser?.username]
+  );
+
+  const closeRoomYouTube = useCallback(() => {
+    triggerLightHaptic();
+    if (isMod && room?.id) {
+      setYtActiveVideo(null);
+      setYtDismissedId('');
+      broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+        type: 'room_youtube',
+        videoId: '',
+        title: '',
+      }).catch(() => {});
+    } else if (ytActiveVideo?.videoId) {
+      setYtDismissedId(ytActiveVideo.videoId);
+    }
+  }, [isMod, room?.id, ytActiveVideo?.videoId]);
 
   const runYouTubeSearch = useCallback(async (queryText) => {
     const clean = String(queryText || '').trim() || 'trending music india';
     const directId = extractYouTubeVideoId(clean);
     if (directId) {
-      setYtActiveVideo({ videoId: directId, title: 'YouTube Video' });
+      playRoomYouTube({ videoId: directId, title: 'YouTube Video' });
       return;
     }
     setYtLoading(true);
@@ -2257,34 +2295,43 @@ export default function RoomsScreen({
           </div>
         )}
 
-        {/* Floating Minimized YouTube Bar */}
-        {!ytOpen && ytActiveVideo?.videoId && (
-          <div className="cr-yt-mini-bar">
-            <button
-              type="button"
-              className="cr-yt-mini-info"
-              onClick={() => setYtOpen(true)}
-            >
-              <span className="cr-yt-mini-badge">▶ YT</span>
-              <span className="cr-yt-mini-title">{ytActiveVideo.title || 'Playing YouTube'}</span>
-            </button>
-            <button
-              type="button"
-              className="cr-yt-mini-close"
-              onClick={() => {
-                setYtActiveVideo(null);
-                if (isMod) {
-                  broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
-                    type: 'room_youtube',
-                    videoId: '',
-                    title: '',
-                  }).catch(() => {});
-                }
-              }}
-              aria-label="Stop YouTube"
-            >
-              ✕
-            </button>
+        {/* 16:9 Docked YouTube Video Frame Above Room Bottom Bar */}
+        {!ytOpen && ytActiveVideo?.videoId && ytDismissedId !== ytActiveVideo.videoId && (
+          <div className="cr-yt-docked-stage" role="region" aria-label="Room YouTube Video">
+            <div className="cr-yt-docked-head">
+              <div className="cr-yt-docked-title-wrap">
+                <span className="cr-yt-mini-badge">▶ YT</span>
+                <span className="cr-yt-mini-title">{ytActiveVideo.title || 'Playing YouTube'}</span>
+              </div>
+              <div className="cr-yt-docked-actions">
+                {isMod && (
+                  <button
+                    type="button"
+                    className="cr-yt-docked-btn"
+                    onClick={() => openYouTubePanel()}
+                  >
+                    Change
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="cr-yt-docked-close"
+                  onClick={closeRoomYouTube}
+                  aria-label="Close YouTube"
+                  title="Close YouTube"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <iframe
+              key={`docked-${ytActiveVideo.videoId}`}
+              src={`https://www.youtube.com/embed/${encodeURIComponent(ytActiveVideo.videoId)}?autoplay=1&rel=0&playsinline=1`}
+              title={ytActiveVideo.title || 'Room YouTube Video'}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              className="cr-yt-iframe"
+            />
           </div>
         )}
 
@@ -2411,7 +2458,7 @@ export default function RoomsScreen({
                         className={`cr-yt-result-row ${isPlaying ? 'is-playing' : ''}`}
                         onClick={() => {
                           triggerLightHaptic();
-                          setYtActiveVideo({ videoId: vid.id, title: vid.title });
+                          playRoomYouTube({ videoId: vid.id, title: vid.title });
                         }}
                       >
                         <img src={vid.thumbnail} alt={vid.title} className="cr-yt-thumb" />
