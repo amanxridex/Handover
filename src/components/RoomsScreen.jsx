@@ -1861,16 +1861,53 @@ export default function RoomsScreen({
           </button>
 
           <div className="cr-club-dock">
-            <button
-              type="button"
-              className="cr-leave-quiet-btn"
-              onClick={handleLeaveLiveRoom}
-              aria-label="Leave quietly"
-            >
-              <span aria-hidden="true">✌</span>
-              <span>Leave</span>
-              <span className="cr-leave-extra"> quietly</span>
-            </button>
+            <div className="cr-dock-left-group">
+              <button
+                type="button"
+                className="cr-dock-icon-btn cr-gift-dock-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  setRoomChatOpen(false);
+                  setRoomDockDrawerOpen(false);
+                  setEmojiDrawerInitialTab('Stickers');
+                  setEmojiDrawerOpen(true);
+                }}
+                aria-label="Send Gift"
+                title="Send Gift"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <g>
+                    <animateTransform
+                      attributeName="transform"
+                      type="rotate"
+                      values="-4 12 14;4 12 14;-4 12 14"
+                      dur="2.2s"
+                      repeatCount="indefinite"
+                    />
+                    <rect x="4" y="10" width="16" height="10" rx="2" fill="#f43f5e" />
+                    <rect x="3" y="7" width="18" height="4" rx="1.2" fill="#fbbf24" />
+                    <rect x="10.8" y="7" width="2.4" height="13" fill="#fde047" />
+                    <path
+                      d="M12 7C10.3 4.2 7.2 4.3 7.2 6.1C7.2 7 9.4 7 12 7ZM12 7C13.7 4.2 16.8 4.3 16.8 6.1C16.8 7 14.6 7 12 7Z"
+                      fill="#fde047"
+                    />
+                  </g>
+                  <circle cx="19" cy="4.5" r="1.4" fill="#fef08a">
+                    <animate attributeName="opacity" values="0.2;1;0.2" dur="1.6s" repeatCount="indefinite" />
+                  </circle>
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                className="cr-dock-icon-btn cr-leave-emoji-btn"
+                onClick={handleLeaveLiveRoom}
+                aria-label="Leave room"
+                title="Leave room"
+              >
+                <span aria-hidden="true">✌</span>
+              </button>
+            </div>
 
             <div className="cr-dock-right">
               {(() => {

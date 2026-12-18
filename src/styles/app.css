@@ -19774,6 +19774,31 @@ button,
 }
 
 /* Mobile Thermal & GPU Relief: eliminate continuous backdrop-filter framebuffer readbacks on touch devices */
+.cr-dock-left-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.cr-leave-emoji-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.34);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.cr-gift-dock-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(244, 63, 94, 0.24) 0%, rgba(190, 18, 60, 0.28) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+}
+
 @media (pointer: coarse) {
   .bottom-nav,
   .feed-card,
