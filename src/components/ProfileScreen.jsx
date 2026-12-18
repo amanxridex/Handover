@@ -702,17 +702,19 @@ export default function ProfileScreen({
       {/* Pinned Top Controls */}
       <header className="profile-top-bar">
         <div className="profile-top-left-group">
-          <button
-            type="button"
-            className="profile-circle-btn"
-            onClick={() => {
-              triggerLightHaptic();
-              onClose();
-            }}
-            aria-label={isPublicView ? 'Go back' : 'Close profile'}
-          >
-            {isPublicView ? <BackTriangleIcon /> : <CloseXIcon />}
-          </button>
+          {isPublicView && (
+            <button
+              type="button"
+              className="profile-circle-btn"
+              onClick={() => {
+                triggerLightHaptic();
+                onClose();
+              }}
+              aria-label="Go back"
+            >
+              <BackTriangleIcon />
+            </button>
+          )}
 
           {!isViewingOtherUser && (
             <button
