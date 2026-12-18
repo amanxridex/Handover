@@ -168,6 +168,7 @@ export default function RoomsScreen({
   const [roomSettingsBusy, setRoomSettingsBusy] = useState(false);
   const [uploadingRoomAvatar, setUploadingRoomAvatar] = useState(false);
   const roomAvatarInputRef = useRef(null);
+  const liveRoomAvatarInputRef = useRef(null);
   const [roomFollowBusy, setRoomFollowBusy] = useState(false);
   const [optimisticFollowByRoom, setOptimisticFollowByRoom] = useState({});
   const dockPullStartYRef = useRef(null);
@@ -365,6 +366,61 @@ export default function RoomsScreen({
       showToast(err?.message || 'Unable to open room');
     } finally {
       setReopeningRoomId('');
+    }
+  };
+
+  const handleQuickLiveRoomAvatarUpload = async (e, targetRoom, myRoleNow) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !targetRoom?.id || myRoleNow !== 'host') return;
+    setUploadingRoomAvatar(true);
+    let nextAvatarUrl = '';
+    try {
+      const res = await uploadRoomBackgroundImage(file, `roomavatar-${currentUser?.id || 'host'}`);
+      if (res?.publicUrl) {
+        nextAvatarUrl = res.publicUrl;
+      }
+    } catch {
+      // Fallback to compact JPEG data URL
+    }
+    try {
+      if (!nextAvatarUrl) {
+        nextAvatarUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+              const canvas = document.createElement('canvas');
+              const size = 256;
+              canvas.width = size;
+              canvas.height = size;
+              const ctx = canvas.getContext('2d');
+              const minSide = Math.min(img.width, img.height);
+              const sx = (img.width - minSide) / 2;
+              const sy = (img.height - minSide) / 2;
+              ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+              resolve(canvas.toDataURL('image/jpeg', 0.82));
+            };
+            img.onerror = reject;
+            img.src = reader.result;
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+      }
+      await updateAudioRoomSettings(targetRoom.id, {
+        avatar_url: nextAvatarUrl,
+      });
+      await Promise.all([
+        refreshMyRooms(),
+        refreshPublicRooms({ force: true }),
+        persistentAudioSessionManager.syncRoomState(),
+      ]);
+      showToast('Room profile picture updated!');
+    } catch (err) {
+      showToast(err?.message || 'Could not update room picture');
+    } finally {
+      setUploadingRoomAvatar(false);
     }
   };
 
@@ -1189,28 +1245,67 @@ export default function RoomsScreen({
           </div>
         )}
         <header className="cr-topbar">
-          <button
-            type="button"
-            className="cr-minimize-chip"
-            onClick={() => {
-              triggerLightHaptic();
-              persistentAudioSessionManager.setMinimized(true);
-            }}
-            aria-label="All rooms (keep listening)"
-          >
-            <img
-              src={
-                room.avatar_url ||
-                participants.find((p) => p.role === 'host')?.avatar_url ||
-                avatarDefault
-              }
-              alt={room.name}
-              className="cr-room-topbar-avatar"
-            />
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M6 9L12 15L18 9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="cr-minimize-chip"
+              onClick={() => {
+                triggerLightHaptic();
+                persistentAudioSessionManager.setMinimized(true);
+              }}
+              aria-label="All rooms (keep listening)"
+            >
+              <img
+                src={
+                  room.avatar_url ||
+                  participants.find((p) => p.role === 'host')?.avatar_url ||
+                  avatarDefault
+                }
+                alt={room.name}
+                className="cr-room-topbar-avatar"
+              />
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 9L12 15L18 9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {myRole === 'host' && (
+              <>
+                <input
+                  ref={liveRoomAvatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => handleQuickLiveRoomAvatarUpload(e, room, myRole)}
+                />
+                <button
+                  type="button"
+                  disabled={uploadingRoomAvatar}
+                  onClick={() => {
+                    triggerLightHaptic();
+                    liveRoomAvatarInputRef.current?.click();
+                  }}
+                  aria-label="Change room profile picture"
+                  title="Change room profile picture (Host only)"
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: 9999,
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    background: 'rgba(15, 23, 42, 0.88)',
+                    color: '#f8fafc',
+                    fontSize: 12,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  {uploadingRoomAvatar ? '…' : '📷'}
+                </button>
+              </>
+            )}
+          </div>
 
           <div className="cr-room-meta-pill">
             <span className={`cr-room-live-dot ${isReconnecting ? 'is-warn' : ''}`} />
