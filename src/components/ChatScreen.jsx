@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import avatarDefault from '../assets/avatar-default.jpg';
 import {
   canonicalChatTopic,
+  deleteDirectMessage,
   fetchDirectMessages,
   fetchMyDirectThreads,
   formatMessageTime,
@@ -133,6 +134,8 @@ export default function ChatScreen({
   const [loadingThreadId, setLoadingThreadId] = useState(null);
   const [peerTyping, setPeerTyping] = useState(false);
   const [peerSeenAt, setPeerSeenAt] = useState(0);
+  const [selectedMessage, setSelectedMessage] = useState(null);
+  const [deletingMsgId, setDeletingMsgId] = useState('');
   const [refreshingInbox, setRefreshingInbox] = useState(false);
   const [inboxPullDistance, setInboxPullDistance] = useState(0);
   const inboxScrollRef = useRef(null);
@@ -140,6 +143,8 @@ export default function ChatScreen({
   const inboxPullHapticRef = useRef(false);
   const lastTypingEmitRef = useRef(0);
   const peerTypingTimerRef = useRef(null);
+  const longPressTimerRef = useRef(null);
+  const longPressOriginRef = useRef({ x: 0, y: 0 });
 
   const activePeerRef = useRef(activePeer);
   activePeerRef.current = activePeer;
@@ -544,6 +549,33 @@ export default function ChatScreen({
         })
       : () => {};
 
+    const handleRealtimeDelete = (payload) => {
+      const delId = String(payload?.messageId || '').trim();
+      if (!delId) return;
+      setChats((prev) => {
+        const nextList = prev.map((c) => {
+          if (!c.messages?.some((m) => m.id === delId)) return c;
+          const remaining = c.messages.filter((m) => m.id !== delId);
+          const last = remaining[remaining.length - 1];
+          setCachedValue(`chat:thread:${c.id}`, { peer: c, messages: remaining });
+          return {
+            ...c,
+            messages: remaining,
+            preview: last ? last.text : '',
+            lastMessageId: last ? last.id : '',
+          };
+        });
+        persistThreadsInboxCache(nextList);
+        return nextList;
+      });
+    };
+    const unsubscribeDelUser = currentUserId
+      ? subscribeRealtimeChannel(`dm:${currentUserId}`, 'delete_dm', handleRealtimeDelete)
+      : () => {};
+    const unsubscribeDelPair = pairTopic
+      ? subscribeRealtimeChannel(pairTopic, 'delete_dm', handleRealtimeDelete)
+      : () => {};
+
     let pollTimer = null;
     const scheduleBackupSync = () => {
       const interval = isRealtimeConnected() ? 30000 : 6000;
@@ -564,8 +596,11 @@ export default function ChatScreen({
       unsubscribePair();
       unsubscribeTyping();
       unsubscribeReadAck();
+      unsubscribeDelUser();
+      unsubscribeDelPair();
       if (pollTimer) clearTimeout(pollTimer);
       if (peerTypingTimerRef.current) clearTimeout(peerTypingTimerRef.current);
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     };
   }, [currentUserId, activeThreadId, refreshThreads, loadActiveMessages, persistThreadsInboxCache]);
 
@@ -730,6 +765,78 @@ export default function ChatScreen({
   const showToast = (msg) => {
     setNotice(msg);
     setTimeout(() => setNotice(''), 1800);
+  };
+
+  const cancelBubbleLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const startBubbleLongPress = (msg, e) => {
+    cancelBubbleLongPress();
+    const touch = e?.touches?.[0];
+    longPressOriginRef.current = {
+      x: touch ? touch.clientX : Number(e?.clientX || 0),
+      y: touch ? touch.clientY : Number(e?.clientY || 0),
+    };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      triggerLightHaptic();
+      setSelectedMessage(msg);
+    }, 420);
+  };
+
+  const cancelBubbleLongPressOnMove = (e) => {
+    if (!longPressTimerRef.current) return;
+    const touch = e?.touches?.[0];
+    if (!touch) return;
+    const dx = Math.abs(touch.clientX - longPressOriginRef.current.x);
+    const dy = Math.abs(touch.clientY - longPressOriginRef.current.y);
+    if (dx > 10 || dy > 10) {
+      cancelBubbleLongPress();
+    }
+  };
+
+  const handleDeleteMessage = async (msg) => {
+    if (!msg || !activeThread || deletingMsgId) return;
+    const targetThreadId = activeThread.id;
+    const targetId = msg.id;
+    const isLocalOnly = msg.failed || msg.pending || !isUuid(targetId) || !isUuid(targetThreadId);
+
+    if (!isLocalOnly && msg.from === 'me') {
+      setDeletingMsgId(targetId);
+      const res = await deleteDirectMessage(targetThreadId, targetId);
+      setDeletingMsgId('');
+      if (!res?.ok) {
+        showToast(res?.error || 'Could not delete message');
+        return;
+      }
+    }
+
+    setChats((prev) => {
+      const nextList = prev.map((c) => {
+        if (c.id !== targetThreadId) return c;
+        const remaining = c.messages.filter(
+          (m) => m.id !== targetId && (!msg.clientKey || m.clientKey !== msg.clientKey)
+        );
+        const last = remaining[remaining.length - 1];
+        setCachedValue(`chat:thread:${targetThreadId}`, { peer: c, messages: remaining });
+        return {
+          ...c,
+          messages: remaining,
+          preview: last ? last.text : '',
+          lastMessageId: last ? last.id : '',
+          time: last ? last.time : 'New chat',
+        };
+      });
+      persistThreadsInboxCache(nextList);
+      return nextList;
+    });
+    setSelectedMessage(null);
+    triggerLightHaptic();
+    showToast('Message deleted');
   };
 
   const deliverMessage = async (threadId, tempId, text) => {
@@ -1070,6 +1177,15 @@ export default function ChatScreen({
                     isFlying ? 'is-flying' : ''
                   } ${isIncomingAnim ? 'is-incoming' : ''}`}
                   onClick={msg.failed ? () => handleRetryMessage(msg) : undefined}
+                  onTouchStart={(e) => startBubbleLongPress(msg, e)}
+                  onTouchMove={cancelBubbleLongPressOnMove}
+                  onTouchEnd={cancelBubbleLongPress}
+                  onTouchCancel={cancelBubbleLongPress}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    triggerLightHaptic();
+                    setSelectedMessage(msg);
+                  }}
                 >
                   {sharedOver ? (
                     <button
@@ -1185,6 +1301,122 @@ export default function ChatScreen({
         {notice && (
           <div className="feed-toast" role="status">
             {notice}
+          </div>
+        )}
+
+        {selectedMessage && (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 80,
+              background: 'rgba(2, 6, 23, 0.72)',
+              backdropFilter: 'blur(6px)',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'center',
+              padding: '16px 14px max(env(safe-area-inset-bottom, 0px), 20px)',
+            }}
+            onClick={() => !deletingMsgId && setSelectedMessage(null)}
+            role="presentation"
+          >
+            <div
+              style={{
+                width: '100%',
+                maxWidth: 420,
+                background: '#0f172a',
+                border: '1px solid rgba(148, 163, 184, 0.22)',
+                borderRadius: 20,
+                padding: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                boxShadow: '0 20px 44px rgba(0, 0, 0, 0.65)',
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: 'rgba(226, 232, 240, 0.75)',
+                  padding: '6px 10px 8px',
+                  borderBottom: '1px solid rgba(148, 163, 184, 0.14)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {selectedMessage.text}
+              </div>
+
+              <button
+                type="button"
+                style={{
+                  width: '100%',
+                  height: 44,
+                  borderRadius: 12,
+                  border: '1px solid rgba(148, 163, 184, 0.2)',
+                  background: 'rgba(30, 41, 59, 0.85)',
+                  color: '#f8fafc',
+                  fontSize: 14,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(selectedMessage.text || '');
+                    showToast('Copied');
+                  } catch {
+                    showToast('Could not copy');
+                  }
+                  setSelectedMessage(null);
+                }}
+              >
+                Copy Message
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(deletingMsgId)}
+                style={{
+                  width: '100%',
+                  height: 44,
+                  borderRadius: 12,
+                  border: '1px solid rgba(239, 68, 68, 0.45)',
+                  background: 'rgba(220, 38, 38, 0.18)',
+                  color: '#fca5a5',
+                  fontSize: 14,
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+                onClick={() => handleDeleteMessage(selectedMessage)}
+              >
+                {deletingMsgId
+                  ? 'Deleting...'
+                  : selectedMessage.from === 'me' && !selectedMessage.failed
+                    ? 'Delete Message'
+                    : 'Delete from Chat'}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(deletingMsgId)}
+                style={{
+                  width: '100%',
+                  height: 42,
+                  borderRadius: 12,
+                  border: 'none',
+                  background: 'rgba(15, 23, 42, 0.9)',
+                  color: '#94a3b8',
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                onClick={() => setSelectedMessage(null)}
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
       </section>

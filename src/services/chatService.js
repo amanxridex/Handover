@@ -494,3 +494,53 @@ export async function sendDirectMessage(recipientId, text) {
     return { ok: false, error: err?.message || 'Network error. Tap to retry.' };
   }
 }
+
+export async function deleteDirectMessage(peerId, messageId) {
+  const token = getStoredSessionToken();
+  const cleanMsgId = String(messageId || '').trim();
+  if (!token || !isUuid(cleanMsgId)) {
+    return { ok: false, error: 'Invalid message.' };
+  }
+
+  const actor = getStoredOnboardingState();
+  const senderId = actor?.id || actor?.profileId || '';
+
+  try {
+    const res = await fetch(resolveAwsEndpointUrl('/api/chat'), {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-session-token': token,
+      },
+      body: JSON.stringify({ messageId: cleanMsgId, peerId }),
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload?.ok) {
+      return {
+        ok: false,
+        error: payload?.error || 'Could not delete message.',
+      };
+    }
+
+    const existingCached = getCachedValue(`chat:thread:${peerId}`);
+    if (existingCached && Array.isArray(existingCached.messages)) {
+      setCachedValue(`chat:thread:${peerId}`, {
+        ...existingCached,
+        messages: existingCached.messages.filter((m) => m.id !== cleanMsgId),
+      });
+    }
+    if (senderId && isUuid(peerId)) {
+      invalidateServerRedisTags([`chat:${senderId}:${peerId}`]);
+      const chatTopic = canonicalChatTopic(senderId, peerId);
+      const delPayload = { messageId: cleanMsgId, senderId, peerId };
+      broadcastRealtimeEvent(`dm:${peerId}`, 'delete_dm', delPayload);
+      if (chatTopic) {
+        broadcastRealtimeEvent(chatTopic, 'delete_dm', delPayload);
+      }
+    }
+
+    return { ok: true, deletedId: cleanMsgId };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Could not delete message.' };
+  }
+}

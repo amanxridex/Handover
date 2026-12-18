@@ -100,6 +100,50 @@ export default async function handler(req, res) {
     });
   }
 
+  if (req.method === 'DELETE') {
+    const body = typeof req.body === 'object' && req.body ? req.body : {};
+    const messageId = String(body.messageId || req.query?.messageId || '').trim();
+    if (!UUID_RE.test(messageId)) {
+      return res.status(400).json({ ok: false, error: 'INVALID_MESSAGE_ID' });
+    }
+
+    const { data: msgRow, error: fetchErr } = await supabase
+      .from('direct_messages')
+      .select('id, sender_id, recipient_id')
+      .eq('id', messageId)
+      .maybeSingle();
+
+    if (fetchErr || !msgRow) {
+      return res.status(404).json({ ok: false, error: 'MESSAGE_NOT_FOUND' });
+    }
+
+    if (String(msgRow.sender_id) !== String(actor.id)) {
+      return res.status(403).json({ ok: false, error: 'ONLY_SENDER_CAN_DELETE' });
+    }
+
+    const { error: delErr } = await supabase
+      .from('direct_messages')
+      .delete()
+      .eq('id', messageId)
+      .eq('sender_id', actor.id);
+
+    if (delErr) {
+      return res.status(400).json({ ok: false, error: delErr.message || 'DELETE_FAILED' });
+    }
+
+    const peerId = String(msgRow.recipient_id || '').trim();
+    await redisDeleteKeys(
+      `handover:dm:threads:v1:${actor.id}`,
+      ...(peerId ? [`handover:dm:threads:v1:${peerId}`, getThreadPairKey(actor.id, peerId)] : [])
+    );
+
+    return res.status(200).json({
+      ok: true,
+      deletedId: messageId,
+      recipientId: peerId,
+    });
+  }
+
   if (req.method !== 'GET') {
     return res.status(405).json({ ok: false, error: 'METHOD_NOT_ALLOWED' });
   }
