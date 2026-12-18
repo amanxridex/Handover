@@ -286,7 +286,7 @@ export default function ProfileScreen({
     ? String(
         resolvedPublicUser?.equippedTickId ||
           profileUser?.equippedTickId ||
-          profileOverview?.equippedTickId ||
+          overview?.equippedTickId ||
           ''
       )
     : myEquippedTickId;
