@@ -109,6 +109,7 @@ declare
   v_clean_code text := upper(trim(coalesce(p_invite_code, '')));
   v_referrer public.profiles%rowtype;
   v_click_id uuid;
+  v_click_referrer_id uuid;
   v_source text := 'link';
   v_invite_number integer := 1;
   v_reward integer := 5000;
@@ -144,17 +145,19 @@ begin
 
   -- Deferred APK Attribution: match recent click from same IP hash within 24h
   if v_referrer.id is null and nullif(trim(coalesce(p_ip_hash, '')), '') is not null then
-    select rc.id, rc.invite_code, p.*
-    into v_click_id, v_clean_code, v_referrer
+    select rc.id, rc.invite_code, rc.referrer_id
+    into v_click_id, v_clean_code, v_click_referrer_id
     from public.referral_clicks rc
-    join public.profiles p on p.id = rc.referrer_id
     where rc.ip_hash = trim(p_ip_hash)
       and rc.matched_user_id is null
       and rc.created_at >= now() - interval '24 hours'
     order by rc.created_at desc
     limit 1;
-    if v_referrer.id is not null then
-      v_source := 'deferred_apk';
+    if v_click_referrer_id is not null then
+      select * into v_referrer from public.profiles where id = v_click_referrer_id;
+      if v_referrer.id is not null then
+        v_source := 'deferred_apk';
+      end if;
     end if;
   end if;
 
