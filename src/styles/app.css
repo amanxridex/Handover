@@ -19648,6 +19648,9 @@ button,
   font-size: 12px;
   font-weight: 700;
   color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cr-yt-docked-stage {
@@ -19714,10 +19717,6 @@ button,
   align-items: center;
   justify-content: center;
   cursor: pointer;
-}
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .cr-yt-sync-btn {
