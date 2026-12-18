@@ -5,61 +5,30 @@ import { formatDiamondCount } from '../data/roomStickers';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
 import { CloseXIcon } from './Icons';
 
-export function InviteGiftEmblemSvg() {
+function MiniGemIcon({ size = 14 }) {
   return (
-    <svg
-      className="invite-emblem-svg"
-      viewBox="0 0 180 124"
-      fill="none"
-      aria-hidden="true"
-    >
-      <defs>
-        <radialGradient id="invEmblemGlow" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#fb7185" stopOpacity="0.48" />
-          <stop offset="55%" stopColor="#f59e0b" stopOpacity="0.2" />
-          <stop offset="100%" stopColor="#0f172a" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id="invBoxBody" x1="60" y1="54" x2="120" y2="108" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#f43f5e" />
-          <stop offset="100%" stopColor="#9f1239" />
-        </linearGradient>
-        <linearGradient id="invBoxLid" x1="54" y1="36" x2="126" y2="58" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#fde047" />
-          <stop offset="100%" stopColor="#f59e0b" />
-        </linearGradient>
-      </defs>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <polygon points="12,2 21,9 12,22 3,9" fill="#38bdf8" stroke="#bae6fd" strokeWidth="1.5" />
+      <line x1="3" y1="9" x2="21" y2="9" stroke="#e0f2fe" strokeWidth="1.2" opacity="0.8" />
+    </svg>
+  );
+}
 
-      <circle cx="90" cy="64" r="56" fill="url(#invEmblemGlow)" className="inv-svg-pulse" />
-
-      {/* Left & Right Golden Laurel Leaves */}
-      <g fill="#facc15" opacity="0.88">
-        <ellipse cx="40" cy="78" rx="6" ry="3" transform="rotate(-35 40 78)" />
-        <ellipse cx="33" cy="64" rx="6.5" ry="3" transform="rotate(-15 33 64)" />
-        <ellipse cx="36" cy="50" rx="6" ry="3" transform="rotate(15 36 50)" />
-        <ellipse cx="46" cy="38" rx="5.5" ry="2.8" transform="rotate(35 46 38)" />
-
-        <ellipse cx="140" cy="78" rx="6" ry="3" transform="rotate(35 140 78)" />
-        <ellipse cx="147" cy="64" rx="6.5" ry="3" transform="rotate(15 147 64)" />
-        <ellipse cx="144" cy="50" rx="6" ry="3" transform="rotate(-15 144 50)" />
-        <ellipse cx="134" cy="38" rx="5.5" ry="2.8" transform="rotate(-35 134 38)" />
-      </g>
-
-      {/* Floating Gift Box */}
-      <g className="inv-svg-center-gem">
-        <rect x="64" y="54" width="52" height="44" rx="10" fill="url(#invBoxBody)" stroke="#fda4af" strokeWidth="1.5" />
-        <rect x="85" y="54" width="10" height="44" fill="#fde047" opacity="0.92" />
-        <g transform="rotate(-8 90 48)">
-          <rect x="59" y="39" width="62" height="15" rx="6" fill="url(#invBoxLid)" stroke="#fef08a" strokeWidth="1.2" />
-          <path d="M90 39 C81 24 68 28 74 39 Z" fill="#fef08a" />
-          <path d="M90 39 C99 24 112 28 106 39 Z" fill="#fde047" />
-        </g>
-        {/* Diamond emerging from top */}
-        <polygon points="90,14 102,25 90,38 78,25" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="1.4" />
-      </g>
-
-      {/* Twinkling stars */}
-      <path d="M52 24 L53.5 28 L57.5 29.5 L53.5 31 L52 35 L50.5 31 L46.5 29.5 L50.5 28 Z" fill="#fde047" className="inv-svg-star" />
-      <path d="M128 22 L129.5 26 L133.5 27.5 L129.5 29 L128 33 L126.5 29 L122.5 27.5 L126.5 26 Z" fill="#7dd3fc" className="inv-svg-star" style={{ animationDelay: '0.7s' }} />
+function MiniLinkIcon({ size = 13 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"
+        stroke="#93c5fd"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+        stroke="#93c5fd"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -185,11 +154,11 @@ export default function InviteUsersScreen({ currentUser, onBack }) {
 
         <div className="inv2-top-pills">
           <div className="inv2-top-pill" title="Your Diamond Balance">
-            <span>💎</span>
+            <MiniGemIcon size={14} />
             <strong>{formatDiamondCount(myDiamonds)}</strong>
           </div>
           <div className="inv2-top-pill" title="Code">
-            <span>🔗</span>
+            <MiniLinkIcon size={13} />
             <strong>{inviteCode}</strong>
           </div>
         </div>
@@ -198,13 +167,19 @@ export default function InviteUsersScreen({ currentUser, onBack }) {
       <div className="inv2-scroll">
         {/* Hero Card (Reference 1 + 2 style) */}
         <div className="inv2-hero-card">
-          <InviteGiftEmblemSvg />
+          <div className="inv2-hero-gift-wrap">
+            <img
+              src="/invite-gift-hero.webp"
+              alt="Invite & Earn Luxury Gift"
+              className="inv2-hero-gift-img"
+            />
+          </div>
           <h1 className="inv2-hero-title">
-            Invite friends and earn <span>+5,000 💎</span> more each!
+            Invite friends and earn <span>+5,000</span> more each!
           </h1>
           <p className="inv2-hero-sub">
-            Invite #1 pays <strong>5,000 💎</strong>, #2 pays <strong>10,000 💎</strong>, #3 pays{' '}
-            <strong>15,000 💎</strong> — scaling up to <strong>100 friends</strong>!
+            Invite #1 pays <strong>5,000</strong>, #2 pays <strong>10,000</strong>, #3 pays{' '}
+            <strong>15,000</strong> — scaling up to <strong>100 friends</strong>!
           </p>
 
           <div className="inv2-stats-row">
@@ -213,7 +188,10 @@ export default function InviteUsersScreen({ currentUser, onBack }) {
               <span>Invited</span>
             </div>
             <div className="inv2-stat-tile">
-              <strong>💎 {formatDiamondCount(totalEarned)}</strong>
+              <strong style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                <MiniGemIcon size={16} />
+                {formatDiamondCount(totalEarned)}
+              </strong>
               <span>Earned</span>
             </div>
           </div>
@@ -341,7 +319,10 @@ export default function InviteUsersScreen({ currentUser, onBack }) {
                     </div>
 
                     <div className={`inv2-reward-pill${u ? ' is-claimed' : ''}`}>
-                      {u ? `✓ +${formatDiamondCount(row.diamonds)} 💎` : `+${formatDiamondCount(row.diamonds)} 💎`}
+                      <MiniGemIcon size={12} />
+                      <span>
+                        {u ? `✓ +${formatDiamondCount(row.diamonds)}` : `+${formatDiamondCount(row.diamonds)}`}
+                      </span>
                     </div>
                   </div>
                 );
