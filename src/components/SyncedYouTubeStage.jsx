@@ -117,6 +117,7 @@ export default function SyncedYouTubeStage({
           playsinline: 1,
           rel: 0,
           modestbranding: 1,
+          origin: typeof window !== 'undefined' ? window.location.origin : undefined,
           controls: isModRef.current ? 1 : 0,
           disablekb: isModRef.current ? 0 : 1,
           start: startSec,
@@ -129,27 +130,43 @@ export default function SyncedYouTubeStage({
             if (targetSec > 1) {
               e.target.seekTo(targetSec, true);
             }
+            try {
+              e.target.unMute?.();
+              e.target.setVolume?.(100);
+            } catch {
+              // Ignore
+            }
             if (videoRef.current.isPlaying === false) {
               e.target.pauseVideo();
               setLocalPlaying(false);
             } else {
               e.target.playVideo();
               setLocalPlaying(true);
-              // Check if autoplay was blocked on mobile WebView
+              setMutedForAutoplay(false);
+              // Only fall back to muted autoplay if truly blocked after 2.2s
               setTimeout(() => {
                 if (cancelled) return;
                 const st = e.target.getPlayerState?.();
-                if (st !== window.YT?.PlayerState?.PLAYING && st !== window.YT?.PlayerState?.BUFFERING) {
+                const isActuallyPlayingOrLoading =
+                  st === window.YT?.PlayerState?.PLAYING ||
+                  st === window.YT?.PlayerState?.BUFFERING;
+                if (!isActuallyPlayingOrLoading) {
                   e.target.mute?.();
                   e.target.playVideo?.();
                   setMutedForAutoplay(true);
+                } else {
+                  setMutedForAutoplay(Boolean(e.target.isMuted?.()));
                 }
-              }, 700);
+              }, 2200);
             }
           },
           onStateChange: (e) => {
-            if (cancelled || !isModRef.current) return;
+            if (cancelled) return;
             const st = e.data;
+            if (st === window.YT?.PlayerState?.PLAYING) {
+              setMutedForAutoplay(Boolean(e.target.isMuted?.()));
+            }
+            if (!isModRef.current) return;
             if (st === window.YT?.PlayerState?.PLAYING) {
               emitModState(true);
             } else if (st === window.YT?.PlayerState?.PAUSED) {
@@ -312,6 +329,35 @@ export default function SyncedYouTubeStage({
               background: 'transparent',
             }}
           />
+        )}
+        {mutedForAutoplay && (
+          <button
+            type="button"
+            onClick={() => {
+              playerRef.current?.unMute?.();
+              playerRef.current?.setVolume?.(100);
+              playerRef.current?.playVideo?.();
+              setMutedForAutoplay(false);
+            }}
+            style={{
+              position: 'absolute',
+              left: '50%',
+              bottom: 12,
+              transform: 'translateX(-50%)',
+              zIndex: 8,
+              border: '1px solid rgba(255, 255, 255, 0.35)',
+              background: 'rgba(15, 23, 42, 0.92)',
+              color: '#ffffff',
+              borderRadius: 9999,
+              padding: '7px 14px',
+              fontSize: 12,
+              fontWeight: 800,
+              cursor: 'pointer',
+              boxShadow: '0 6px 18px rgba(0, 0, 0, 0.5)',
+            }}
+          >
+            🔊 Tap to Enable Sound
+          </button>
         )}
       </div>
 
