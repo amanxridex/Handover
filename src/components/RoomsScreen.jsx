@@ -205,6 +205,7 @@ export default function RoomsScreen({
   const [ytLoading, setYtLoading] = useState(false);
   const [ytActiveVideo, setYtActiveVideo] = useState(null);
   const [ytDismissedId, setYtDismissedId] = useState('');
+  const ytRoomContextRef = useRef({ isMod: false, roomId: '' });
   const ytSyncedVideo = persistentSession?.roomYouTube || null;
 
   useEffect(() => {
@@ -222,8 +223,9 @@ export default function RoomsScreen({
       if (!videoObj?.videoId) return;
       setYtActiveVideo(videoObj);
       setYtDismissedId('');
-      if (isMod && room?.id) {
-        broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+      const { isMod: canBroadcastYt, roomId: activeYtRoomId } = ytRoomContextRef.current;
+      if (canBroadcastYt && activeYtRoomId) {
+        broadcastRealtimeEvent(roomChannelName(activeYtRoomId), 'room_sync', {
           type: 'room_youtube',
           videoId: videoObj.videoId,
           title: videoObj.title || 'YouTube',
@@ -232,15 +234,16 @@ export default function RoomsScreen({
         setYtOpen(false);
       }
     },
-    [isMod, room?.id, currentUser?.username]
+    [currentUser?.username]
   );
 
   const closeRoomYouTube = useCallback(() => {
     triggerLightHaptic();
-    if (isMod && room?.id) {
+    const { isMod: canBroadcastYt, roomId: activeYtRoomId } = ytRoomContextRef.current;
+    if (canBroadcastYt && activeYtRoomId) {
       setYtActiveVideo(null);
       setYtDismissedId('');
-      broadcastRealtimeEvent(roomChannelName(room.id), 'room_sync', {
+      broadcastRealtimeEvent(roomChannelName(activeYtRoomId), 'room_sync', {
         type: 'room_youtube',
         videoId: '',
         title: '',
@@ -248,7 +251,7 @@ export default function RoomsScreen({
     } else if (ytActiveVideo?.videoId) {
       setYtDismissedId(ytActiveVideo.videoId);
     }
-  }, [isMod, room?.id, ytActiveVideo?.videoId]);
+  }, [ytActiveVideo?.videoId]);
 
   const runYouTubeSearch = useCallback(async (queryText) => {
     const clean = String(queryText || '').trim() || 'trending music india';
@@ -1096,6 +1099,7 @@ export default function RoomsScreen({
     const room = liveState.room;
     const myRole = liveState.my_role || 'listener';
     const isMod = myRole === 'host' || myRole === 'admin';
+    ytRoomContextRef.current = { isMod, roomId: room.id };
     const isStage = myRole === 'host' || myRole === 'admin' || myRole === 'speaker';
     const participants = liveState.participants || [];
     const stageUsers = participants.filter((p) => p.role !== 'listener');
