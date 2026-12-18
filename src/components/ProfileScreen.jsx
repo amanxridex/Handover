@@ -76,6 +76,7 @@ export default function ProfileScreen({
   onOpenSettings,
   onOpenDailyDiamonds,
   onOpenDiamondShop,
+  onOpenInviteUsers,
   tabs,
   activeTab,
   onSelectTab,
@@ -786,6 +787,21 @@ export default function ProfileScreen({
           </button>
         ) : (
           <div className="profile-top-right-actions">
+            {onOpenInviteUsers && (
+              <button
+                type="button"
+                className="profile-invite-top-btn"
+                onClick={() => {
+                  triggerLightHaptic();
+                  onOpenInviteUsers();
+                }}
+                aria-label="Invite friends"
+                title="Invite Friends & Earn 💎"
+              >
+                <span>🎁</span>
+                <span>Invite</span>
+              </button>
+            )}
             {onOpenDiamondShop && (
               <button
                 type="button"

@@ -39,6 +39,8 @@ import ProfileSetupScreen from './components/ProfileSetupScreen';
 import RoleOnboardingFlow from './components/RoleOnboardingFlow';
 import DailyDiamondsScreen from './components/DailyDiamondsScreen';
 import DiamondShopScreen from './components/DiamondShopScreen';
+import InviteUsersScreen from './components/InviteUsersScreen';
+import { getAwsApiOrigin } from './lib/supabase';
 import RoomsScreen from './components/RoomsScreen';
 import SettingsScreen from './components/SettingsScreen';
 import SignInScreen from './components/SignInScreen';
@@ -60,6 +62,7 @@ import {
   syncProfileFromSupabase,
   toggleFollowProfile,
   updateCachedDiamondBalance,
+  getStoredSessionToken,
 } from './services/profileService';
 import {
   fetchMyNotifications,
@@ -168,6 +171,7 @@ function routeForSnapshot(snap) {
     return snap.brandDealsOpen ? '/deals' : '/rooms';
   }
   if (snap.activeTab === 'profile') {
+    if (snap.inviteUsersOpen) return '/invite';
     if (snap.diamondShopOpen) return '/shop';
     if (snap.dailyDiamondsOpen) return '/diamonds';
     return snap.settingsOpen ? '/settings' : '/profile';
@@ -195,10 +199,31 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     settingsOpen: false,
     dailyDiamondsOpen: false,
     diamondShopOpen: false,
+    inviteUsersOpen: false,
     focusedOverId: '',
   };
   const urlParams =
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  if (typeof window !== 'undefined') {
+    try {
+      const refParam =
+        urlParams?.get('ref') || (path.startsWith('/invite/') ? path.slice(8).split('/')[0] : '');
+      const cleanRef = String(refParam || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .toUpperCase();
+      if (cleanRef) {
+        window.localStorage.setItem('handover_invite_ref', cleanRef);
+        fetch(`${getAwsApiOrigin()}/api/referrals/track-click`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ inviteCode: cleanRef }),
+        }).catch(() => {});
+      }
+    } catch {
+      // Ignore referral capture error
+    }
+  }
   const queryOverId = String(urlParams?.get('over') || '').trim();
   if (alreadyOnboarded && queryOverId) {
     return { ...base, flowStep: 'main', activeTab: 'overs', focusedOverId: queryOverId };
@@ -283,6 +308,9 @@ function snapshotFromPathname(pathname, alreadyOnboarded) {
     };
   }
   if (path === '/search' || path === '/rooms') return { ...base, flowStep: 'main', activeTab: 'search' };
+  if (path === '/invite') {
+    return { ...base, flowStep: 'main', activeTab: 'profile', inviteUsersOpen: true };
+  }
   if (path === '/shop') {
     return { ...base, flowStep: 'main', activeTab: 'profile', diamondShopOpen: true };
   }
@@ -338,6 +366,9 @@ export default function App() {
   );
   const [diamondShopOpen, setDiamondShopOpen] = useState(
     Boolean(initialRouteSnap.diamondShopOpen)
+  );
+  const [inviteUsersOpen, setInviteUsersOpen] = useState(
+    Boolean(initialRouteSnap.inviteUsersOpen)
   );
   const [stripeReturn, setStripeReturn] = useState(() =>
     captureStripeReturnFromUrl()
@@ -455,6 +486,7 @@ export default function App() {
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
     setDiamondShopOpen(false);
+    setInviteUsersOpen(false);
     setBrandDealsOpen(false);
     setSelectedDealId(null);
     setViewedUsername(null);
@@ -1149,6 +1181,7 @@ export default function App() {
       settingsOpen,
       dailyDiamondsOpen,
       diamondShopOpen,
+      inviteUsersOpen,
     }),
     [
       flowStep,
@@ -1168,6 +1201,7 @@ export default function App() {
       settingsOpen,
       dailyDiamondsOpen,
       diamondShopOpen,
+      inviteUsersOpen,
     ]
   );
 
@@ -1293,6 +1327,7 @@ export default function App() {
         setSettingsOpen(Boolean(target.settingsOpen));
         setDailyDiamondsOpen(Boolean(target.dailyDiamondsOpen));
         setDiamondShopOpen(Boolean(target.diamondShopOpen));
+        setInviteUsersOpen(Boolean(target.inviteUsersOpen));
         return;
       }
 
@@ -1324,6 +1359,7 @@ export default function App() {
         settingsOpen,
         dailyDiamondsOpen,
         diamondShopOpen,
+        inviteUsersOpen,
       };
       window.history.pushState(
         { handoverNav: fallbackSnap },
@@ -1352,6 +1388,7 @@ export default function App() {
     settingsOpen,
     dailyDiamondsOpen,
     diamondShopOpen,
+    inviteUsersOpen,
   ]);
 
   const activePromo = PROMO_BY_CATEGORY.All;
@@ -1405,7 +1442,8 @@ export default function App() {
           createPage ||
           settingsOpen ||
           dailyDiamondsOpen ||
-          diamondShopOpen
+          diamondShopOpen ||
+          inviteUsersOpen
       );
       const isAtRoot =
         (flowStep === 'main' && activeTab === 'home' && !hasOpenOverlayOrSubpage) ||
@@ -1441,6 +1479,7 @@ export default function App() {
       else if (foundersOpen) setFoundersOpen(false);
       else if (creatorsOpen) setCreatorsOpen(false);
       else if (createPage) setCreatePage(null);
+      else if (inviteUsersOpen) setInviteUsersOpen(false);
       else if (diamondShopOpen) setDiamondShopOpen(false);
       else if (dailyDiamondsOpen) setDailyDiamondsOpen(false);
       else if (settingsOpen) setSettingsOpen(false);
@@ -1611,6 +1650,7 @@ export default function App() {
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
     setDiamondShopOpen(false);
+    setInviteUsersOpen(false);
     setTransitionMode('push');
     setFlowStep('main');
   };
@@ -1677,6 +1717,29 @@ export default function App() {
 
     if (roleDetailsSnapshot) {
       setRoleDetails(roleDetailsSnapshot);
+    }
+    try {
+      const refToken = getStoredSessionToken();
+      const storedRef = window.localStorage.getItem('handover_invite_ref') || null;
+      if (refToken) {
+        fetch(`${getAwsApiOrigin()}/api/referrals/claim`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-session-token': refToken,
+          },
+          body: JSON.stringify({ inviteCode: storedRef }),
+        })
+          .then((r) => r.json().catch(() => null))
+          .then((res) => {
+            if (res?.ok && !res.already_claimed) {
+              window.localStorage.removeItem('handover_invite_ref');
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Non-fatal referral claim
     }
     setSetupData((prev) => ({ ...prev, password: '' }));
     enterSupportRoomRoot();
@@ -1753,6 +1816,7 @@ export default function App() {
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
     setDiamondShopOpen(false);
+    setInviteUsersOpen(false);
     setTransitionMode('push');
     setFlowStep('main');
   };
@@ -1835,6 +1899,7 @@ export default function App() {
     setSettingsOpen(false);
     setDailyDiamondsOpen(false);
     setDiamondShopOpen(false);
+    setInviteUsersOpen(false);
     const resetRoot = {
       flowStep: 'onboarding',
       roleSubStep: 'role',
@@ -2005,6 +2070,17 @@ export default function App() {
             onBackToSetup={goBackInHistory}
             onComplete={handleRoleComplete}
           />
+        ) : activeTab === 'profile' && inviteUsersOpen ? (
+          <InviteUsersScreen
+            currentUser={{
+              id: profileId,
+              name: selectedUser.name,
+              username: setupData.username,
+              avatar: setupData.avatar,
+              diamonds: myDiamonds,
+            }}
+            onBack={goBackInHistory}
+          />
         ) : activeTab === 'profile' && diamondShopOpen ? (
           <DiamondShopScreen
             currentUser={{
@@ -2102,7 +2178,15 @@ export default function App() {
               setTransitionMode('push');
               setSettingsOpen(false);
               setDailyDiamondsOpen(false);
+              setInviteUsersOpen(false);
               setDiamondShopOpen(true);
+            }}
+            onOpenInviteUsers={() => {
+              setTransitionMode('push');
+              setSettingsOpen(false);
+              setDailyDiamondsOpen(false);
+              setDiamondShopOpen(false);
+              setInviteUsersOpen(true);
             }}
             onOpenCreateDeal={() => {
               if (roleDetails?.role !== 'founder') return;

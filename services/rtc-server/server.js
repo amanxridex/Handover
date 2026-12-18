@@ -1041,6 +1041,270 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // Smart Invite Link Landing & Deferred APK Attribution (/r/CODE)
+  if (url.pathname.startsWith('/r/') && (req.method === 'GET' || req.method === 'HEAD')) {
+    const rawCode = decodeURIComponent(url.pathname.slice(3).split('/')[0] || '').trim();
+    const cleanCode = rawCode.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase();
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    const remoteIp = xff || req.socket?.remoteAddress || '0.0.0.0';
+    const ipHash = crypto.createHash('sha256').update(remoteIp).digest('hex');
+    const ua = String(req.headers['user-agent'] || '');
+    const uaFamily = /android/i.test(ua)
+      ? 'android'
+      : /iphone|ipad|ipod/i.test(ua)
+        ? 'ios'
+        : 'desktop';
+
+    let referrerName = 'a Handover creator';
+    if (pgPool && cleanCode) {
+      try {
+        const refRow = await pgPool.query(
+          `SELECT id, full_name, username, invite_code
+           FROM public.profiles
+           WHERE lower(invite_code) = lower($1) OR lower(username) = lower($1)
+           ORDER BY CASE WHEN lower(invite_code) = lower($1) THEN 0 ELSE 1 END
+           LIMIT 1`,
+          [cleanCode]
+        );
+        const rUser = refRow.rows?.[0] || null;
+        if (rUser) {
+          referrerName = rUser.full_name || `@${rUser.username}`;
+          await pgPool.query(
+            `INSERT INTO public.referral_clicks (invite_code, referrer_id, ip_hash, ua_family)
+             VALUES ($1, $2, $3, $4)`,
+            [rUser.invite_code || cleanCode, rUser.id, ipHash, uaFamily]
+          );
+        }
+      } catch {
+        // Non-fatal click log
+      }
+    }
+
+    const playstaxTarget = `https://playstax.xyz/?ref=${encodeURIComponent(cleanCode)}`;
+    const webAppTarget = `https://handover.playstax.xyz/?ref=${encodeURIComponent(cleanCode)}`;
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    res.end(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>You're Invited to Handover!</title>
+  <meta http-equiv="refresh" content="2;url=${playstaxTarget}" />
+  <style>
+    body{margin:0;min-height:100vh;background:#070b14;color:#f8fafc;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center}
+    .card{max-width:380px;width:100%;background:#111827;border:1px solid #2b364a;border-radius:22px;padding:28px 22px;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+    .pill{display:inline-block;padding:5px 12px;border-radius:999px;background:#1e3a8a;color:#93c5fd;font-size:12px;font-weight:800;letter-spacing:.04em}
+    h1{margin:14px 0 8px;font-size:22px}
+    p{margin:0 0 18px;color:#94a3b8;font-size:14px;line-height:1.45}
+    .btn{display:block;width:100%;box-sizing:border-box;padding:13px 16px;border-radius:12px;text-decoration:none;font-weight:800;font-size:14px;margin-bottom:10px}
+    .primary{background:linear-gradient(180deg,#3b82f6,#1d4ed8);color:#fff;border:1px solid rgba(255,255,255,.25)}
+    .secondary{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="pill">INVITE CODE · ${cleanCode || 'HANDOVER'}</span>
+    <h1>${referrerName.replace(/[<>&"]/g, '')} invited you to Handover</h1>
+    <p>Taking you to download the Handover APK from <strong>playstax.xyz</strong>. Your invite is tracked automatically when you sign up!</p>
+    <a class="btn primary" href="${playstaxTarget}">Download Handover APK</a>
+    <a class="btn secondary" href="${webAppTarget}">Open Web App Instead</a>
+  </div>
+  <script>setTimeout(function(){window.location.href=${JSON.stringify(playstaxTarget)};},1400);</script>
+</body>
+</html>`);
+    return;
+  }
+
+  if (url.pathname === '/api/referrals/track-click' && req.method === 'POST') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const body = await readJsonRequestBody(req, 8192);
+      const cleanCode = String(body?.inviteCode || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase();
+      if (!cleanCode) {
+        sendJson(res, 400, { ok: false, error: 'MISSING_CODE' });
+        return;
+      }
+      const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const remoteIp = xff || req.socket?.remoteAddress || '0.0.0.0';
+      const ipHash = crypto.createHash('sha256').update(remoteIp).digest('hex');
+      const ua = String(req.headers['user-agent'] || '');
+      const uaFamily = /android/i.test(ua) ? 'android' : /iphone|ipad|ipod/i.test(ua) ? 'ios' : 'desktop';
+
+      const refRow = await pgPool.query(
+        `SELECT id, invite_code FROM public.profiles
+         WHERE lower(invite_code) = lower($1) OR lower(username) = lower($1)
+         ORDER BY CASE WHEN lower(invite_code) = lower($1) THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [cleanCode]
+      );
+      if (refRow.rows?.[0]) {
+        await pgPool.query(
+          `INSERT INTO public.referral_clicks (invite_code, referrer_id, ip_hash, ua_family)
+           VALUES ($1, $2, $3, $4)`,
+          [refRow.rows[0].invite_code || cleanCode, refRow.rows[0].id, ipHash, uaFamily]
+        );
+      }
+      sendJson(res, 200, { ok: true });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'TRACK_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/referrals/me' && req.method === 'GET') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const token = String(req.headers['x-session-token'] || '').trim();
+      if (!token) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const authRes = await pgPool.query('SELECT public.verify_session_token($1) AS uid', [token]);
+      const userId = authRes.rows?.[0]?.uid;
+      if (!userId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const profRes = await pgPool.query(
+        `SELECT id, username, invite_code, coalesce(diamonds, 0)::int AS diamonds
+         FROM public.profiles WHERE id = $1 LIMIT 1`,
+        [userId]
+      );
+      const prof = profRes.rows?.[0];
+      if (!prof) {
+        sendJson(res, 404, { ok: false, error: 'PROFILE_NOT_FOUND' });
+        return;
+      }
+      let inviteCode = String(prof.invite_code || '').trim();
+      if (!inviteCode) {
+        inviteCode = (String(prof.username || 'HO').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10) || 'HO') +
+          String(prof.id).replace(/-/g, '').slice(0, 4).toUpperCase();
+        await pgPool.query(
+          `SELECT set_config('handover.trusted_rpc', '1', true); UPDATE public.profiles SET invite_code = $2 WHERE id = $1`,
+          [userId, inviteCode]
+        ).catch(() => {});
+      }
+
+      const listRes = await pgPool.query(
+        `SELECT r.id, r.invite_number, r.reward_diamonds, r.attribution_source, r.created_at,
+                p.id AS referred_id, p.username AS referred_username, p.full_name AS referred_full_name, p.avatar_url AS referred_avatar_url
+         FROM public.referrals r
+         JOIN public.profiles p ON p.id = r.referred_user_id
+         WHERE r.referrer_id = $1
+         ORDER BY r.invite_number DESC
+         LIMIT 50`,
+        [userId]
+      );
+      const referrals = listRes.rows || [];
+      const totalInvites = referrals.length;
+      const totalDiamondsEarned = referrals.reduce((sum, r) => sum + (Number(r.reward_diamonds) || 0), 0);
+      const nextRewardDiamonds = (totalInvites + 1) * 5000;
+
+      sendJson(res, 200, {
+        ok: true,
+        inviteCode,
+        inviteUrl: `https://handover.playstax.xyz/r/${inviteCode}`,
+        webUrl: `https://handover.playstax.xyz/?ref=${inviteCode}`,
+        totalInvites,
+        totalDiamondsEarned,
+        nextRewardDiamonds,
+        diamonds: Number(prof.diamonds) || 0,
+        referrals,
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'REFERRALS_LOAD_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/referrals/claim' && req.method === 'POST') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const token = String(req.headers['x-session-token'] || '').trim();
+      if (!token) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const authRes = await pgPool.query('SELECT public.verify_session_token($1) AS uid', [token]);
+      const userId = authRes.rows?.[0]?.uid;
+      if (!userId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const body = await readJsonRequestBody(req, 8192);
+      const inviteCode = String(body?.inviteCode || '').trim() || null;
+      const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+      const remoteIp = xff || req.socket?.remoteAddress || '0.0.0.0';
+      const ipHash = crypto.createHash('sha256').update(remoteIp).digest('hex');
+      const ua = String(req.headers['user-agent'] || '');
+      const uaFamily = /android/i.test(ua) ? 'android' : /iphone|ipad|ipod/i.test(ua) ? 'ios' : 'desktop';
+
+      const claimRes = await pgPool.query(
+        'SELECT public.claim_referral_reward($1::uuid, $2::text, $3::text, $4::text) AS res',
+        [userId, inviteCode, ipHash, uaFamily]
+      );
+      const result = claimRes.rows?.[0]?.res || { ok: false, error: 'CLAIM_FAILED' };
+
+      if (result.ok && !result.already_claimed && result.referrer_id) {
+        const refUserRes = await pgPool.query(
+          'SELECT username, full_name FROM public.profiles WHERE id = $1 LIMIT 1',
+          [userId]
+        );
+        const referredUser = refUserRes.rows?.[0];
+        const referredLabel = referredUser?.username ? `@${referredUser.username}` : (referredUser?.full_name || 'A friend');
+        const dmBody = `🎉 Handover X Rewards: ${referredLabel} joined Handover from your invite (Invite #${result.invite_number})! You earned +${Number(result.reward_diamonds || 5000).toLocaleString('en-US')} Diamonds!`;
+        try {
+          const dmRes = await pgPool.query(
+            'select public.send_reward_assistant_dm($1::uuid, $2::text) as res',
+            [result.referrer_id, dmBody]
+          );
+          const savedDm = dmRes.rows?.[0]?.res?.message;
+          if (savedDm) {
+            signaling?.publishEvent?.(`dm:${result.referrer_id}`, 'new_dm', {
+              id: savedDm.id,
+              senderId: savedDm.senderId,
+              recipientId: result.referrer_id,
+              body: savedDm.body,
+              createdAt: savedDm.createdAt,
+            });
+          }
+        } catch {
+          // Non-fatal
+        }
+
+        signaling?.publishEvent?.(`notif:${result.referrer_id}`, 'new_notification', {
+          type: 'diamond_topup',
+          userId: result.referrer_id,
+          diamonds: Number(result.referrer_diamonds) || 0,
+          added: Number(result.reward_diamonds) || 5000,
+          actorName: 'Invite Rewards',
+          ts: Date.now(),
+        });
+      }
+
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'CLAIM_FAILED' });
+    }
+    return;
+  }
+
   if (url.pathname === '/api/adminyash') {
     res.setHeader('Cache-Control', 'no-store');
     const adminSession = adminAuth.authenticateRequest(req);

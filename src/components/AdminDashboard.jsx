@@ -132,6 +132,7 @@ const ADMIN_TABS = [
   { id: 'overview', label: 'Overview' },
   { id: 'users', label: 'Users' },
   { id: 'economy', label: 'Economy & Store' },
+  { id: 'referrals', label: 'Invites & Referrals' },
   { id: 'rooms', label: 'Audio Rooms' },
   { id: 'calls', label: 'Voice Calls' },
   { id: 'content', label: 'Posts & Overs' },
@@ -940,6 +941,132 @@ export default function AdminDashboard() {
             </div>
           </section>
         )}
+
+        {data && activeTab === 'referrals' && (() => {
+          const refSum = data.referralsSummary || {};
+          const refRows = data.referrals || [];
+          const topRefs = data.topReferrers || [];
+          const convPct =
+            refSum.totalClicks > 0
+              ? Math.min(100, Math.round((refSum.totalInvites / refSum.totalClicks) * 1000) / 10)
+              : 0;
+          return (
+            <section className="adminy-section">
+              <div className="adminy-hero-grid" style={{ marginBottom: 16 }}>
+                <div className="adminy-hero-card">
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Total Successful Invites</span>
+                    <span className="adminy-pill is-live">{fmtInt(refSum.deferredApkInvites)} Deferred APK</span>
+                  </div>
+                  <div className="adminy-big-val" style={{ color: '#4ade80' }}>
+                    {fmtInt(refSum.totalInvites)}
+                  </div>
+                  <div className="adminy-meta-row">
+                    <span>Clicks: <strong>{fmtInt(refSum.totalClicks)}</strong></span>
+                    <span>Conv: <strong>{convPct}%</strong></span>
+                  </div>
+                </div>
+                <div className="adminy-hero-card">
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Referral Diamonds Credited</span>
+                    <span className="adminy-pill is-info">5K · 10K · 15K+</span>
+                  </div>
+                  <div className="adminy-big-val" style={{ color: '#38bdf8' }}>
+                    💎 {fmtInt(refSum.totalRewardDiamonds)}
+                  </div>
+                  <div className="adminy-meta-row">
+                    <span>Top Inviters: <strong>{fmtInt(topRefs.length)}</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              {topRefs.length > 0 && (
+                <div className="adminy-card" style={{ marginBottom: 16 }}>
+                  <div className="adminy-card-head">
+                    <span className="adminy-label">Top Inviters Leaderboard</span>
+                  </div>
+                  <div className="adminy-table-wrap">
+                    <table className="adminy-table">
+                      <thead>
+                        <tr>
+                          <th>Inviter</th>
+                          <th>Code</th>
+                          <th>Invites</th>
+                          <th>Diamonds Earned</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {topRefs.map((tr) => (
+                          <tr key={tr.id}>
+                            <td>
+                              <strong style={{ color: '#fff' }}>{tr.full_name || tr.username}</strong>{' '}
+                              <span style={{ color: '#94a3b8' }}>@{tr.username}</span>
+                            </td>
+                            <td><span className="adminy-pill is-info">{tr.invite_code}</span></td>
+                            <td><strong>{fmtInt(tr.invites_count)}</strong></td>
+                            <td style={{ color: '#38bdf8', fontWeight: 700 }}>💎 {fmtInt(tr.diamonds_earned)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="adminy-card">
+                <div className="adminy-card-head">
+                  <span className="adminy-label">Who Invited Whom ({refRows.length})</span>
+                </div>
+                <div className="adminy-table-wrap">
+                  <table className="adminy-table">
+                    <thead>
+                      <tr>
+                        <th>Referrer (Inviter)</th>
+                        <th>Invited User</th>
+                        <th>Invite #</th>
+                        <th>Source</th>
+                        <th>Reward</th>
+                        <th>Date</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {refRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} style={{ textAlign: 'center', color: '#94a3b8', padding: 20 }}>
+                            No completed referrals yet. Share an invite link from Profile to test!
+                          </td>
+                        </tr>
+                      ) : (
+                        refRows.map((r) => (
+                          <tr key={r.id}>
+                            <td>
+                              <strong style={{ color: '#fff' }}>{r.referrer_full_name || r.referrer_username}</strong>{' '}
+                              <span style={{ color: '#94a3b8' }}>@{r.referrer_username}</span>
+                            </td>
+                            <td>
+                              <strong style={{ color: '#e2e8f0' }}>{r.referred_full_name || r.referred_username}</strong>{' '}
+                              <span style={{ color: '#94a3b8' }}>@{r.referred_username}</span>
+                            </td>
+                            <td><span className="adminy-pill is-live">#{r.invite_number}</span></td>
+                            <td>
+                              <span className={`adminy-pill ${r.attribution_source === 'deferred_apk' ? 'is-info' : 'is-warn'}`}>
+                                {r.attribution_source === 'deferred_apk' ? 'Deferred APK' : 'Direct Link'}
+                              </span>
+                            </td>
+                            <td style={{ color: '#4ade80', fontWeight: 700 }}>
+                              +{fmtInt(r.reward_diamonds)} 💎
+                            </td>
+                            <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(r.created_at)}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          );
+        })()}
 
         {data && activeTab === 'economy' && (() => {
           const eco = data.economySummary || {};

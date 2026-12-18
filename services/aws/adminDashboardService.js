@@ -45,6 +45,9 @@ export async function fetchAdminDashboardData({
     giftCatalogRes,
     frameCatalogRes,
     packCatalogRes,
+    referralSummaryRes,
+    referralsListRes,
+    topReferrersRes,
   ] = await Promise.all([
     pgPool.query(`
       SELECT
@@ -457,6 +460,47 @@ export async function fetchAdminDashboardData({
     pgPool.query(`SELECT * FROM public.room_gift_catalog ORDER BY sort_order ASC, id ASC`).catch(() => ({ rows: [] })),
     pgPool.query(`SELECT * FROM public.avatar_frame_catalog ORDER BY sort_order ASC, id ASC`).catch(() => ({ rows: [] })),
     pgPool.query(`SELECT * FROM public.diamond_topup_pack_catalog ORDER BY sort_order ASC, id ASC`).catch(() => ({ rows: [] })),
+    pgPool.query(`
+      SELECT
+        (SELECT count(*) FROM public.referrals)::int AS total_invites,
+        (SELECT coalesce(sum(reward_diamonds), 0) FROM public.referrals)::bigint AS total_reward_diamonds,
+        (SELECT count(*) FROM public.referral_clicks)::int AS total_clicks,
+        (SELECT count(*) FROM public.referrals WHERE attribution_source = 'deferred_apk')::int AS deferred_apk_invites
+    `).catch(() => ({ rows: [{}] })),
+    pgPool.query(`
+      SELECT
+        r.id,
+        r.invite_code,
+        r.attribution_source,
+        r.invite_number,
+        r.reward_diamonds,
+        r.created_at,
+        ref_p.id AS referrer_id,
+        ref_p.username AS referrer_username,
+        ref_p.full_name AS referrer_full_name,
+        new_p.id AS referred_id,
+        new_p.username AS referred_username,
+        new_p.full_name AS referred_full_name
+      FROM public.referrals r
+      JOIN public.profiles ref_p ON ref_p.id = r.referrer_id
+      JOIN public.profiles new_p ON new_p.id = r.referred_user_id
+      ORDER BY r.created_at DESC
+      LIMIT 150
+    `).catch(() => ({ rows: [] })),
+    pgPool.query(`
+      SELECT
+        p.id,
+        p.username,
+        p.full_name,
+        p.invite_code,
+        count(*)::int AS invites_count,
+        coalesce(sum(r.reward_diamonds), 0)::bigint AS diamonds_earned
+      FROM public.referrals r
+      JOIN public.profiles p ON p.id = r.referrer_id
+      GROUP BY p.id, p.username, p.full_name, p.invite_code
+      ORDER BY invites_count DESC, diamonds_earned DESC
+      LIMIT 20
+    `).catch(() => ({ rows: [] })),
   ]);
 
   const eco = ecoSummaryRes.rows[0] || {};
@@ -586,6 +630,14 @@ export async function fetchAdminDashboardData({
       frames: frameCatalogRes.rows,
       topupPacks: packCatalogRes.rows,
     },
+    referralsSummary: {
+      totalInvites: num(referralSummaryRes?.rows?.[0]?.total_invites),
+      totalRewardDiamonds: num(referralSummaryRes?.rows?.[0]?.total_reward_diamonds),
+      totalClicks: num(referralSummaryRes?.rows?.[0]?.total_clicks),
+      deferredApkInvites: num(referralSummaryRes?.rows?.[0]?.deferred_apk_invites),
+    },
+    referrals: referralsListRes?.rows || [],
+    topReferrers: topReferrersRes?.rows || [],
     infra: {
       postgresVersion: db.pg_version || '',
       dbSizeBytes: num(db.db_size_bytes),
