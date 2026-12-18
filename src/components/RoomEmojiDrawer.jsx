@@ -185,51 +185,57 @@ export default function RoomEmojiDrawer({
           className="cr-emoji-search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search emojis (e.g. fire, heart, clap)..."
-          aria-label="Search emojis"
+          placeholder={
+            initialGroup === 'Stickers' || activeGroup === 'Stickers'
+              ? 'Search big full-screen gifts...'
+              : 'Search emojis (e.g. fire, heart, clap)...'
+          }
+          aria-label={initialGroup === 'Stickers' ? 'Search big gifts' : 'Search emojis'}
         />
 
-        <div className="cr-emoji-cats" role="tablist" aria-label="Emoji categories">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeGroup === 'Stickers'}
-            className={`cr-emoji-cat-pill ${activeGroup === 'Stickers' ? 'active' : ''}`}
-            onClick={() => {
-              triggerLightHaptic();
-              setActiveGroup('Stickers');
-            }}
-          >
-            Gifts
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeGroup === 'All'}
-            className={`cr-emoji-cat-pill ${activeGroup === 'All' ? 'active' : ''}`}
-            onClick={() => {
-              triggerLightHaptic();
-              setActiveGroup('All');
-            }}
-          >
-            All
-          </button>
-          {groups.map((g) => (
+        {initialGroup !== 'Stickers' && (
+          <div className="cr-emoji-cats" role="tablist" aria-label="Emoji categories">
             <button
-              key={g.name}
               type="button"
               role="tab"
-              aria-selected={activeGroup === g.name}
-              className={`cr-emoji-cat-pill ${activeGroup === g.name ? 'active' : ''}`}
+              aria-selected={activeGroup === 'Stickers'}
+              className={`cr-emoji-cat-pill ${activeGroup === 'Stickers' ? 'active' : ''}`}
               onClick={() => {
                 triggerLightHaptic();
-                setActiveGroup(g.name);
+                setActiveGroup('Stickers');
               }}
             >
-              {GROUP_SHORT_LABELS[g.name] || g.name}
+              Gifts
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeGroup === 'All'}
+              className={`cr-emoji-cat-pill ${activeGroup === 'All' ? 'active' : ''}`}
+              onClick={() => {
+                triggerLightHaptic();
+                setActiveGroup('All');
+              }}
+            >
+              All
+            </button>
+            {groups.map((g) => (
+              <button
+                key={g.name}
+                type="button"
+                role="tab"
+                aria-selected={activeGroup === g.name}
+                className={`cr-emoji-cat-pill ${activeGroup === g.name ? 'active' : ''}`}
+                onClick={() => {
+                  triggerLightHaptic();
+                  setActiveGroup(g.name);
+                }}
+              >
+                {GROUP_SHORT_LABELS[g.name] || g.name}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="cr-emoji-scroll">
           {activeGroup === 'Stickers' ? (
@@ -282,18 +288,19 @@ export default function RoomEmojiDrawer({
                 </div>
 
                 <div className="cr-emoji-section-title">
-                  Live Users in Room ({(participants || []).length})
+                  Live Users in Room ({(participants || []).filter((p) => p.user_id !== myUserId).length})
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {(participants || []).length === 0 ? (
+                  {(participants || []).filter((p) => p.user_id !== myUserId).length === 0 ? (
                     <p style={{ color: '#94a3b8', fontSize: 12.5, padding: '8px 4px' }}>
-                      No live users found in this room yet.
+                      No other live users in this room right now. You cannot gift yourself.
                     </p>
                   ) : (
-                    (participants || []).map((person) => {
-                      const isMe = person.user_id === myUserId;
-                      return (
+                    (participants || [])
+                      .filter((person) => person.user_id !== myUserId)
+                      .map((person) => {
+                        return (
                         <button
                           key={person.user_id}
                           type="button"
@@ -331,7 +338,6 @@ export default function RoomEmojiDrawer({
                           <div style={{ minWidth: 0, flex: 1 }}>
                             <div style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {person.full_name || person.username || 'Member'}
-                              {isMe ? ' (You)' : ''}
                             </div>
                             <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', fontWeight: 700 }}>
                               @{person.username || 'member'} · {person.role || 'listener'}
