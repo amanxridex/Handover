@@ -13536,20 +13536,24 @@ button,
 
 .cr-stage-mic-badge {
   position: absolute;
-  right: -3px;
-  bottom: -3px;
+  right: -4px;
+  bottom: -4px;
   width: 24px;
   height: 24px;
-  z-index: 5;
+  z-index: 12;
   border-radius: 9999px;
-  background: var(--cr-surface, #14171F);
-  border: none;
-  color: var(--cr-sheet-text, #ffffff);
+  background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%);
+  border: 2px solid #090d16;
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
-  box-shadow: none;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.55);
+}
+
+.cr-stage-mic-badge.is-me-muted {
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.45), 0 3px 10px rgba(239, 68, 68, 0.7);
 }
 
 .cr-stage-name-row {

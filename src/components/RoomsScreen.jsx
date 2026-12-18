@@ -1700,10 +1700,17 @@ export default function RoomsScreen({
                               </div>
                             )}
                             {person.is_muted && (
-                              <span className="cr-stage-mic-badge" aria-label="Muted">
-                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                  <path d="M9 5V11C9 12.66 10.34 14 12 14C13.66 14 15 12.66 15 11V5C15 3.34 13.66 2 12 2C10.34 2 9 3.34 9 5Z" stroke="#FFFFFF" strokeWidth="2" />
-                                  <path d="M4 4L20 20" stroke="#F87171" strokeWidth="2.2" strokeLinecap="round" />
+                              <span
+                                className={`cr-stage-mic-badge ${person.user_id === currentUser?.id ? 'is-me-muted' : ''}`}
+                                aria-label="Muted"
+                                title={person.user_id === currentUser?.id ? 'You are muted' : 'Muted'}
+                              >
+                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                  <rect x="9" y="3" width="6" height="10" rx="3" fill="#FFFFFF" />
+                                  <path d="M5 11C5 14.87 8.13 18 12 18C15.87 18 19 14.87 19 11" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" />
+                                  <path d="M12 18V21" stroke="#FFFFFF" strokeWidth="2.2" strokeLinecap="round" />
+                                  <path d="M4 4L20 20" stroke="#090D16" strokeWidth="3.6" strokeLinecap="round" />
+                                  <path d="M4 4L20 20" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
                                 </svg>
                               </span>
                             )}
