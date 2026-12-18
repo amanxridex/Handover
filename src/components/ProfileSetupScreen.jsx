@@ -35,6 +35,17 @@ export default function ProfileSetupScreen({
   const [countryCode, setCountryCode] = useState('+91');
   const [phoneNumber, setPhoneNumber] = useState(initialData?.phone || '');
   const [password, setPassword] = useState(initialData?.password || '');
+  const [lockedInviteCode] = useState(() => {
+    try {
+      return String(window.localStorage.getItem('handover_invite_ref') || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [inviteCode, setInviteCode] = useState(lockedInviteCode || initialData?.inviteCode || '');
   const [showPassword, setShowPassword] = useState(false);
   const [checkStatus, setCheckStatus] = useState('idle'); // idle | invalid | checking | available | taken
   const [submitting, setSubmitting] = useState(false);
@@ -141,6 +152,10 @@ export default function ProfileSetupScreen({
         avatar: avatarSrc,
         phone: `${countryCode}${cleanDigits}`,
         password,
+        inviteCode: (lockedInviteCode || inviteCode)
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .toUpperCase(),
       });
     } finally {
       setSubmitting(false);
@@ -403,6 +418,36 @@ export default function ProfileSetupScreen({
                 {showPassword ? 'Hide' : 'Show'}
               </button>
             </div>
+          </div>
+
+          <div className="setup-field-group">
+            <label htmlFor="setup-invite-code" className="setup-label">
+              Invite code {lockedInviteCode ? '(Locked from invite link)' : '(optional)'}
+            </label>
+            <input
+              id="setup-invite-code"
+              type="text"
+              className="setup-input"
+              placeholder="e.g. MADHAV"
+              value={lockedInviteCode || inviteCode}
+              readOnly={Boolean(lockedInviteCode)}
+              disabled={Boolean(lockedInviteCode)}
+              onChange={(e) => {
+                if (lockedInviteCode) return;
+                setInviteCode(
+                  e.target.value
+                    .toUpperCase()
+                    .replace(/[^A-Z0-9_-]/g, '')
+                    .slice(0, 20)
+                );
+              }}
+              style={
+                lockedInviteCode
+                  ? { opacity: 0.85, cursor: 'not-allowed', color: '#fde68a' }
+                  : undefined
+              }
+              autoComplete="off"
+            />
           </div>
 
           {errorMsg && (

@@ -1204,8 +1204,8 @@ const server = http.createServer(async (req, res) => {
          FROM public.referrals r
          JOIN public.profiles p ON p.id = r.referred_user_id
          WHERE r.referrer_id = $1
-         ORDER BY r.invite_number DESC
-         LIMIT 50`,
+         ORDER BY r.invite_number ASC
+         LIMIT 100`,
         [userId]
       );
       const referrals = listRes.rows || [];

@@ -1,140 +1,65 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAwsApiOrigin } from '../lib/supabase';
 import { getStoredSessionToken } from '../services/profileService';
 import { formatDiamondCount } from '../data/roomStickers';
 import { triggerLightHaptic, triggerSuccessHaptic } from '../utils/nativeBridge';
-import { BackTriangleIcon } from './Icons';
+import { CloseXIcon } from './Icons';
 
-export function InviteHeroAnimatedSvg() {
+export function InviteGiftEmblemSvg() {
   return (
     <svg
-      className="invite-hero-svg"
-      viewBox="0 0 360 190"
+      className="invite-emblem-svg"
+      viewBox="0 0 180 124"
       fill="none"
       aria-hidden="true"
     >
       <defs>
-        <radialGradient id="invGlowCenter" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.45" />
-          <stop offset="55%" stopColor="#6366f1" stopOpacity="0.18" />
+        <radialGradient id="invEmblemGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#fb7185" stopOpacity="0.48" />
+          <stop offset="55%" stopColor="#f59e0b" stopOpacity="0.2" />
           <stop offset="100%" stopColor="#0f172a" stopOpacity="0" />
         </radialGradient>
-        <linearGradient id="invArcGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#38bdf8" />
-          <stop offset="50%" stopColor="#facc15" />
-          <stop offset="100%" stopColor="#a855f7" />
+        <linearGradient id="invBoxBody" x1="60" y1="54" x2="120" y2="108" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#f43f5e" />
+          <stop offset="100%" stopColor="#9f1239" />
         </linearGradient>
-        <linearGradient id="invGemGrad" x1="150" y1="55" x2="210" y2="125" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#e0f2fe" />
-          <stop offset="45%" stopColor="#38bdf8" />
-          <stop offset="100%" stopColor="#1d4ed8" />
+        <linearGradient id="invBoxLid" x1="54" y1="36" x2="126" y2="58" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#fde047" />
+          <stop offset="100%" stopColor="#f59e0b" />
         </linearGradient>
       </defs>
 
-      {/* Ambient radial pulse */}
-      <circle cx="180" cy="94" r="88" fill="url(#invGlowCenter)" className="inv-svg-pulse" />
+      <circle cx="90" cy="64" r="56" fill="url(#invEmblemGlow)" className="inv-svg-pulse" />
 
-      {/* Orbiting dashed rings */}
-      <circle
-        cx="180"
-        cy="94"
-        r="64"
-        stroke="url(#invArcGrad)"
-        strokeWidth="1.5"
-        strokeDasharray="8 6"
-        opacity="0.7"
-        className="inv-svg-orbit-cw"
-      />
-      <circle
-        cx="180"
-        cy="94"
-        r="82"
-        stroke="#38bdf8"
-        strokeWidth="1"
-        strokeDasharray="4 10"
-        opacity="0.4"
-        className="inv-svg-orbit-ccw"
-      />
+      {/* Left & Right Golden Laurel Leaves */}
+      <g fill="#facc15" opacity="0.88">
+        <ellipse cx="40" cy="78" rx="6" ry="3" transform="rotate(-35 40 78)" />
+        <ellipse cx="33" cy="64" rx="6.5" ry="3" transform="rotate(-15 33 64)" />
+        <ellipse cx="36" cy="50" rx="6" ry="3" transform="rotate(15 36 50)" />
+        <ellipse cx="46" cy="38" rx="5.5" ry="2.8" transform="rotate(35 46 38)" />
 
-      {/* Animated energy beams to friend nodes */}
-      <path
-        d="M180 94 Q120 48 64 78"
-        stroke="url(#invArcGrad)"
-        strokeWidth="2"
-        strokeDasharray="6 6"
-        className="inv-svg-beam"
-      />
-      <path
-        d="M180 94 Q240 48 296 78"
-        stroke="url(#invArcGrad)"
-        strokeWidth="2"
-        strokeDasharray="6 6"
-        className="inv-svg-beam"
-      />
-      <path
-        d="M180 94 Q115 142 74 136"
-        stroke="#38bdf8"
-        strokeWidth="1.6"
-        strokeDasharray="5 5"
-        className="inv-svg-beam"
-      />
-      <path
-        d="M180 94 Q245 142 286 136"
-        stroke="#a855f7"
-        strokeWidth="1.6"
-        strokeDasharray="5 5"
-        className="inv-svg-beam"
-      />
+        <ellipse cx="140" cy="78" rx="6" ry="3" transform="rotate(35 140 78)" />
+        <ellipse cx="147" cy="64" rx="6.5" ry="3" transform="rotate(15 147 64)" />
+        <ellipse cx="144" cy="50" rx="6" ry="3" transform="rotate(-15 144 50)" />
+        <ellipse cx="134" cy="38" rx="5.5" ry="2.8" transform="rotate(-35 134 38)" />
+      </g>
 
-      {/* Friend avatar nodes */}
-      {[
-        { cx: 64, cy: 78, c: '#38bdf8', label: '+5K', delay: '0s' },
-        { cx: 296, cy: 78, c: '#facc15', label: '+10K', delay: '0.4s' },
-        { cx: 74, cy: 136, c: '#4ade80', label: '+15K', delay: '0.8s' },
-        { cx: 286, cy: 136, c: '#c084fc', label: '+20K', delay: '1.2s' },
-      ].map((n, idx) => (
-        <g key={idx} className="inv-svg-node" style={{ animationDelay: n.delay }}>
-          <circle cx={n.cx} cy={n.cy} r="20" fill="#0f172a" stroke={n.c} strokeWidth="2" />
-          <text
-            x={n.cx}
-            y={n.cy + 4}
-            textAnchor="middle"
-            fill="#f8fafc"
-            fontSize="10.5"
-            fontWeight="800"
-          >
-            {n.label}
-          </text>
-        </g>
-      ))}
-
-      {/* Center floating 3D Diamond */}
+      {/* Floating Gift Box */}
       <g className="inv-svg-center-gem">
-        <polygon
-          points="180,54 214,82 180,130 146,82"
-          fill="url(#invGemGrad)"
-          stroke="#bae6fd"
-          strokeWidth="1.8"
-        />
-        <polygon points="180,54 198,82 180,130 162,82" fill="#ffffff" opacity="0.22" />
-        <line x1="146" y1="82" x2="214" y2="82" stroke="#e0f2fe" strokeWidth="1.4" opacity="0.8" />
+        <rect x="64" y="54" width="52" height="44" rx="10" fill="url(#invBoxBody)" stroke="#fda4af" strokeWidth="1.5" />
+        <rect x="85" y="54" width="10" height="44" fill="#fde047" opacity="0.92" />
+        <g transform="rotate(-8 90 48)">
+          <rect x="59" y="39" width="62" height="15" rx="6" fill="url(#invBoxLid)" stroke="#fef08a" strokeWidth="1.2" />
+          <path d="M90 39 C81 24 68 28 74 39 Z" fill="#fef08a" />
+          <path d="M90 39 C99 24 112 28 106 39 Z" fill="#fde047" />
+        </g>
+        {/* Diamond emerging from top */}
+        <polygon points="90,14 102,25 90,38 78,25" fill="#38bdf8" stroke="#e0f2fe" strokeWidth="1.4" />
       </g>
 
       {/* Twinkling stars */}
-      {[
-        { x: 122, y: 34, d: '0.1s' },
-        { x: 242, y: 38, d: '0.6s' },
-        { x: 135, y: 162, d: '1.0s' },
-        { x: 230, y: 158, d: '0.3s' },
-      ].map((s, idx) => (
-        <path
-          key={idx}
-          d={`M${s.x} ${s.y - 6} L${s.x + 1.6} ${s.y - 1.6} L${s.x + 6} ${s.y} L${s.x + 1.6} ${s.y + 1.6} L${s.x} ${s.y + 6} L${s.x - 1.6} ${s.y + 1.6} L${s.x - 6} ${s.y} L${s.x - 1.6} ${s.y - 1.6} Z`}
-          fill="#fde047"
-          className="inv-svg-star"
-          style={{ animationDelay: s.d }}
-        />
-      ))}
+      <path d="M52 24 L53.5 28 L57.5 29.5 L53.5 31 L52 35 L50.5 31 L46.5 29.5 L50.5 28 Z" fill="#fde047" className="inv-svg-star" />
+      <path d="M128 22 L129.5 26 L133.5 27.5 L129.5 29 L128 33 L126.5 29 L122.5 27.5 L126.5 26 Z" fill="#7dd3fc" className="inv-svg-star" style={{ animationDelay: '0.7s' }} />
     </svg>
   );
 }
@@ -142,10 +67,8 @@ export function InviteHeroAnimatedSvg() {
 export default function InviteUsersScreen({ currentUser, onBack }) {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
-  const [copied, setCopied] = useState('');
-  const [manualCode, setManualCode] = useState('');
-  const [claimingCode, setClaimingCode] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [ladderFilter, setLadderFilter] = useState('all'); // all | claimed
 
   const apiBase = getAwsApiOrigin();
 
@@ -181,35 +104,54 @@ export default function InviteUsersScreen({ currentUser, onBack }) {
       .toUpperCase()
       .slice(0, 10);
   const inviteUrl = data?.inviteUrl || `https://handover.playstax.xyz/r/${inviteCode}`;
+  const myDiamonds = Number.isFinite(Number(data?.diamonds))
+    ? Number(data.diamonds)
+    : Number(currentUser?.diamonds || 0);
   const totalInvites = Number(data?.totalInvites || 0);
   const totalEarned = Number(data?.totalDiamondsEarned || 0);
-  const nextReward = Number(data?.nextRewardDiamonds || (totalInvites + 1) * 5000);
   const referrals = Array.isArray(data?.referrals) ? data.referrals : [];
 
-  const milestones = Array.from({ length: 6 }, (_, idx) => {
-    const step = idx + 1;
-    return {
-      step,
-      diamonds: step * 5000,
-      unlocked: totalInvites >= step,
-      isNext: totalInvites + 1 === step,
-    };
-  });
+  const referralsByStep = useMemo(() => {
+    const map = new Map();
+    for (const r of referrals) {
+      const num = Number(r?.invite_number || 0);
+      if (num >= 1) map.set(num, r);
+    }
+    return map;
+  }, [referrals]);
 
-  const handleCopy = async (text, kind) => {
+  const ladderRows = useMemo(() => {
+    const rows = Array.from({ length: 100 }, (_, idx) => {
+      const step = idx + 1;
+      const claimedUser = referralsByStep.get(step) || null;
+      return {
+        step,
+        diamonds: step * 5000,
+        claimedUser,
+        unlocked: Boolean(claimedUser) || totalInvites >= step,
+        isNext: !claimedUser && totalInvites + 1 === step,
+      };
+    });
+    if (ladderFilter === 'claimed') {
+      return rows.filter((r) => Boolean(r.claimedUser));
+    }
+    return rows;
+  }, [referralsByStep, totalInvites, ladderFilter]);
+
+  const handleCopyLink = async () => {
     triggerLightHaptic();
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(kind);
-      setTimeout(() => setCopied(''), 1800);
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
     } catch {
-      setStatusMsg(`Share link: ${text}`);
+      // Ignore clipboard failure
     }
   };
 
-  const handleNativeShare = async () => {
+  const handleShare = async () => {
     triggerSuccessHaptic();
-    const shareText = `Join me on Handover! Download the APK & sign up with my invite link (${inviteCode}) to join live audio rooms: ${inviteUrl}`;
+    const shareText = `Join me on Handover! Download the APK & sign up with my invite link (${inviteCode}): ${inviteUrl}`;
     if (navigator.share) {
       try {
         await navigator.share({
@@ -222,206 +164,190 @@ export default function InviteUsersScreen({ currentUser, onBack }) {
         // Fallback to copy
       }
     }
-    handleCopy(inviteUrl, 'link');
-  };
-
-  const handleApplyInviteCode = async (e) => {
-    e.preventDefault();
-    const clean = manualCode.trim();
-    if (!clean || claimingCode) return;
-    const token = getStoredSessionToken();
-    if (!token) return;
-    setClaimingCode(true);
-    setStatusMsg('');
-    try {
-      const res = await fetch(`${apiBase}/api/referrals/claim`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-session-token': token,
-        },
-        body: JSON.stringify({ inviteCode: clean }),
-      });
-      const json = await res.json().catch(() => null);
-      if (json?.ok && !json.already_claimed) {
-        triggerSuccessHaptic();
-        setStatusMsg(
-          `Applied @${json.referrer_username || clean}'s invite! They earned +${formatDiamondCount(json.reward_diamonds)} 💎.`
-        );
-        setManualCode('');
-      } else if (json?.already_claimed) {
-        setStatusMsg('You already claimed an invite referral.');
-      } else {
-        setStatusMsg(json?.error || 'Invalid invite code.');
-      }
-    } catch {
-      setStatusMsg('Could not apply invite code.');
-    } finally {
-      setClaimingCode(false);
-    }
+    handleCopyLink();
   };
 
   return (
-    <section className="invite-screen" aria-label="Invite Friends & Earn Diamonds">
-      <header className="daily-dia-topbar">
+    <section className="inv2-screen" aria-label="Invite Friends">
+      {/* Top Bar matching reference */}
+      <header className="inv2-topbar">
         <button
           type="button"
-          className="daily-dia-back-btn"
+          className="inv2-close-btn"
           onClick={() => {
             triggerLightHaptic();
             onBack?.();
           }}
-          aria-label="Back to Profile"
+          aria-label="Close"
         >
-          <BackTriangleIcon size={18} color="#FFFFFF" />
+          <CloseXIcon size={16} color="#FFFFFF" />
         </button>
-        <h1 className="daily-dia-heading">Invite &amp; Earn 💎</h1>
-        <div className="daily-dia-balance-pill">
-          <span>👥</span>
-          <strong>{totalInvites}</strong>
+
+        <div className="inv2-top-pills">
+          <div className="inv2-top-pill" title="Your Diamond Balance">
+            <span>💎</span>
+            <strong>{formatDiamondCount(myDiamonds)}</strong>
+          </div>
+          <div className="inv2-top-pill" title="Code">
+            <span>🔗</span>
+            <strong>{inviteCode}</strong>
+          </div>
         </div>
       </header>
 
-      <div className="invite-scroll">
-        {/* Animated SVG Hero Banner */}
-        <div className="invite-hero-card">
-          <InviteHeroAnimatedSvg />
-          <h2 className="invite-hero-title">
-            Invite Friends, Earn <span>+5,000 💎</span> More Every Time
-          </h2>
-          <p className="invite-hero-sub">
-            1st invite gives <strong>5,000 💎</strong>, 2nd gives <strong>10,000 💎</strong>, 3rd gives{' '}
-            <strong>15,000 💎</strong> — and keeps scaling by +5K forever!
+      <div className="inv2-scroll">
+        {/* Hero Card (Reference 1 + 2 style) */}
+        <div className="inv2-hero-card">
+          <InviteGiftEmblemSvg />
+          <h1 className="inv2-hero-title">
+            Invite friends and earn <span>+5,000 💎</span> more each!
+          </h1>
+          <p className="inv2-hero-sub">
+            Invite #1 pays <strong>5,000 💎</strong>, #2 pays <strong>10,000 💎</strong>, #3 pays{' '}
+            <strong>15,000 💎</strong> — scaling up to <strong>100 friends</strong>!
           </p>
-          <div className="invite-stats-strip">
-            <div className="invite-stat-box">
-              <span>Invites</span>
-              <strong>{totalInvites}</strong>
+
+          <div className="inv2-stats-row">
+            <div className="inv2-stat-tile">
+              <strong>{totalInvites} / 100</strong>
+              <span>Invited</span>
             </div>
-            <div className="invite-stat-box">
-              <span>Earned</span>
+            <div className="inv2-stat-tile">
               <strong>💎 {formatDiamondCount(totalEarned)}</strong>
-            </div>
-            <div className="invite-stat-box is-highlight">
-              <span>Next Invite</span>
-              <strong>+{formatDiamondCount(nextReward)} 💎</strong>
+              <span>Earned</span>
             </div>
           </div>
+
+          <div className="inv2-cta-row">
+            <button
+              type="button"
+              className="inv2-invite-btn"
+              onClick={handleShare}
+            >
+              Invite
+            </button>
+            <button
+              type="button"
+              className="inv2-copy-square-btn"
+              onClick={handleCopyLink}
+              aria-label="Copy invite link"
+              title="Copy invite link"
+            >
+              {copied ? '✓' : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                  <rect x="9" y="9" width="11" height="11" rx="2.5" stroke="#FFFFFF" strokeWidth="2" />
+                  <path d="M6 15H5C3.9 15 3 14.1 3 13V5C3 3.9 3.9 3 5 3H13C14.1 3 15 3.9 15 5V6" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              )}
+            </button>
+          </div>
+          {copied && <div className="inv2-copied-note">Invite link copied: {inviteUrl}</div>}
         </div>
 
-        {/* Share Link & Code Card */}
-        <div className="invite-share-card">
-          <div className="invite-code-row">
+        {/* 3-Step Checklist (Reference 2 style) */}
+        <div className="inv2-steps-card">
+          <div className="inv2-step-row">
+            <span className="inv2-step-num">1</span>
             <div>
-              <span className="invite-code-label">YOUR INVITE CODE</span>
-              <strong className="invite-code-val">{inviteCode}</strong>
+              <strong>Share your invite</strong>
+              <p>Send your link ({inviteCode}) to friends to download the APK from playstax.xyz.</p>
             </div>
-            <button
-              type="button"
-              className="invite-copy-btn"
-              onClick={() => handleCopy(inviteCode, 'code')}
-            >
-              {copied === 'code' ? '✓ Copied' : 'Copy Code'}
-            </button>
           </div>
-
-          <div className="invite-link-preview">{inviteUrl}</div>
-
-          <div className="invite-share-actions">
-            <button
-              type="button"
-              className="invite-primary-share-btn"
-              onClick={handleNativeShare}
-            >
-              🚀 Share Invite Link
-            </button>
-            <button
-              type="button"
-              className="invite-secondary-share-btn"
-              onClick={() => handleCopy(inviteUrl, 'link')}
-            >
-              {copied === 'link' ? '✓ Link Copied' : 'Copy Link'}
-            </button>
+          <div className="inv2-step-row">
+            <span className="inv2-step-num">2</span>
+            <div>
+              <strong>They sign up on Handover</strong>
+              <p>Your code locks automatically from the link (or they enter it at signup).</p>
+            </div>
+          </div>
+          <div className="inv2-step-row">
+            <span className="inv2-step-num">3</span>
+            <div>
+              <strong>Unlock your diamond reward</strong>
+              <p>Every signup unlocks the next tier up to Invite #100 (5,00,000 💎).</p>
+            </div>
           </div>
         </div>
 
-        {/* Progressive Milestone Ladder */}
-        <div className="invite-milestones-card">
-          <div className="dia-shop-section-head">
-            <span>Reward Ladder</span>
-            <span>+5,000 💎 / invite</span>
-          </div>
-          <div className="invite-milestones-grid">
-            {milestones.map((m) => (
-              <div
-                key={m.step}
-                className={`invite-milestone-tile${m.unlocked ? ' is-unlocked' : ''}${
-                  m.isNext ? ' is-next' : ''
-                }`}
+        {/* 1-100 Reward Ladder + Invited Usernames (Reference 1 + 3 style) */}
+        <div className="inv2-ladder-section">
+          <div className="inv2-ladder-head">
+            <h2>Reward Ladder (1 – 100)</h2>
+            <div className="inv2-filter-pills">
+              <button
+                type="button"
+                className={`inv2-filter-pill${ladderFilter === 'all' ? ' is-active' : ''}`}
+                onClick={() => setLadderFilter('all')}
               >
-                <span className="invite-ms-step">Invite #{m.step}</span>
-                <strong className="invite-ms-amt">+{formatDiamondCount(m.diamonds)} 💎</strong>
-                <span className="invite-ms-status">
-                  {m.unlocked ? '✓ Claimed' : m.isNext ? 'Next Goal' : 'Locked'}
-                </span>
+                All (100)
+              </button>
+              <button
+                type="button"
+                className={`inv2-filter-pill${ladderFilter === 'claimed' ? ' is-active' : ''}`}
+                onClick={() => setLadderFilter('claimed')}
+              >
+                Claimed ({totalInvites})
+              </button>
+            </div>
+          </div>
+
+          <div className="inv2-ladder-list">
+            {loading && ladderRows.length === 0 ? (
+              <div className="inv2-empty-row">Loading 100-tier reward ladder...</div>
+            ) : ladderRows.length === 0 ? (
+              <div className="inv2-empty-row">
+                No claimed invites yet. Share your link to unlock Invite #1 (+5,000 💎)!
               </div>
-            ))}
-          </div>
-        </div>
+            ) : (
+              ladderRows.map((row) => {
+                const u = row.claimedUser;
+                return (
+                  <div
+                    key={row.step}
+                    className={`inv2-ladder-row${u ? ' is-claimed' : ''}${row.isNext ? ' is-next' : ''}`}
+                  >
+                    <div className="inv2-ladder-left">
+                      {u ? (
+                        u.referred_avatar_url ? (
+                          <img
+                            src={u.referred_avatar_url}
+                            alt={u.referred_username || 'friend'}
+                            className="inv2-friend-avatar"
+                          />
+                        ) : (
+                          <span className="inv2-friend-avatar-fallback">
+                            {(u.referred_username || u.referred_full_name || '?').slice(0, 1).toUpperCase()}
+                          </span>
+                        )
+                      ) : (
+                        <span className="inv2-tier-num">#{row.step}</span>
+                      )}
 
-        {/* Fallback: Enter a Friend's Invite Code */}
-        <form className="invite-apply-card" onSubmit={handleApplyInviteCode}>
-          <span className="invite-code-label">HAVE A FRIEND&apos;S INVITE CODE?</span>
-          <div className="invite-apply-row">
-            <input
-              type="text"
-              className="invite-apply-input"
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value)}
-              placeholder="Enter invite code (e.g. MADHAV)"
-            />
-            <button
-              type="submit"
-              className="invite-copy-btn"
-              disabled={!manualCode.trim() || claimingCode}
-            >
-              {claimingCode ? '...' : 'Apply'}
-            </button>
-          </div>
-          {statusMsg && <p className="invite-status-msg">{statusMsg}</p>}
-        </form>
+                      <div className="inv2-ladder-copy">
+                        {u ? (
+                          <>
+                            <strong>@{u.referred_username}</strong>
+                            <span>
+                              Invite #{row.step} · {u.referred_full_name || 'Joined'}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <strong>Invite #{row.step}</strong>
+                            <span>{row.isNext ? 'Next reward goal' : 'Waiting for friend'}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
 
-        {/* Invited Friends List */}
-        <div className="invite-list-card">
-          <div className="dia-shop-section-head">
-            <span>Your Invited Friends ({referrals.length})</span>
-            <span>Auto-Tracked</span>
-          </div>
-          {loading ? (
-            <p className="invite-empty-copy">Loading invite history...</p>
-          ) : referrals.length === 0 ? (
-            <p className="invite-empty-copy">
-              No friends joined yet. Share your link — even if they download the APK from{' '}
-              <strong>playstax.xyz</strong>, our deferred tracker credits you automatically!
-            </p>
-          ) : (
-            <div className="invite-friends-list">
-              {referrals.map((item) => (
-                <div key={item.id} className="invite-friend-row">
-                  <div className="invite-friend-left">
-                    <span className="invite-friend-num">#{item.invite_number}</span>
-                    <div>
-                      <strong>{item.referred_full_name || item.referred_username}</strong>
-                      <span>@{item.referred_username}</span>
+                    <div className={`inv2-reward-pill${u ? ' is-claimed' : ''}`}>
+                      {u ? `✓ +${formatDiamondCount(row.diamonds)} 💎` : `+${formatDiamondCount(row.diamonds)} 💎`}
                     </div>
                   </div>
-                  <span className="invite-friend-reward">
-                    +{formatDiamondCount(item.reward_diamonds)} 💎
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
     </section>

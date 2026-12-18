@@ -1799,7 +1799,10 @@ export default function App() {
     }
     try {
       const refToken = getStoredSessionToken();
-      const storedRef = window.localStorage.getItem('handover_invite_ref') || null;
+      const storedRef =
+        String(setupSnapshot?.inviteCode || '').trim() ||
+        window.localStorage.getItem('handover_invite_ref') ||
+        null;
       if (refToken) {
         fetch(`${getAwsApiOrigin()}/api/referrals/claim`, {
           method: 'POST',
