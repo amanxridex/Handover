@@ -320,6 +320,8 @@ class PersistentAudioSessionManagerImpl {
 
   _handleAudioInterruption(ev) {
     if (this.state.sessionType === SESSION_TYPES.NONE) return;
+    // Keep mic live while in-room YouTube playback holds WebView audio focus
+    if (this.state.roomYouTube?.videoId) return;
     if (!this.state.micMuted) {
       // Mute local mic safely during system interruption (do not auto-unmute afterward)
       this.setMicMuted(true).catch(() => {});
