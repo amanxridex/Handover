@@ -870,6 +870,13 @@ class PersistentAudioSessionManagerImpl {
                 videoId: String(ev.videoId),
                 title: String(ev.title || 'YouTube'),
                 sharedBy: String(ev.sharedBy || ''),
+                isPlaying: ev.isPlaying !== false,
+                currentTime: Number.isFinite(Number(ev.currentTime))
+                  ? Number(ev.currentTime)
+                  : 0,
+                updatedAt: Number.isFinite(Number(ev.updatedAt))
+                  ? Number(ev.updatedAt)
+                  : Date.now(),
               }
             : null,
         });

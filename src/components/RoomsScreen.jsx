@@ -4,6 +4,7 @@ import RoomEmojiDrawer from './RoomEmojiDrawer';
 import RoomStickerFlightOverlay from './RoomStickerFlightOverlay';
 import FullRoomGiftOverlay from './FullRoomGiftOverlay';
 import StageSeatsWebGL from './StageSeatsWebGL';
+import SyncedYouTubeStage from './SyncedYouTubeStage';
 import { formatDiamondCount, getRoomStickerById } from '../data/roomStickers';
 import {
   buildRoomThemeVars,
@@ -204,54 +205,66 @@ export default function RoomsScreen({
   const [ytResults, setYtResults] = useState([]);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytActiveVideo, setYtActiveVideo] = useState(null);
-  const [ytDismissedId, setYtDismissedId] = useState('');
   const ytRoomContextRef = useRef({ isMod: false, roomId: '' });
   const ytSyncedVideo = persistentSession?.roomYouTube || null;
 
   useEffect(() => {
     if (ytSyncedVideo?.videoId) {
       setYtActiveVideo(ytSyncedVideo);
-      setYtDismissedId((prev) => (prev === ytSyncedVideo.videoId ? prev : ''));
     } else if (ytSyncedVideo === null) {
       setYtActiveVideo(null);
-      setYtDismissedId('');
     }
   }, [ytSyncedVideo]);
 
-  const playRoomYouTube = useCallback(
-    (videoObj) => {
-      if (!videoObj?.videoId) return;
-      setYtActiveVideo(videoObj);
-      setYtDismissedId('');
+  const broadcastRoomYouTubeState = useCallback(
+    (payload) => {
       const { isMod: canBroadcastYt, roomId: activeYtRoomId } = ytRoomContextRef.current;
-      if (canBroadcastYt && activeYtRoomId) {
-        broadcastRealtimeEvent(roomChannelName(activeYtRoomId), 'room_sync', {
-          type: 'room_youtube',
-          videoId: videoObj.videoId,
-          title: videoObj.title || 'YouTube',
-          sharedBy: currentUser?.username || 'host',
-        }).catch(() => {});
-        setYtOpen(false);
-      }
+      if (!canBroadcastYt || !activeYtRoomId) return;
+      broadcastRealtimeEvent(roomChannelName(activeYtRoomId), 'room_sync', {
+        type: 'room_youtube',
+        videoId: String(payload?.videoId || ''),
+        title: String(payload?.title || ''),
+        isPlaying: payload?.isPlaying !== false,
+        currentTime: Number(payload?.currentTime || 0),
+        updatedAt: Number(payload?.updatedAt || Date.now()),
+        sharedBy: currentUser?.username || 'host',
+      }).catch(() => {});
     },
     [currentUser?.username]
   );
 
+  const playRoomYouTube = useCallback(
+    (videoObj) => {
+      if (!videoObj?.videoId) return;
+      const { isMod: canBroadcastYt, roomId: activeYtRoomId } = ytRoomContextRef.current;
+      if (!canBroadcastYt || !activeYtRoomId) return;
+      const nextPayload = {
+        videoId: videoObj.videoId,
+        title: videoObj.title || 'YouTube',
+        isPlaying: true,
+        currentTime: 0,
+        updatedAt: Date.now(),
+      };
+      setYtActiveVideo(nextPayload);
+      broadcastRoomYouTubeState(nextPayload);
+      setYtOpen(false);
+    },
+    [broadcastRoomYouTubeState]
+  );
+
   const closeRoomYouTube = useCallback(() => {
-    triggerLightHaptic();
     const { isMod: canBroadcastYt, roomId: activeYtRoomId } = ytRoomContextRef.current;
-    if (canBroadcastYt && activeYtRoomId) {
-      setYtActiveVideo(null);
-      setYtDismissedId('');
-      broadcastRealtimeEvent(roomChannelName(activeYtRoomId), 'room_sync', {
-        type: 'room_youtube',
-        videoId: '',
-        title: '',
-      }).catch(() => {});
-    } else if (ytActiveVideo?.videoId) {
-      setYtDismissedId(ytActiveVideo.videoId);
-    }
-  }, [ytActiveVideo?.videoId]);
+    if (!canBroadcastYt || !activeYtRoomId) return;
+    triggerLightHaptic();
+    setYtActiveVideo(null);
+    broadcastRoomYouTubeState({
+      videoId: '',
+      title: '',
+      isPlaying: false,
+      currentTime: 0,
+      updatedAt: Date.now(),
+    });
+  }, [broadcastRoomYouTubeState]);
 
   const runYouTubeSearch = useCallback(async (queryText) => {
     const clean = String(queryText || '').trim() || 'trending music india';
@@ -275,6 +288,7 @@ export default function RoomsScreen({
   }, []);
 
   const openYouTubePanel = useCallback(() => {
+    if (!ytRoomContextRef.current.isMod) return;
     triggerLightHaptic();
     setRoomChatOpen(false);
     setEmojiDrawerOpen(false);
@@ -1946,18 +1960,20 @@ export default function RoomsScreen({
                 <span aria-hidden="true">😊</span>
               </button>
 
-              <button
-                type="button"
-                className={`cr-dock-icon-btn cr-yt-trigger-btn ${ytOpen || ytActiveVideo ? 'is-active' : ''}`}
-                onClick={() => (ytOpen ? setYtOpen(false) : openYouTubePanel())}
-                aria-label="Open YouTube player"
-                title="YouTube"
-              >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <rect x="2" y="5" width="20" height="14" rx="4" fill="#FF0033" />
-                  <path d="M10 9.2L15.5 12L10 14.8V9.2Z" fill="#FFFFFF" />
-                </svg>
-              </button>
+              {isMod && (
+                <button
+                  type="button"
+                  className={`cr-dock-icon-btn cr-yt-trigger-btn ${ytOpen || ytActiveVideo ? 'is-active' : ''}`}
+                  onClick={() => (ytOpen ? setYtOpen(false) : openYouTubePanel())}
+                  aria-label="Open YouTube player"
+                  title="YouTube"
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect x="2" y="5" width="20" height="14" rx="4" fill="#FF0033" />
+                    <path d="M10 9.2L15.5 12L10 14.8V9.2Z" fill="#FFFFFF" />
+                  </svg>
+                </button>
+              )}
 
               {isStage ? (
                 <button
@@ -2117,14 +2133,16 @@ export default function RoomsScreen({
                   <span>Message everyone in room</span>
                 </button>
 
-                <button
-                  type="button"
-                  className={`cr-drawer-action-card ${ytOpen || ytActiveVideo ? 'is-active' : ''}`}
-                  onClick={openYouTubePanel}
-                >
-                  <strong>▶ YouTube Player</strong>
-                  <span>Search &amp; play videos inside app</span>
-                </button>
+                {isMod && (
+                  <button
+                    type="button"
+                    className={`cr-drawer-action-card ${ytOpen || ytActiveVideo ? 'is-active' : ''}`}
+                    onClick={openYouTubePanel}
+                  >
+                    <strong>▶ YouTube Player</strong>
+                    <span>Search &amp; play videos inside app</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -2299,44 +2317,15 @@ export default function RoomsScreen({
           </div>
         )}
 
-        {/* 16:9 Docked YouTube Video Frame Above Room Bottom Bar */}
-        {!ytOpen && ytActiveVideo?.videoId && ytDismissedId !== ytActiveVideo.videoId && (
-          <div className="cr-yt-docked-stage" role="region" aria-label="Room YouTube Video">
-            <div className="cr-yt-docked-head">
-              <div className="cr-yt-docked-title-wrap">
-                <span className="cr-yt-mini-badge">▶ YT</span>
-                <span className="cr-yt-mini-title">{ytActiveVideo.title || 'Playing YouTube'}</span>
-              </div>
-              <div className="cr-yt-docked-actions">
-                {isMod && (
-                  <button
-                    type="button"
-                    className="cr-yt-docked-btn"
-                    onClick={() => openYouTubePanel()}
-                  >
-                    Change
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="cr-yt-docked-close"
-                  onClick={closeRoomYouTube}
-                  aria-label="Close YouTube"
-                  title="Close YouTube"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-            <iframe
-              key={`docked-${ytActiveVideo.videoId}`}
-              src={`https://www.youtube.com/embed/${encodeURIComponent(ytActiveVideo.videoId)}?autoplay=1&rel=0&playsinline=1`}
-              title={ytActiveVideo.title || 'Room YouTube Video'}
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-              allowFullScreen
-              className="cr-yt-iframe"
-            />
-          </div>
+        {/* 16:9 Live-Synced YouTube Video Frame Above Room Bottom Bar */}
+        {!ytOpen && ytActiveVideo?.videoId && (
+          <SyncedYouTubeStage
+            video={ytActiveVideo}
+            isMod={isMod}
+            onOpenSearch={openYouTubePanel}
+            onClose={closeRoomYouTube}
+            onBroadcastSync={broadcastRoomYouTubeState}
+          />
         )}
 
         {/* In-App YouTube Player & Search Drawer */}

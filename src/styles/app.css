@@ -19719,6 +19719,46 @@ button,
   cursor: pointer;
 }
 
+.cr-yt-live-sync-pill {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #4ade80;
+  background: rgba(22, 163, 74, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  padding: 3px 8px;
+  border-radius: 9999px;
+}
+
+.cr-yt-mod-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 6px 8px;
+  background: rgba(15, 23, 42, 0.96);
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.cr-yt-mod-btn {
+  flex: 1;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.cr-yt-mod-btn.is-primary {
+  flex: 1.4;
+  background: #dc2626;
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #ffffff;
+}
+
 .cr-yt-sync-btn {
   flex-shrink: 0;
   border: none;
