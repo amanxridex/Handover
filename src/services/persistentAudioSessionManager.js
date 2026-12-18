@@ -982,7 +982,7 @@ class PersistentAudioSessionManagerImpl {
         id: `ve-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         kind: 'vip_entrance',
         vipLevel: 8,
-        entranceUrl: '/vip-entrances/vip8-entrance.gif',
+        entranceUrl: '/vip-entrances/vip8-entrance.webp',
         userId,
         username: me?.username || 'vip8',
         fullName: me?.full_name || 'VIP 8 Member',

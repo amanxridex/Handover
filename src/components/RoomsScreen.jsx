@@ -1891,7 +1891,7 @@ export default function RoomsScreen({
           <div className="cr-vip-entrance-overlay" aria-hidden="true">
             <img
               key={activeVipEntrance.id}
-              src={`${activeVipEntrance.entranceUrl || '/vip-entrances/vip8-entrance.gif'}?play=${encodeURIComponent(activeVipEntrance.id)}`}
+              src={`${activeVipEntrance.entranceUrl || '/vip-entrances/vip8-entrance.webp'}?play=${encodeURIComponent(activeVipEntrance.id)}`}
               alt=""
               className="cr-vip-entrance-gif"
             />

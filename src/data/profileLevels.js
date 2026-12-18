@@ -216,7 +216,7 @@ export async function getCachedVipVideoSrc(videoUrl) {
 
 export function getVipBadgeForLevel(level) {
   const lvl = Math.max(1, Math.min(12, Math.floor(Number(level) || 1)));
-  return `/vip-badges/VIP${lvl}.png`;
+  return `/vip-badges/VIP${lvl}.webp`;
 }
 
 export const VIP_PURCHASE_TIERS_INR = PROFILE_LEVELS.map((tier, idx) => {
@@ -230,6 +230,6 @@ export const VIP_PURCHASE_TIERS_INR = PROFILE_LEVELS.map((tier, idx) => {
     minXp: tier.minXp,
     priceInr,
     amountPaise: priceInr * 100,
-    badgeUrl: `/vip-badges/VIP${tier.level}.png`,
+    badgeUrl: `/vip-badges/VIP${tier.level}.webp`,
   };
 });

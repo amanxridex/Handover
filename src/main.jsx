@@ -19,6 +19,28 @@ if (!isAdminRoute && !isRajPanelRoute) {
 
 // Guarantee unmistakable instant visual press feedback on every tap (even ultra-fast taps)
 if (typeof document !== 'undefined') {
+  const pausedByVisibility = new WeakSet();
+  const syncVisibilityPause = () => {
+    const hidden = document.visibilityState === 'hidden';
+    document.documentElement.classList.toggle('is-app-hidden', hidden);
+    const videos = document.querySelectorAll('video');
+    videos.forEach((v) => {
+      try {
+        if (hidden) {
+          if (!v.paused && !v.ended) {
+            pausedByVisibility.add(v);
+            v.pause();
+          }
+        } else if (pausedByVisibility.has(v)) {
+          pausedByVisibility.delete(v);
+          v.play().catch(() => {});
+        }
+      } catch {
+        // Ignore media state errors
+      }
+    });
+  };
+  document.addEventListener('visibilitychange', syncVisibilityPause);
   document.addEventListener('touchstart', () => {}, { passive: true });
   const PRESS_SELECTOR =
     'button:not(:disabled), [role="button"], .nav-item, .rooms-row, .deal-card, .chat-row, a[href]';

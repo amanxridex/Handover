@@ -19814,6 +19814,12 @@ button,
   }
 }
 
+html.is-app-hidden *,
+html.is-app-hidden *::before,
+html.is-app-hidden *::after {
+  animation-play-state: paused !important;
+}
+
 .cr-yt-results {
   flex: 1;
   overflow-y: auto;
