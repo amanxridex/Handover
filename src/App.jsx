@@ -1331,6 +1331,56 @@ export default function App() {
         return;
       }
 
+      // If user is on any subpage/overlay/tab (e.g. after deep link or reload), unwind one level instead of exit prompt
+      const hasOpenLayer = Boolean(
+        brandDealsOpen ||
+          selectedDealId ||
+          viewedUsername ||
+          selectedPost ||
+          activeChatId ||
+          callsHistoryOpen ||
+          activeCommentsPostId ||
+          notificationsOpen ||
+          foundersOpen ||
+          creatorsOpen ||
+          createPage ||
+          settingsOpen ||
+          dailyDiamondsOpen ||
+          diamondShopOpen ||
+          inviteUsersOpen
+      );
+      if (flowStep === 'signin' || flowStep === 'setup') {
+        setTransitionMode('pop');
+        setFlowStep('onboarding');
+        return;
+      }
+      if (flowStep === 'role') {
+        setTransitionMode('pop');
+        setFlowStep('setup');
+        return;
+      }
+      if (flowStep === 'main' && (hasOpenLayer || activeTab !== 'home')) {
+        triggerLightHaptic();
+        setTransitionMode('pop');
+        if (activeCommentsPostId) setActiveCommentsPostId(null);
+        else if (selectedPost) setSelectedPost(null);
+        else if (activeChatId) setActiveChatId(null);
+        else if (callsHistoryOpen) setCallsHistoryOpen(false);
+        else if (selectedDealId) setSelectedDealId(null);
+        else if (brandDealsOpen) setBrandDealsOpen(false);
+        else if (viewedUsername) setViewedUsername(null);
+        else if (notificationsOpen) setNotificationsOpen(false);
+        else if (foundersOpen) setFoundersOpen(false);
+        else if (creatorsOpen) setCreatorsOpen(false);
+        else if (createPage) setCreatePage(null);
+        else if (inviteUsersOpen) setInviteUsersOpen(false);
+        else if (diamondShopOpen) setDiamondShopOpen(false);
+        else if (dailyDiamondsOpen) setDailyDiamondsOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (activeTab !== 'home') setActiveTab('home');
+        return;
+      }
+
       // Hit root sentinel: keep user inside app unless they intentionally swipe twice within 1.8s
       const now = Date.now();
       if (now - lastRootBackRef.current < 1800) {
@@ -1421,10 +1471,60 @@ export default function App() {
     };
   }, [searchQuery, profileId, setupData.username]);
 
-  const goBackInHistory = useCallback(() => {
+  const popOneNavigationLayer = useCallback(() => {
     triggerLightHaptic();
-    window.history.back();
-  }, []);
+    setTransitionMode('pop');
+    if (flowStep === 'signin' || flowStep === 'setup') {
+      setFlowStep('onboarding');
+      return true;
+    }
+    if (flowStep === 'role') {
+      setFlowStep('setup');
+      return true;
+    }
+    if (activeCommentsPostId) setActiveCommentsPostId(null);
+    else if (selectedPost) setSelectedPost(null);
+    else if (activeChatId) setActiveChatId(null);
+    else if (callsHistoryOpen) setCallsHistoryOpen(false);
+    else if (selectedDealId) setSelectedDealId(null);
+    else if (brandDealsOpen) setBrandDealsOpen(false);
+    else if (viewedUsername) setViewedUsername(null);
+    else if (notificationsOpen) setNotificationsOpen(false);
+    else if (foundersOpen) setFoundersOpen(false);
+    else if (creatorsOpen) setCreatorsOpen(false);
+    else if (createPage) setCreatePage(null);
+    else if (inviteUsersOpen) setInviteUsersOpen(false);
+    else if (diamondShopOpen) setDiamondShopOpen(false);
+    else if (dailyDiamondsOpen) setDailyDiamondsOpen(false);
+    else if (settingsOpen) setSettingsOpen(false);
+    else if (activeTab !== 'home') setActiveTab('home');
+    else return false;
+    return true;
+  }, [
+    flowStep,
+    activeTab,
+    brandDealsOpen,
+    selectedDealId,
+    viewedUsername,
+    selectedPost,
+    activeChatId,
+    callsHistoryOpen,
+    activeCommentsPostId,
+    notificationsOpen,
+    foundersOpen,
+    creatorsOpen,
+    createPage,
+    settingsOpen,
+    dailyDiamondsOpen,
+    diamondShopOpen,
+    inviteUsersOpen,
+  ]);
+
+  const goBackInHistory = useCallback(() => {
+    if (!popOneNavigationLayer()) {
+      window.history.back();
+    }
+  }, [popOneNavigationLayer]);
 
   useEffect(() => {
     window.__handoverHandleNativeBack = () => {
@@ -1461,29 +1561,7 @@ export default function App() {
         return 'handled';
       }
 
-      if (window.history.state?.handoverNav) {
-        goBackInHistory();
-        return 'handled';
-      }
-
-      triggerLightHaptic();
-      setTransitionMode('pop');
-      if (activeCommentsPostId) setActiveCommentsPostId(null);
-      else if (selectedPost) setSelectedPost(null);
-      else if (activeChatId) setActiveChatId(null);
-      else if (callsHistoryOpen) setCallsHistoryOpen(false);
-      else if (selectedDealId) setSelectedDealId(null);
-      else if (brandDealsOpen) setBrandDealsOpen(false);
-      else if (viewedUsername) setViewedUsername(null);
-      else if (notificationsOpen) setNotificationsOpen(false);
-      else if (foundersOpen) setFoundersOpen(false);
-      else if (creatorsOpen) setCreatorsOpen(false);
-      else if (createPage) setCreatePage(null);
-      else if (inviteUsersOpen) setInviteUsersOpen(false);
-      else if (diamondShopOpen) setDiamondShopOpen(false);
-      else if (dailyDiamondsOpen) setDailyDiamondsOpen(false);
-      else if (settingsOpen) setSettingsOpen(false);
-      else if (activeTab !== 'home') setActiveTab('home');
+      popOneNavigationLayer();
       return 'handled';
     };
 
@@ -1509,7 +1587,8 @@ export default function App() {
     settingsOpen,
     dailyDiamondsOpen,
     diamondShopOpen,
-    goBackInHistory,
+    inviteUsersOpen,
+    popOneNavigationLayer,
   ]);
 
   const handleTabSelect = (tabId) => {
