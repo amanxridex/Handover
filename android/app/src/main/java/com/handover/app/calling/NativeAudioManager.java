@@ -196,6 +196,9 @@ public final class NativeAudioManager {
         if (audioManager == null) return currentRoute;
 
         try {
+            if (!roomSessionMode && audioManager.getMode() != AudioManager.MODE_IN_COMMUNICATION) {
+                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 List<AudioDeviceInfo> devices = audioManager.getAvailableCommunicationDevices();
                 AudioDeviceInfo target = null;

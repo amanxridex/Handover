@@ -123,9 +123,21 @@ export default function VoiceCallOverlay({
     persistentAudioSessionManager.toggleMic();
   };
 
-  const handleCycleAudioRoute = () => {
+  const handleToggleSpeaker = async () => {
     triggerLightHaptic();
-    persistentAudioSessionManager.cycleAudioRoute();
+    const next = await persistentAudioSessionManager.toggleSpeakerRoute();
+    if (isNative) {
+      callNativeBridge.setAudioRoute(next).catch(() => {});
+    }
+  };
+
+  const handleCycleBluetooth = async () => {
+    triggerLightHaptic();
+    const next = audioRoute === 'bluetooth' ? 'earpiece' : 'bluetooth';
+    await persistentAudioSessionManager.setAudioRoute(next);
+    if (isNative) {
+      callNativeBridge.setAudioRoute(next).catch(() => {});
+    }
   };
 
   const handleAccept = async () => {
@@ -196,26 +208,30 @@ export default function VoiceCallOverlay({
     }
   };
 
-  // Incoming Call Interface
+  // Incoming Call Interface (WhatsApp style)
   if (isIncomingRinging) {
     return (
-      <div className="pcall-screen pcall-incoming-screen" role="dialog" aria-label={`Incoming voice call from ${peerName}`}>
-        <div className="pcall-topbar">
-          <span className="pcall-topbar-spacer" />
-          <div className="pcall-private-badge">
-            <span>Handover Voice Call</span>
-          </div>
-          <span className="pcall-topbar-spacer" />
+      <div className="pcall-screen pcall-wa-screen pcall-incoming-screen" role="dialog" aria-label={`Incoming voice call from ${peerName}`}>
+        <div className="pcall-wa-topbar">
+          <span className="pcall-wa-e2ee">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="2.1" />
+              <path d="M8 11V7C8 4.8 9.8 3 12 3C14.2 3 16 4.8 16 7V11" stroke="currentColor" strokeWidth="2.1" />
+            </svg>
+            <span>End-to-end encrypted</span>
+          </span>
+        </div>
+
+        <div className="pcall-wa-header-identity">
+          <h2 className="pcall-wa-name">{peerName}</h2>
+          <p className="pcall-wa-status">
+            {peerUsername ? `@${peerUsername} · ` : ''}Incoming voice call
+          </p>
         </div>
 
         <div className="pcall-stage">
-          <div className="pcall-incoming-hero">
-            <div className="pcall-avatar-pulse-wrap">
-              <img src={peerAvatar} alt={peerName} className="pcall-hero-avatar" />
-            </div>
-            <h2 className="pcall-hero-name">{peerName}</h2>
-            {peerUsername && <p className="pcall-hero-sub">@{peerUsername}</p>}
-            <p className="pcall-incoming-sub">Incoming Handover Voice Call</p>
+          <div className="pcall-wa-avatar-wrap is-ringing">
+            <img src={peerAvatar} alt={peerName} className="pcall-wa-avatar" />
           </div>
           {errorMsg && <p className="pcall-error">{errorMsg}</p>}
         </div>
@@ -234,7 +250,7 @@ export default function VoiceCallOverlay({
 
           <button
             type="button"
-            className="pcall-action-circle is-accept"
+            className="pcall-action-circle is-accept pcall-wa-accept"
             onClick={handleAccept}
             disabled={busyAction}
             aria-label="Accept call"
@@ -247,25 +263,17 @@ export default function VoiceCallOverlay({
     );
   }
 
-  // Outgoing, Active, Reconnecting & Terminal Voice Call Screen
-  const qualityLabel =
-    qualityInfo?.quality === 'excellent'
-      ? 'HD Audio · Excellent'
-      : qualityInfo?.quality === 'good'
-        ? 'Good connection'
-        : qualityInfo?.quality === 'fair'
-          ? 'Fair connection'
-          : qualityInfo?.quality === 'poor'
-            ? 'Weak network'
-            : null;
+  // Outgoing, Active, Reconnecting & Terminal Voice Call Screen (WhatsApp style)
+  const isSpeakerOn = audioRoute === 'speaker';
+  const isBluetoothOn = audioRoute === 'bluetooth';
 
   return (
-    <div className="pcall-screen" role="dialog" aria-label={`Voice call with ${peerName}`}>
-      <header className="pcall-topbar">
+    <div className="pcall-screen pcall-wa-screen" role="dialog" aria-label={`Voice call with ${peerName}`}>
+      <header className="pcall-wa-topbar">
         <button
           type="button"
           disabled={call.id === 'pending-call'}
-          className="pcall-min-btn"
+          className="pcall-wa-icon-btn"
           onClick={() => {
             triggerLightHaptic();
             persistentAudioSessionManager.setMinimized(true);
@@ -275,56 +283,49 @@ export default function VoiceCallOverlay({
             }
           }}
           aria-label="Minimize call and return to chat"
+          title="Back to Chat"
         >
-          Back to Chat
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M6 9L12 15L18 9" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
 
-        <div className="pcall-header-center">
-          <div className="pcall-private-badge">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="2.1" />
-              <path d="M8 11V7C8 4.8 9.8 3 12 3C14.2 3 16 4.8 16 7V11" stroke="currentColor" strokeWidth="2.1" />
-            </svg>
-            <span>Private Voice Call</span>
-          </div>
-          <div className="pcall-status-line">
-            {connStatus}
-            {startedAtMs ? ` · ${formatTimer(elapsedSec)}` : ''}
-          </div>
-        </div>
+        <span className="pcall-wa-e2ee">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="2" stroke="currentColor" strokeWidth="2.1" />
+            <path d="M8 11V7C8 4.8 9.8 3 12 3C14.2 3 16 4.8 16 7V11" stroke="currentColor" strokeWidth="2.1" />
+          </svg>
+          <span>End-to-end encrypted</span>
+        </span>
 
         <button
           type="button"
           disabled={call.id === 'pending-call'}
-          className="pcall-min-btn"
+          className="pcall-wa-icon-btn"
           onClick={() => {
             triggerLightHaptic();
             persistentAudioSessionManager.setMinimized(true);
             onToggleMinimize?.(true);
           }}
           aria-label="Minimize call"
+          title="Minimize"
         >
-          Minimize
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M4 14H10V20M20 10H14V4M14 10L21 3M10 14L3 21" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
       </header>
 
-      <div className="pcall-stage">
-        <div className="pcall-incoming-hero">
-          <div className={`pcall-user-ring ${remoteSpeaking ? 'is-speaking' : ''}`}>
-            <img src={peerAvatar} alt={peerName} className="pcall-hero-avatar" />
-          </div>
-          <h2 className="pcall-hero-name">{peerName}</h2>
-          {peerUsername && <p className="pcall-hero-sub">@{peerUsername}</p>}
+      <div className="pcall-wa-header-identity">
+        <h2 className="pcall-wa-name">{peerName}</h2>
+        <div className="pcall-wa-status">
+          {startedAtMs ? formatTimer(elapsedSec) : connStatus}
+        </div>
+      </div>
 
-          <div className="pcall-meta-chips">
-            <span className="pcall-meta-chip">
-              {muted ? 'Mic Muted' : localSpeaking ? 'Speaking' : 'Mic On'}
-            </span>
-            <span className="pcall-meta-chip">
-              Output: {audioRoute === 'speaker' ? 'Speaker' : audioRoute === 'bluetooth' ? 'Bluetooth' : 'Earpiece'}
-            </span>
-            {qualityLabel && <span className="pcall-meta-chip">{qualityLabel}</span>}
-          </div>
+      <div className="pcall-stage">
+        <div className={`pcall-wa-avatar-wrap ${remoteSpeaking ? 'is-speaking' : isRingingPhase ? 'is-ringing' : ''}`}>
+          <img src={peerAvatar} alt={peerName} className="pcall-wa-avatar" />
         </div>
 
         {errorMsg && <p className="pcall-error">{errorMsg}</p>}
@@ -376,37 +377,53 @@ export default function VoiceCallOverlay({
         )}
       </div>
 
-      <footer className="pcall-controls-grid">
-        <button
-          type="button"
-          className={`pcall-circle-ctrl ${muted ? 'is-active' : ''}`}
-          onClick={handleToggleMute}
-          aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
-        >
-          <MicControlIcon muted={muted} />
-          <span>{muted ? 'Unmute' : 'Mute'}</span>
-        </button>
+      <footer className="pcall-wa-dock-wrap">
+        <div className="pcall-wa-dock">
+          <button
+            type="button"
+            className={`pcall-wa-ctrl ${isSpeakerOn ? 'is-wa-active' : ''}`}
+            onClick={handleToggleSpeaker}
+            aria-label={isSpeakerOn ? 'Turn off speaker' : 'Turn on speaker'}
+            title={isSpeakerOn ? 'Speaker On' : 'Speaker Off'}
+          >
+            <SpeakerAudioIcon active={isSpeakerOn} />
+            <span>Speaker</span>
+          </button>
 
-        <button
-          type="button"
-          className={`pcall-circle-ctrl ${audioRoute !== 'earpiece' ? 'is-active' : ''}`}
-          onClick={handleCycleAudioRoute}
-          aria-label="Switch audio output"
-        >
-          {audioRoute === 'bluetooth' ? <BluetoothAudioIcon /> : <SpeakerAudioIcon active={audioRoute === 'speaker'} />}
-          <span>{audioRoute === 'speaker' ? 'Speaker' : audioRoute === 'bluetooth' ? 'Bluetooth' : 'Earpiece'}</span>
-        </button>
+          <button
+            type="button"
+            className={`pcall-wa-ctrl ${isBluetoothOn ? 'is-wa-active' : ''}`}
+            onClick={handleCycleBluetooth}
+            aria-label="Bluetooth audio"
+            title="Bluetooth Audio"
+          >
+            <BluetoothAudioIcon />
+            <span>Bluetooth</span>
+          </button>
 
-        <button
-          type="button"
-          className="pcall-circle-ctrl is-end"
-          disabled={busyAction}
-          onClick={handleEndOrCancel}
-          aria-label="End call"
-        >
-          <PhoneEndIcon />
-          <span>{isCaller && isRingingPhase ? 'Cancel' : 'End Call'}</span>
-        </button>
+          <button
+            type="button"
+            className={`pcall-wa-ctrl ${muted ? 'is-wa-active' : ''}`}
+            onClick={handleToggleMute}
+            aria-label={muted ? 'Unmute microphone' : 'Mute microphone'}
+            title={muted ? 'Unmute' : 'Mute'}
+          >
+            <MicControlIcon muted={muted} />
+            <span>{muted ? 'Unmute' : 'Mute'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="pcall-wa-ctrl is-wa-end"
+            disabled={busyAction}
+            onClick={handleEndOrCancel}
+            aria-label="End call"
+            title={isCaller && isRingingPhase ? 'Cancel' : 'End Call'}
+          >
+            <PhoneEndIcon />
+            <span>{isCaller && isRingingPhase ? 'Cancel' : 'End'}</span>
+          </button>
+        </div>
       </footer>
     </div>
   );

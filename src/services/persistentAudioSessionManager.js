@@ -1803,7 +1803,6 @@ class PersistentAudioSessionManagerImpl {
       await callNativeBridge.setAudioRoute(normalized).catch(() => {});
     }
     this._syncNativeNotification();
-    this._announceVipEntranceIfEligible(roomId, userId, participants);
   }
 
   async cycleAudioRoute() {
