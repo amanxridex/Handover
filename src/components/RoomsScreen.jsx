@@ -218,7 +218,7 @@ export default function RoomsScreen({
     return () => {
       active = false;
     };
-  }, [liveRoomId, liveMyDiamonds]);
+  }, [liveRoomId, persistentSession?.myDiamonds]);
 
   const [ytQuery, setYtQuery] = useState('');
   const [ytResults, setYtResults] = useState([]);
