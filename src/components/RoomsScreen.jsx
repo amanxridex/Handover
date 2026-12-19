@@ -5,6 +5,8 @@ import RoomStickerFlightOverlay from './RoomStickerFlightOverlay';
 import FullRoomGiftOverlay from './FullRoomGiftOverlay';
 import StageSeatsWebGL from './StageSeatsWebGL';
 import SyncedYouTubeStage from './SyncedYouTubeStage';
+import RoomChestDrawer from './RoomChestDrawer';
+import { getNextRoomChestTier } from '../data/roomChests';
 import { formatDiamondCount, getRoomStickerById } from '../data/roomStickers';
 import {
   buildRoomThemeVars,
@@ -202,6 +204,22 @@ export default function RoomsScreen({
 
   // In-app Room YouTube Player
   const [ytOpen, setYtOpen] = useState(false);
+  const [chestOpen, setChestOpen] = useState(false);
+  const [chestSummary, setChestSummary] = useState({ totalDiamonds: 0, claims: [] });
+  useEffect(() => {
+    if (!liveRoomId || String(liveRoomId).startsWith('creating-')) return undefined;
+    let active = true;
+    fetch(`/api/rooms/chest?roomId=${encodeURIComponent(liveRoomId)}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (active && json?.ok) setChestSummary(json);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [liveRoomId, liveMyDiamonds]);
+
   const [ytQuery, setYtQuery] = useState('');
   const [ytResults, setYtResults] = useState([]);
   const [ytLoading, setYtLoading] = useState(false);
@@ -2614,6 +2632,46 @@ export default function RoomsScreen({
             </div>
           </div>
         )}
+
+        {/* Floating Room Treasure Chest Button (bottom-right above bottom bar) */}
+        {!ytOpen && !emojiDrawerOpen && !roomChatOpen && !chestOpen && (
+          (() => {
+            const totalD = Number(chestSummary?.totalDiamonds || 0);
+            const nextTier = getNextRoomChestTier(totalD);
+            const pct = Math.min(100, Math.round((totalD / nextTier.threshold) * 100));
+            const claimCount = Array.isArray(chestSummary?.claims) ? chestSummary.claims.length : 0;
+            const hasReadyChest =
+              (totalD >= 110000 && claimCount < 1) ||
+              (totalD >= 500000 && claimCount < 2) ||
+              (totalD >= 1500000 && claimCount < 3);
+            return (
+              <button
+                type="button"
+                className={`cr-chest-fab ${hasReadyChest ? 'is-ready' : ''}`}
+                onClick={() => {
+                  triggerLightHaptic();
+                  setChestOpen(true);
+                }}
+                aria-label="Open Room Treasure Chest"
+                title="Room Treasure Chest"
+              >
+                <img src="/room-chest.png" alt="Chest" className="cr-chest-fab-img" />
+                <span className="cr-chest-fab-pill">
+                  {hasReadyChest ? 'OPEN!' : `${pct}%`}
+                </span>
+              </button>
+            );
+          })()
+        )}
+
+        <RoomChestDrawer
+          open={chestOpen}
+          roomId={room.id}
+          roomName={room.name}
+          myUserId={currentUser?.id || ''}
+          onClose={() => setChestOpen(false)}
+          onChestSummaryUpdate={(summary) => setChestSummary(summary)}
+        />
 
         {/* All Emojis & Paid Stickers Bottom Drawer */}
         <RoomEmojiDrawer

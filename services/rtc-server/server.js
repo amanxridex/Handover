@@ -1512,6 +1512,191 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  const ROOM_CHEST_TIERS = [
+    { level: 1, threshold: 110000, rewardFrameId: 'meridian', bonusDiamonds: 15000, rewardTheme: '', label: 'Meridian Frame + 15,000 Bonus Diamonds' },
+    { level: 2, threshold: 500000, rewardFrameId: 'regalia', bonusDiamonds: 75000, rewardTheme: 'imperial_gold', label: 'Regalia Frame + Imperial Theme + 75,000 Diamonds' },
+    { level: 3, threshold: 1500000, rewardFrameId: 'seraph', bonusDiamonds: 250000, rewardTheme: 'mythic_diamond', label: 'Seraph Frame + Mythic Theme + 2,50,000 Diamonds' },
+  ];
+
+  if (url.pathname === '/api/rooms/chest' && req.method === 'GET') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    const roomId = String(url.searchParams.get('roomId') || '').trim();
+    if (!roomId) {
+      sendJson(res, 400, { ok: false, error: 'MISSING_ROOM_ID' });
+      return;
+    }
+    try {
+      await pgPool.query(`
+        CREATE TABLE IF NOT EXISTS public.room_chest_claims (
+          room_id uuid NOT NULL,
+          tier_level int NOT NULL,
+          winner_id uuid NOT NULL,
+          reward_frame_id text DEFAULT '',
+          reward_theme text DEFAULT '',
+          bonus_diamonds int NOT NULL DEFAULT 0,
+          total_diamonds bigint NOT NULL DEFAULT 0,
+          claimed_at timestamptz NOT NULL DEFAULT now(),
+          PRIMARY KEY (room_id, tier_level)
+        );
+      `);
+      const [sumRes, leadersRes, claimsRes] = await Promise.all([
+        pgPool.query(
+          `SELECT coalesce(sum(diamonds_spent), 0)::bigint AS total_diamonds
+           FROM public.diamond_gift_events WHERE room_id = $1`,
+          [roomId]
+        ),
+        pgPool.query(
+          `SELECT e.sender_id,
+                  coalesce(sum(e.diamonds_spent), 0)::bigint AS total_spent,
+                  p.username,
+                  p.full_name,
+                  public.compact_media_ref(p.avatar_url, p.id, 'avatar') AS avatar_url
+           FROM public.diamond_gift_events e
+           LEFT JOIN public.profiles p ON p.id = e.sender_id
+           WHERE e.room_id = $1
+           GROUP BY e.sender_id, p.username, p.full_name, p.avatar_url, p.id
+           ORDER BY total_spent DESC
+           LIMIT 10`,
+          [roomId]
+        ),
+        pgPool.query(
+          `SELECT c.room_id, c.tier_level, c.winner_id, c.reward_frame_id, c.reward_theme,
+                  c.bonus_diamonds, c.total_diamonds, c.claimed_at, p.username AS winner_username
+           FROM public.room_chest_claims c
+           LEFT JOIN public.profiles p ON p.id = c.winner_id
+           WHERE c.room_id = $1
+           ORDER BY c.tier_level ASC`,
+          [roomId]
+        ),
+      ]);
+      sendJson(res, 200, {
+        ok: true,
+        roomId,
+        totalDiamonds: Number(sumRes.rows?.[0]?.total_diamonds || 0),
+        topGifters: leadersRes.rows || [],
+        claims: claimsRes.rows || [],
+        tiers: ROOM_CHEST_TIERS,
+      });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'CHEST_FETCH_FAILED' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/api/rooms/chest/claim' && req.method === 'POST') {
+    if (!pgPool) {
+      sendJson(res, 503, { ok: false, error: 'DB_UNAVAILABLE' });
+      return;
+    }
+    try {
+      const token = String(req.headers['x-session-token'] || '').trim();
+      const userId = token ? await verifySession(token) : null;
+      if (!userId) {
+        sendJson(res, 401, { ok: false, error: 'UNAUTHORIZED' });
+        return;
+      }
+      const body = await readJsonRequestBody(req, 4096);
+      const roomId = String(body?.roomId || '').trim();
+      const tierLevel = Number(body?.tierLevel || 0);
+      const tier = ROOM_CHEST_TIERS.find((t) => t.level === tierLevel);
+      if (!roomId || !tier) {
+        sendJson(res, 400, { ok: false, error: 'INVALID_REQUEST' });
+        return;
+      }
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query("SELECT set_config('handover.trusted_rpc', '1', true)");
+        await client.query(`
+          CREATE TABLE IF NOT EXISTS public.room_chest_claims (
+            room_id uuid NOT NULL,
+            tier_level int NOT NULL,
+            winner_id uuid NOT NULL,
+            reward_frame_id text DEFAULT '',
+            reward_theme text DEFAULT '',
+            bonus_diamonds int NOT NULL DEFAULT 0,
+            total_diamonds bigint NOT NULL DEFAULT 0,
+            claimed_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (room_id, tier_level)
+          );
+        `);
+        const existingClaim = await client.query(
+          `SELECT 1 FROM public.room_chest_claims WHERE room_id = $1 AND tier_level = $2`,
+          [roomId, tier.level]
+        );
+        if (existingClaim.rows.length > 0) {
+          await client.query('ROLLBACK');
+          sendJson(res, 400, { ok: false, error: 'ALREADY_CLAIMED' });
+          return;
+        }
+        const sumRes = await client.query(
+          `SELECT coalesce(sum(diamonds_spent), 0)::bigint AS total_diamonds
+           FROM public.diamond_gift_events WHERE room_id = $1`,
+          [roomId]
+        );
+        const totalDiamonds = Number(sumRes.rows?.[0]?.total_diamonds || 0);
+        if (totalDiamonds < tier.threshold) {
+          await client.query('ROLLBACK');
+          sendJson(res, 400, { ok: false, error: 'CHEST_LOCKED', totalDiamonds, required: tier.threshold });
+          return;
+        }
+        const topRes = await client.query(
+          `SELECT sender_id, coalesce(sum(diamonds_spent), 0)::bigint AS total_spent
+           FROM public.diamond_gift_events WHERE room_id = $1
+           GROUP BY sender_id ORDER BY total_spent DESC LIMIT 1`,
+          [roomId]
+        );
+        const leaderId = topRes.rows?.[0]?.sender_id;
+        if (!leaderId || String(leaderId) !== String(userId)) {
+          await client.query('ROLLBACK');
+          sendJson(res, 403, { ok: false, error: 'NOT_TOP_GIFTER' });
+          return;
+        }
+        await client.query(
+          `INSERT INTO public.room_chest_claims
+             (room_id, tier_level, winner_id, reward_frame_id, reward_theme, bonus_diamonds, total_diamonds)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [roomId, tier.level, userId, tier.rewardFrameId, tier.rewardTheme, tier.bonusDiamonds, totalDiamonds]
+        );
+        if (tier.rewardFrameId) {
+          await client.query(
+            `INSERT INTO public.user_avatar_frames (profile_id, frame_id, price_diamonds)
+             VALUES ($1, $2, 0) ON CONFLICT DO NOTHING`,
+            [userId, tier.rewardFrameId]
+          );
+        }
+        const profUpd = await client.query(
+          `UPDATE public.profiles
+           SET diamonds = coalesce(diamonds, 0) + $2,
+               equipped_frame_id = CASE WHEN $3 <> '' THEN $3 ELSE equipped_frame_id END
+           WHERE id = $1
+           RETURNING coalesce(diamonds, 0)::int AS diamonds`,
+          [userId, tier.bonusDiamonds, tier.rewardFrameId]
+        );
+        await client.query('COMMIT');
+        sendJson(res, 200, {
+          ok: true,
+          tierLevel: tier.level,
+          rewardLabel: tier.label,
+          rewardFrameId: tier.rewardFrameId,
+          bonusDiamonds: tier.bonusDiamonds,
+          diamonds: Number(profUpd.rows?.[0]?.diamonds || 0),
+        });
+      } catch (txErr) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw txErr;
+      } finally {
+        client.release();
+      }
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: err?.message || 'CHEST_CLAIM_FAILED' });
+    }
+    return;
+  }
+
   if (url.pathname === '/api/adminyash') {
     res.setHeader('Cache-Control', 'no-store');
     const adminSession = adminAuth.authenticateRequest(req);
